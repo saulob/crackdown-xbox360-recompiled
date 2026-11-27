@@ -81,22 +81,17 @@ function Get-PreRunProblems {
     return $problems
 }
 
-$Xex = Join-Path $GameData 'Default.xex'
-if (-not (Test-Path -LiteralPath $Xex)) { Stop-Build 2 "Missing $Xex. Copy the disc contents into game\assets." }
-if ((Get-FileSha256 $Xex) -ne $CrackdownXexSha256) { Stop-Build 2 "Unsupported $Xex (expected SHA-256 $CrackdownXexSha256)." }
-$installedSdk = Get-InstalledRexglueVersion $Root
-if (-not $installedSdk) { Stop-Build 2 'Missing tools\rexglue. Run tools\codegen.ps1 first.' }
-if ($installedSdk -ne $SdkVersion) {
-    Stop-Build 2 "tools\rexglue is ReXGlue $installedSdk; the baseline is $SdkVersion. Delete tools\rexglue, then run tools\codegen.ps1."
+$prereq = Test-BuildPrerequisites $Root $SdkVersion -RequireGameAssets:$Run
+if (-not $prereq.Ok) {
+    if ($prereq.StaleScript) { Stop-GuestCodeStale $prereq.Reasons $prereq.StaleScript }
+    Stop-Build $prereq.Code $prereq.Message
 }
-if (-not (Test-Path (Join-Path $Root 'generated\default\sources.cmake'))) { Stop-Build 2 'Missing generated\default. Run tools\codegen.ps1 first.' }
-
-$guest = Get-CodegenFreshness $Root $SdkVersion
-if (-not $guest.Current) { Stop-GuestCodeStale $guest.Reasons }
-Write-Host 'Guest code: current'
+if ($prereq.ReusedWithoutXex) {
+    Write-Host 'Guest code: current (reusing verified generated sources; game\assets\Default.xex not present)'
+} else {
+    Write-Host 'Guest code: current'
+}
 if ($Tu6Built) {
-    $tu6 = Get-CodegenFreshness $Root $SdkVersion 'tu6'
-    if (-not $tu6.Current) { Stop-GuestCodeStale $tu6.Reasons 'codegen-tu6.ps1' }
     Write-Host 'Title Update 6 guest code: current'
 }
 

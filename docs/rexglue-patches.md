@@ -104,6 +104,12 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0110 | all | keep host FP exception masks set in `FPSCRRegister::setcsr`/`loadFromHost`, `FunctionDispatcher::Execute`/`ExecuteInterrupt`, and `XHostThread::Execute` |
 | 0111 | all | validate `PhysicalHeap::Protect` ranges before clearing write watches, combine all guest pages in a larger host page for watch enable/unprotect, use `size_t` page-run lengths, and verify host granularity matches `PhysicalHostOffset` on `Memory::Initialize` |
 | 0112 | all | fix kernel object leaks and invalid handle paths (`xam_net`, `xboxkrnl_io`, `XSocket::Close`), implement `ObReferenceObject` safely for registered guest objects, guard null `ObDereferenceObject`, and skip redundant recursive lock in `XObject::GetNativeObject` |
+| 0113 | all | `include/rex/graphics/device_loss.h` atomic first-fault GPU device-loss monitor, D3D12/Vulkan error classification, recursion-guarded diagnostics, bounded Vulkan VRAM fallback helper, idempotent `CommandProcessor::Shutdown`, and preserved fatal diagnostic in `GraphicsSystem::OnHostGpuLossFromAnyThread` |
+| 0114 | all | `PipelineCache::StorageWriteThread` (D3D12 and Vulkan) no longer waits on the request condition while a shader or pipeline flush is pending |
+| 0115 | windows | D3D12 `d3d12_crash_tracking` (DRED before device creation), bounded DRED breadcrumbs and page-fault allocation logging, HRESULT checks on command allocator/list Reset, Close, and fence Signal, bounded fence waits and `UINT64_MAX` detection, safe async submission teardown on device loss, and presenter `DEVICE_HUNG`/`DRIVER_INTERNAL_ERROR` handling |
+| 0116 | windows | D3D12 backs size-0 `kInvalidVertex` fetches with 4 KiB in tiled shared memory, clamps size-0 DXBC vertex fetches to zero, and sizes 3D-as-2D scaled resolve wrappers to the scaled slice |
+| 0117 | all | Vulkan optional `VK_EXT_device_fault` enablement (ABI-preserving), null-device memory fallback, bounded VRAM allocation fallback on `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and bounded submission tracker fence waits |
+| 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing, SPIR-V size-0 vertex fetch zero-clamp, and scaled 3D-as-2D wrapper dimensions |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

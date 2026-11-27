@@ -363,11 +363,11 @@ function Write-RunReport([bool]$Finished) {
     if ($script:History.Problem) { Write-Host "Timing history: the file was $($script:History.Problem), so this run started without it ($($script:History.Path))" -ForegroundColor Yellow }
 }
 
-# Validates Windows and Linux ReXGlue patch series and ensures Lote 1 patches (0105-0112) are present.
+# Validates Windows and Linux ReXGlue patch series and ensures Lote 1 (0105-0112) and Lote 2 (0113-0118) patches are present.
 function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Release') {
     $lines = New-Object System.Collections.Generic.List[string]
     $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk'
-    $requiredLote1 = @(
+    $requiredCommon = @(
         '0105-self-suspend-guest-wait.patch',
         '0106-guest-spinlock-title-termination.patch',
         '0107-recompiled-module-unload-key.patch',
@@ -375,7 +375,15 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
         '0109-xex-load-keeps-heap-regions.patch',
         '0110-host-fp-exception-mask.patch',
         '0111-physical-heap-protect-and-watches.patch',
-        '0112-kernel-object-leaks-and-ob-ref.patch'
+        '0112-kernel-object-leaks-and-ob-ref.patch',
+        '0113-gpu-device-loss-monitor.patch',
+        '0114-pipeline-storage-pending-flush.patch',
+        '0117-vulkan-vram-fallback-and-device-fault.patch',
+        '0118-vulkan-device-lost-and-crash-guards.patch'
+    )
+    $requiredWindows = @(
+        '0115-d3d12-device-lost-and-dred.windows.patch',
+        '0116-d3d12-vertex-fetch-and-3d-wrapper-safety.windows.patch'
     )
     $checks = 0
     $failures = 0
@@ -387,10 +395,15 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
         $lines.Add("Linux patch series: $($linPatches.Count) patches")
         $winNames = @($winPatches | ForEach-Object { $_.Name })
         $linNames = @($linPatches | ForEach-Object { $_.Name })
-        foreach ($name in $requiredLote1) {
+        foreach ($name in $requiredCommon) {
             $checks += 2
             if ($winNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Windows patch $name") }
             if ($linNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Linux patch $name") }
+        }
+        foreach ($name in $requiredWindows) {
+            $checks += 2
+            if ($winNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Windows patch $name") }
+            if ($linNames -contains $name) { $failures++; $lines.Add("FAIL: Windows-only patch leaked into Linux series: $name") }
         }
         $layout = Get-RexglueLayout $RepoRoot $RuntimeConfig
         $checks++
@@ -402,7 +415,7 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
         $fp1 = Get-RexglueInputsSha256 $inputs
         $mutated = [ordered]@{}
         foreach ($k in $inputs.Keys) { $mutated[$k] = $inputs[$k] }
-        $mutated['patch.0105-self-suspend-guest-wait.patch'] = '0' * 64
+        $mutated['patch.0113-gpu-device-loss-monitor.patch'] = '0' * 64
         $fp2 = Get-RexglueInputsSha256 $mutated
         $checks++
         if ($fp1 -eq $fp2) {

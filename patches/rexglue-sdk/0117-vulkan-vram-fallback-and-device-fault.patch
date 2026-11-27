@@ -1,0 +1,190 @@
+diff --git a/src/graphics/vulkan/shared_memory.cpp b/src/graphics/vulkan/shared_memory.cpp
+--- a/src/graphics/vulkan/shared_memory.cpp
++++ b/src/graphics/vulkan/shared_memory.cpp
+@@ -15,7 +15,8 @@
+ #include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/cvar.h>
++#include <rex/graphics/device_loss.h>
+ #include <rex/graphics/vulkan/command_processor.h>
+ #include <rex/graphics/vulkan/deferred_command_buffer.h>
+ #include <rex/graphics/vulkan/shared_memory.h>
+@@ -140,14 +141,24 @@ bool VulkanSharedMemory::Initialize() {
+       buffer_memory_dedicated_allocate_info.buffer = buffer_;
+     }
+     VkDeviceMemory buffer_memory;
+-    if (dfn.vkAllocateMemory(device, &buffer_memory_allocate_info, nullptr, &buffer_memory) !=
+-        VK_SUCCESS) {
++    const auto candidates = BuildMemoryTypeFallbackOrder(
++        buffer_memory_requirements.memoryTypeBits, buffer_memory_type_,
++        vulkan_device->memory_types().device_local);
++    const auto alloc = AllocateMemoryWithFallback(candidates, [&](uint32_t type_index) {
++      buffer_memory_allocate_info.memoryTypeIndex = type_index;
++      return dfn.vkAllocateMemory(device, &buffer_memory_allocate_info, nullptr, &buffer_memory);
++    });
++    if (alloc.vk_result != VK_SUCCESS) {
+       REXGPU_ERROR(
+-          "Shared memory: Failed to allocate {} MB of memory for the Vulkan "
+-          "buffer",
+-          kBufferSize >> 20);
++          "Shared memory: Failed to allocate {} MB of memory for the Vulkan buffer (VkResult={})",
++          kBufferSize >> 20, alloc.vk_result);
+       Shutdown();
+       return false;
+     }
++    if (alloc.used_fallback) {
++      buffer_memory_type_ = alloc.chosen_type;
++      REXGPU_WARN("Shared memory: fell back to Vulkan memory type {} after VRAM exhaustion",
++                  alloc.chosen_type);
++    }
+     buffer_memory_.push_back(buffer_memory);
+     if (dfn.vkBindBufferMemory(device, buffer_, buffer_memory, 0) != VK_SUCCESS) {
+@@ -244,10 +254,23 @@ bool VulkanSharedMemory::AllocateSparseHostGpuMemoryRange(uint32_t offset_alloca
+                                         << host_gpu_memory_sparse_granularity_log2();
+   memory_allocate_info.memoryTypeIndex = buffer_memory_type_;
+   VkDeviceMemory memory;
+-  if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory) != VK_SUCCESS) {
+-    REXGPU_ERROR("Shared memory: Failed to allocate sparse buffer memory");
++  VkMemoryRequirements sparse_reqs = {};
++  dfn.vkGetBufferMemoryRequirements(device, buffer_, &sparse_reqs);
++  const auto candidates = BuildMemoryTypeFallbackOrder(
++      sparse_reqs.memoryTypeBits, buffer_memory_type_, vulkan_device->memory_types().device_local);
++  const auto alloc = AllocateMemoryWithFallback(candidates, [&](uint32_t type_index) {
++    memory_allocate_info.memoryTypeIndex = type_index;
++    return dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory);
++  });
++  if (alloc.vk_result != VK_SUCCESS) {
++    REXGPU_ERROR("Shared memory: Failed to allocate sparse buffer memory (VkResult={})",
++                 alloc.vk_result);
+     return false;
+   }
++  if (alloc.used_fallback) {
++    REXGPU_WARN("Shared memory: sparse allocation fell back to Vulkan memory type {}",
++                alloc.chosen_type);
++  }
+   buffer_memory_.push_back(memory);
+ 
+   VkSparseMemoryBind bind;
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -210,6 +210,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+   bool ext_1_3_EXT_shader_demote_to_helper_invocation = false;
+   bool ext_1_3_KHR_dynamic_rendering = false;
+   bool ext_EXT_non_seamless_cube_map = false;
++  bool ext_EXT_device_fault = false;
+   if (with_gpu_emulation) {
+     // #15.
+     XE_UI_VULKAN_LOCAL_PROMOTED_EXTENSION(KHR_sampler_mirror_clamp_to_edge, 1, 2)
+@@ -236,6 +237,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+       XE_UI_VULKAN_STRUCT_EXTENSION(EXT_custom_border_color)
+       // Required for true null descriptors in bindless texture bindings.
+       XE_UI_VULKAN_STRUCT_EXTENSION(EXT_robustness2)
++      // Optional device-lost diagnostics queried dynamically via vkGetDeviceProcAddr.
++      XE_UI_VULKAN_LOCAL_EXTENSION(EXT_device_fault)
+     }
+     if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
+       // #237.
+@@ -846,7 +849,15 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+     if (memory_type_flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {
+       device->memory_types_.host_cached |= memory_type_bit;
+     }
+   }
++  if (!device->memory_types_.device_local && memory_properties.memoryTypeCount) {
++    REXLOG_WARN("Vulkan device has no device-local memory type, using all {} memory types",
++                memory_properties.memoryTypeCount);
++    device->memory_types_.device_local =
++        (memory_properties.memoryTypeCount >= 32)
++            ? UINT32_MAX
++            : ((uint32_t(1) << memory_properties.memoryTypeCount) - 1);
++  }
+ 
+   return device;
+ }
+diff --git a/src/ui/vulkan/vulkan_submission_tracker.cpp b/src/ui/vulkan/vulkan_submission_tracker.cpp
+--- a/src/ui/vulkan/vulkan_submission_tracker.cpp
++++ b/src/ui/vulkan/vulkan_submission_tracker.cpp
+@@ -12,6 +12,7 @@
+ #include <cstdint>
+ 
+ #include <rex/assert.h>
++#include <rex/graphics/device_loss.h>
+ #include <rex/ui/vulkan/submission_tracker.h>
+ #include <rex/ui/vulkan/util.h>
+ 
+@@ -119,10 +120,21 @@ bool VulkanSubmissionTracker::AwaitSubmissionCompletion(uint64_t submission_inde
+       assert_true(pending_pair.first > submission_completed_on_gpu_);
+       if (pending_pair.first <= submission_index) {
+         // Wait if requested.
+-        if (dfn.vkWaitForFences(device, 1, &pending_pair.second, VK_TRUE, UINT64_MAX) ==
+-            VK_SUCCESS) {
+-          break;
++        constexpr uint64_t kWaitSliceNs = 100ull * 1000ull * 1000ull;
++        for (;;) {
++          if (rex::graphics::GpuDeviceLossMonitor::Global().IsLost()) {
++            return false;
++          }
++          const VkResult wait_res =
++              dfn.vkWaitForFences(device, 1, &pending_pair.second, VK_TRUE, kWaitSliceNs);
++          if (wait_res == VK_SUCCESS) {
++            break;
++          }
++          if (wait_res != VK_TIMEOUT) {
++            return false;
++          }
+         }
++        break;
+       }
+       // Just refresh the completed submission.
+       if (dfn.vkGetFenceStatus(device, pending_pair.second) == VK_SUCCESS) {
+diff --git a/src/ui/vulkan/vulkan_util.cpp b/src/ui/vulkan/vulkan_util.cpp
+--- a/src/ui/vulkan/vulkan_util.cpp
++++ b/src/ui/vulkan/vulkan_util.cpp
+@@ -12,7 +12,8 @@
+ #include <cstdint>
+ 
+ #include <rex/assert.h>
++#include <rex/graphics/device_loss.h>
+ #include <rex/math.h>
+ #include <rex/ui/vulkan/device.h>
+ #include <rex/ui/vulkan/util.h>
+ 
+@@ -91,10 +92,17 @@ bool CreateDedicatedAllocationBuffer(const VulkanDevice* const vulkan_device,
+     memory_dedicated_allocate_info.buffer = buffer;
+   }
+   VkDeviceMemory memory;
+-  if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory) != VK_SUCCESS) {
++  const auto candidates = rex::graphics::BuildMemoryTypeFallbackOrder(
++      memory_requirements.memoryTypeBits, memory_type, vulkan_device->memory_types().device_local);
++  const auto alloc = rex::graphics::AllocateMemoryWithFallback(candidates, [&](uint32_t type_idx) {
++    memory_allocate_info.memoryTypeIndex = type_idx;
++    return dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory);
++  });
++  if (alloc.vk_result != VK_SUCCESS) {
+     dfn.vkDestroyBuffer(device, buffer, nullptr);
+     return false;
+   }
++  memory_type = alloc.chosen_type;
+ 
+   if (dfn.vkBindBufferMemory(device, buffer, memory, 0) != VK_SUCCESS) {
+     dfn.vkDestroyBuffer(device, buffer, nullptr);
+@@ -150,10 +159,17 @@ bool CreateDedicatedAllocationImage(const VulkanDevice* const vulkan_device,
+     memory_dedicated_allocate_info.buffer = VK_NULL_HANDLE;
+   }
+   VkDeviceMemory memory;
+-  if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory) != VK_SUCCESS) {
++  const auto candidates = rex::graphics::BuildMemoryTypeFallbackOrder(
++      memory_requirements.memoryTypeBits, memory_type, vulkan_device->memory_types().device_local);
++  const auto alloc = rex::graphics::AllocateMemoryWithFallback(candidates, [&](uint32_t type_idx) {
++    memory_allocate_info.memoryTypeIndex = type_idx;
++    return dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory);
++  });
++  if (alloc.vk_result != VK_SUCCESS) {
+     dfn.vkDestroyImage(device, image, nullptr);
+     return false;
+   }
++  memory_type = alloc.chosen_type;
+ 
+   if (dfn.vkBindImageMemory(device, image, memory, 0) != VK_SUCCESS) {
+     dfn.vkDestroyImage(device, image, nullptr);

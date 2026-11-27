@@ -7,6 +7,7 @@
   .\tools\test.ps1                          # all pure-logic headless tests (backward-compatible default)
   .\tools\test.ps1 -Group all               # all headless tests (pure + patches + runner + runtime; graphical tests reported SKIPPED)
   .\tools\test.ps1 -Lote1                   # focused Lote 1 regression suite (pure + patches + headless runtime)
+  .\tools\test.ps1 -Lote2                   # focused Lote 2 GPU hardening regression suite (pure + patches + runtime)
   .\tools\test.ps1 -RuntimeTests            # headless runtime-linked tests against the patched ReXGlue runtime
   .\tools\test.ps1 -Group patches           # SDK patch guards and Windows/Linux patch series + fingerprint checks
   .\tools\test.ps1 -Group runner            # test infrastructure self-tests
@@ -22,6 +23,7 @@ param(
     [string]$RuntimeConfig = 'Release',
     [string]$Group = '',
     [switch]$Lote1,
+    [switch]$Lote2,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -43,22 +45,23 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
     if ($RuntimeTests) { $requestedGroup = 'runtime' }
     elseif ($Lote1) { $requestedGroup = 'lote1' }
+    elseif ($Lote2) { $requestedGroup = 'lote2' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -69,7 +72,7 @@ $pureGroupMap = @{
     launcher_pages_tests             = @('pure', 'launcher')
     achievements_overlay_rules_tests = @('pure', 'launcher', 'lote1')
     aspect_ratio_tests               = @('pure', 'graphics')
-    d3d12_async_submission_tests     = @('pure', 'graphics')
+    d3d12_async_submission_tests     = @('pure', 'graphics', 'lote2')
     audio_pcm_firewall_tests         = @('pure', 'audio')
     audio_wave_timeout_tests         = @('pure', 'audio')
     button_glyph_plan_tests          = @('pure', 'graphics')
@@ -104,6 +107,7 @@ $pureGroupMap = @{
     launcher_quit_tests              = @('pure', 'launcher')
     lifecycle_tests                  = @('pure', 'launcher')
     dpi_tests                        = @('pure', 'launcher')
+    lote2_gpu_hardening_tests        = @('pure', 'graphics', 'patches', 'lote2')
     log_path_tests                   = @('pure', 'updater')
     crash_report_tests               = @('pure', 'updater')
     massive_server_guard_tests       = @('pure', 'guest')
@@ -113,7 +117,7 @@ $pureGroupMap = @{
     presentation_setting_tests       = @('pure', 'launcher')
     relaunch_tests                   = @('pure', 'launcher')
     save_recovery_tests              = @('pure', 'save', 'lote1')
-    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2')
     settings_file_tests              = @('pure', 'launcher')
     update_tests                     = @('pure', 'updater')
     update_helper_tests              = @('pure', 'updater')
@@ -130,7 +134,8 @@ $conditionalHeaders = @{
     save_recovery_tests      = 'out\rexglue-sdk-src\include\rex\system\guest_page_recovery.h'
     guest_fault_region_tests = 'out\rexglue-sdk-src\include\rex\system\guest_fault_region.h'
     expected_miss_tests      = 'out\rexglue-sdk-src\include\rex\filesystem\expected_miss.h'
-    invalid_fetch_log_tests  = 'out\rexglue-sdk-src\include\rex\graphics\pipeline\texture\invalid_fetch_log.h'
+    invalid_fetch_log_tests   = 'out\rexglue-sdk-src\include\rex\graphics\pipeline\texture\invalid_fetch_log.h'
+    lote2_gpu_hardening_tests = 'out\rexglue-sdk-src\include\rex\graphics\device_loss.h'
 }
 
 function Get-DiscoveredPureTargets {
@@ -167,7 +172,7 @@ function Build-TestCatalog {
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1') -Key 'rexglue-patch-series' -Capture -Block {
+        -Groups @('patches', 'lote1', 'lote2') -Key 'rexglue-patch-series' -Capture -Block {
             Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
         } -Nominal 2))
 
@@ -175,13 +180,15 @@ function Build-TestCatalog {
         -Script 'tests\progress_script_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'progress_script_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'test runner infrastructure tests (tools\_test_runner.ps1, memory, filtering, isolation)' `
         -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'test_runner_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'build prerequisite and generated guest reuse tests (tools\codegen-inputs.ps1, build.ps1)' `
+        -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2') -Key 'build_prereq_tests' -Quiet -Nominal 2))
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
     $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 1 runtime hardening tests (patches 0105-0112)' -Exe 'crackdown_lote1_runtime_tests' `
-        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 5))
+        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote2') -Quiet -Nominal 5))
 
     $catalog.Add((Test-Step 'shutdown order tests (SDL window teardown)' -Exe 'crackdown_shutdown_order_tests' `
         -Target 'crackdown_shutdown_order_tests' -Kind 'manual' -Groups @('runtime', 'lote1', 'manual') -Manual `

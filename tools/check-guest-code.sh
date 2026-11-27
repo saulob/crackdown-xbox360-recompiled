@@ -57,11 +57,21 @@ fi
 recorded_keys="$(tail -n +2 "$STAMP" | sed 's/^[0-9A-Fa-f]*  //' | tr -d '\r')"
 [ "$recorded_keys" = "$expected_keys" ] || stale "the manifest's inputs changed"
 
+EXPECTED_XEX_SHA256=7AAA7A8920D1C3C737E58CF583DEBAFE6013BE0A96BEC3EC136E5DE7E3377E5A
+EXPECTED_XEXP_SHA256=A0D4FE06D6A4A2FD96D18F5DE426F761FE1B8CCE5D5BC7F981D738C3519C819E
+
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"
   hash="${line%%  *}"
   key="${line#*  }"
-  [ -f "$ROOT/$key" ] || stale "$key is missing"
-  [ "$(sha_upper "$ROOT/$key")" = "$hash" ] || stale "$key changed"
+  if [ -f "$ROOT/$key" ]; then
+    [ "$(sha_upper "$ROOT/$key")" = "$hash" ] || stale "$key changed"
+  elif [ "$key" = "game/assets/Default.xex" ] || [ "$key" = "out/tu6/game/default.xex" ]; then
+    [ "$hash" = "$EXPECTED_XEX_SHA256" ] || stale "$key is missing and stamp hash is invalid"
+  elif [ "$key" = "out/tu6/game/Default.xexp" ]; then
+    [ "$hash" = "$EXPECTED_XEXP_SHA256" ] || stale "$key is missing and stamp hash is invalid"
+  else
+    stale "$key is missing"
+  fi
 done < <(tail -n +2 "$STAMP")
 echo "Guest code: current"

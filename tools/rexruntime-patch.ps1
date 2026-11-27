@@ -137,7 +137,7 @@ function Get-RexglueInstallProblems($Layout, [string]$Mode) {
         if ($hash -ne $stamp.Files[$file.Leaf]) { $problems.Add("$name was replaced or modified after it was installed") }
         $isStock = $hash -eq $Layout.Baseline["SHA256_$($file.Leaf)"]
         if ($stock -and -not $isStock) { $problems.Add("$name is not the stock release file") }
-        if (-not $stock -and $file.IsRuntime -and $isStock) { $problems.Add("$name is the stock release file") }
+        if (-not $stock -and $isStock) { $problems.Add("$name is the stock release file") }
     }
     return $problems.ToArray()
 }

@@ -114,15 +114,92 @@ function Read-CodegenStamp([string]$Text) {
 }
 
 # Whether the guest code matches its inputs, and which inputs changed when it does not.
-function Get-CodegenFreshness([string]$Root, [string]$SdkVersion, [string]$Build = 'default') {
-    $stampFile = Join-Path $Root $CodegenBuilds[$Build].Stamp
+# With -AllowMissingXex, build-only invocations may reuse generated code whose stamp records the
+# verified XEX/XEXP SHA-256 and matches every remaining codegen input (SDK, tool, manifest, includes).
+function Get-CodegenFreshness([string]$Root, [string]$SdkVersion, [string]$Build = 'default', [switch]$AllowMissingXex) {
+    $spec = $CodegenBuilds[$Build]
+    $sourcesFile = Join-Path $Root "$($spec.Output)\sources.cmake"
+    if (-not (Test-Path -LiteralPath $sourcesFile -PathType Leaf)) {
+        return [pscustomobject]@{ Current = $false; Reasons = @("$($spec.Output) is missing"); ReusedWithoutXex = $false }
+    }
+    $stampFile = Join-Path $Root $spec.Stamp
     if (-not (Test-Path -LiteralPath $stampFile -PathType Leaf)) {
-        return [pscustomobject]@{ Current = $false; Reasons = @('no successful codegen record') }
+        return [pscustomobject]@{ Current = $false; Reasons = @('no successful codegen record'); ReusedWithoutXex = $false }
     }
     $current = Get-CodegenInputStamp $Root $SdkVersion $Build
     $stored = [IO.File]::ReadAllText($stampFile)
-    if ($stored -ceq $current) { return [pscustomobject]@{ Current = $true; Reasons = @() } }
-    $reasons = @(Get-ValueChanges (Read-CodegenStamp $stored) (Read-CodegenStamp $current))
-    if (-not $reasons.Count) { $reasons = @('the codegen inputs changed') }
-    return [pscustomobject]@{ Current = $false; Reasons = @($reasons | ForEach-Object { $_.Replace('/', '\') }) }
+    if ($stored -ceq $current) {
+        return [pscustomobject]@{ Current = $true; Reasons = @(); ReusedWithoutXex = $false }
+    }
+
+    $storedMap = Read-CodegenStamp $stored
+    $currentMap = Read-CodegenStamp $current
+    $reusedWithoutXex = $false
+    if ($AllowMissingXex) {
+        $xexKey = $spec.Xex.Replace('\', '/')
+        $updateKey = if ($spec.Update) { $spec.Update.Replace('\', '/') } else { '' }
+        if ($currentMap.Contains($xexKey) -and $currentMap[$xexKey] -eq 'missing' -and
+            $storedMap.Contains($xexKey) -and $storedMap[$xexKey] -ceq $CrackdownXexSha256) {
+            $currentMap[$xexKey] = $CrackdownXexSha256
+            $reusedWithoutXex = $true
+        }
+        if ($updateKey -and $currentMap.Contains($updateKey) -and $currentMap[$updateKey] -eq 'missing' -and
+            $storedMap.Contains($updateKey) -and $storedMap[$updateKey] -ceq $CrackdownUpdateXexpSha256) {
+            $currentMap[$updateKey] = $CrackdownUpdateXexpSha256
+            $reusedWithoutXex = $true
+        }
+    }
+
+    $reasons = @(Get-ValueChanges $storedMap $currentMap)
+    if ($reasons.Count -eq 0) {
+        return [pscustomobject]@{ Current = $true; Reasons = @(); ReusedWithoutXex = $reusedWithoutXex }
+    }
+    return [pscustomobject]@{ Current = $false; Reasons = @($reasons | ForEach-Object { $_.Replace('/', '\') }); ReusedWithoutXex = $false }
+}
+
+# Validates build prerequisites before compiling. Build-only invocations may reuse verified generated
+# guest code when game\assets\Default.xex is absent; -Run always requires the verified XEX on disk.
+function Test-BuildPrerequisites([string]$Root, [string]$SdkVersion, [switch]$RequireGameAssets) {
+    $xex = Join-Path $Root $CrackdownXexPath
+    $xexExists = Test-Path -LiteralPath $xex -PathType Leaf
+    $defaultSources = Join-Path $Root 'generated\default\sources.cmake'
+    $tu6Built = Test-Path -LiteralPath (Join-Path $Root 'generated\tu6\sources.cmake') -PathType Leaf
+
+    if ($xexExists) {
+        if ((Get-FileSha256 $xex) -ne $CrackdownXexSha256) {
+            return [pscustomobject]@{ Ok = $false; Code = 2; Message = "Unsupported $xex (expected SHA-256 $CrackdownXexSha256)."; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+        }
+    } elseif ($RequireGameAssets) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = "Missing $xex. Copy the disc contents into game\assets."; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    } elseif (-not (Test-Path -LiteralPath $defaultSources -PathType Leaf)) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = "Missing $xex and generated\default. Copy the disc contents into game\assets, then run tools\codegen.ps1."; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    }
+
+    $installedSdk = Get-InstalledRexglueVersion $Root
+    if (-not $installedSdk) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = 'Missing tools\rexglue. Run tools\codegen.ps1 first.'; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    }
+    if ($installedSdk -ne $SdkVersion) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = "tools\rexglue is ReXGlue $installedSdk; the baseline is $SdkVersion. Delete tools\rexglue, then run tools\codegen.ps1."; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    }
+    if (-not (Test-Path -LiteralPath $defaultSources -PathType Leaf)) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = 'Missing generated\default. Run tools\codegen.ps1 first.'; StaleScript = ''; Reasons = @(); ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    }
+
+    $allowMissingXex = -not $RequireGameAssets
+    $guest = Get-CodegenFreshness $Root $SdkVersion 'default' -AllowMissingXex:$allowMissingXex
+    if (-not $guest.Current) {
+        return [pscustomobject]@{ Ok = $false; Code = 2; Message = ''; StaleScript = 'codegen.ps1'; Reasons = $guest.Reasons; ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+    }
+
+    $tu6Reused = $false
+    if ($tu6Built) {
+        $tu6 = Get-CodegenFreshness $Root $SdkVersion 'tu6' -AllowMissingXex:$allowMissingXex
+        if (-not $tu6.Current) {
+            return [pscustomobject]@{ Ok = $false; Code = 2; Message = ''; StaleScript = 'codegen-tu6.ps1'; Reasons = $tu6.Reasons; ReusedWithoutXex = $false; Tu6Built = $tu6Built }
+        }
+        $tu6Reused = $tu6.ReusedWithoutXex
+    }
+
+    return [pscustomobject]@{ Ok = $true; Code = 0; Message = ''; StaleScript = ''; Reasons = @(); ReusedWithoutXex = ($guest.ReusedWithoutXex -or $tu6Reused); Tu6Built = $tu6Built }
 }
