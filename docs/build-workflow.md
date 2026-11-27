@@ -51,11 +51,38 @@ clone at the same path as the one it was made in; member and other external func
 
 ## Tests, launcher and packaging
 
-    .\tools\test.ps1                         # pure-logic tests (user data, settings file, window placement, installer, ...)
-    .\tools\build.ps1 -Target <names>        # runtime-linked tests (allocator stress, title-thread shutdown, RenderDoc detect)
+    .\tools\test.ps1                         # pure-logic headless tests (backward-compatible default)
+    .\tools\test.ps1 -Group all              # all headless tests (pure + patches + runner + runtime; graphical tests reported SKIPPED)
+    .\tools\test.ps1 -Lote1                  # focused Lote 1 headless regression suite (pure + patches + runtime)
+    .\tools\test.ps1 -RuntimeTests           # headless runtime-linked tests against the patched ReXGlue runtime
+    .\tools\test.ps1 -Group patches          # SDK patch guards and Windows/Linux patch series + fingerprint validation
+    .\tools\test.ps1 -Group runner           # test runner infrastructure self-tests
+    .\tools\test.ps1 -Filter <regex>         # filter tests by regex (combinable with -Group / -Lote1 / -RuntimeTests)
+    .\tools\test.ps1 -ListGroups             # list all available test groups and member tests without building
+    .\tools\test.ps1 -Jobs <N>               # override memory-aware compile concurrency (or CRACKDOWN_TEST_JOBS)
+    .\tools\build.ps1 -Target <names>        # build specific targets (e.g. crackdown_shutdown_order_tests for manual run)
     .\tools\test-release-check.ps1           # the release scanner accepts a clean folder and refuses player data and game files
     .\tools\package-release.ps1              # local Release build and dist\Crackdown-v<version>-windows-x64.zip
     .\tools\stamp-release-hashes.ps1         # writes the artifacts' SHA-256 into the release notes
+
+`tools\test.ps1` compiles only the affected test targets incrementally (never triggering a full game build), scales
+compilation concurrency conservatively based on available physical RAM (`-Jobs` or `CRACKDOWN_TEST_JOBS` overrides it;
+`-Sequential` forces 1 job), runs tests sequentially, displays live progress with elapsed time and ETA, and persists
+per-group timing history in `out\test-history\timings.json`. Runtime tests validate the installed ReXGlue runtime
+fingerprint and stage the verified `rexruntime*.dll` before running. Tests that create windows or require graphics,
+audio, or interactive input (such as `crackdown_shutdown_order_tests`) are never executed automatically and are
+reported separately as `MANUAL/SKIPPED`.
+
+### Mandatory Testing Workflow for All Future Lotes
+
+Every future modernization lote must:
+
+- Add or update focused regression tests for its changes.
+- Register new test targets in `tests/CMakeLists.txt` or `tests/cmake/*.cmake` and update `tools/test.ps1` test groups when necessary.
+- Compile all new and affected test targets (never leave new tests uncompiled).
+- Execute focused headless regression tests (never launch the game, launcher, GUI, or graphical tests automatically, and avoid full game builds unless explicitly requested).
+- Report actual pass, fail, and skip counts, compiler warnings, exit codes, and execution durations.
+- Preserve memory-aware concurrency limits, progress reporting, elapsed time, ETA, and persistent timing history.
 
 `package-release.ps1` builds into `build-release\`, stages only the allow-listed files and refuses to continue if
 the staging folder holds game files, saves, logs, settings or local paths. Nothing is published or uploaded.

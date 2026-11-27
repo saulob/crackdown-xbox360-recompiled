@@ -1,73 +1,391 @@
 <#
 .SYNOPSIS
-  Builds and runs the pure-logic tests in tests\ (no game files, no ReXGlue runtime) with Visual Studio's clang++.
-  The updater helper test also runs against the release CLANG64 trg-updater.exe when build-updater.ps1 has made one.
+  Builds and runs Crackdown's headless test suites incrementally with memory-aware concurrency,
+  live progress, ETA and persistent timing history.
 
 .EXAMPLE
-  .\tools\test.ps1                      # build and run every test
-  .\tools\test.ps1 -Filter user_data    # only tests whose name matches
+  .\tools\test.ps1                          # all pure-logic headless tests (backward-compatible default)
+  .\tools\test.ps1 -Group all               # all headless tests (pure + patches + runner + runtime; graphical tests reported SKIPPED)
+  .\tools\test.ps1 -Lote1                   # focused Lote 1 regression suite (pure + patches + headless runtime)
+  .\tools\test.ps1 -RuntimeTests            # headless runtime-linked tests against the patched ReXGlue runtime
+  .\tools\test.ps1 -Group patches           # SDK patch guards and Windows/Linux patch series + fingerprint checks
+  .\tools\test.ps1 -Group runner            # test infrastructure self-tests
+  .\tools\test.ps1 -Filter user_data        # only tests whose name matches the regex
+  .\tools\test.ps1 -ListGroups              # list available test groups and member tests without building
 #>
+[CmdletBinding()]
 param(
     [string]$Filter = '',
-    [string]$BuildDir,  # relative to the repository root; default: out\tests
+    [string]$BuildDir = '',
     [switch]$RuntimeTests,
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
-    [string]$RuntimeConfig = 'Release'
+    [string]$RuntimeConfig = 'Release',
+    [string]$Group = '',
+    [switch]$Lote1,
+    [switch]$Patches,
+    [switch]$ListGroups,
+    [int]$Jobs = 0,
+    [switch]$Sequential,
+    [switch]$NoBuild
 )
+
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$Root = Split-Path $PSScriptRoot -Parent
-. (Join-Path $PSScriptRoot 'build-common.ps1')
-$BuildDir = if (-not $BuildDir) { Join-Path $Root 'out\tests' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
+$script:Clock = [Diagnostics.Stopwatch]::StartNew()
+$script:StartClock = [datetime]::Now
+$script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
-$Toolchain = Get-BuildToolchain
-$SavedEnv = Save-BuildEnvironment
-$Failure = $null
-try {
-    Import-BuildEnvironment $Toolchain
-    $cmakeArgs = @(
-        '-S', (Join-Path $Root 'tests'),
-        '-B', $BuildDir,
-        '-G', 'Ninja',
-        "-DCMAKE_BUILD_TYPE=$(if ($RuntimeTests) { $RuntimeConfig } else { 'RelWithDebInfo' })",
-        "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)",
-        "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)",
-        "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)"
-    )
-    if ($RuntimeTests) { $cmakeArgs += '-DCRACKDOWN_BUILD_RUNTIME_TESTS=ON' }
-    & $Toolchain.CMake @cmakeArgs | Out-Host
-    if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
-    if ($RuntimeTests) {
-        & $Toolchain.CMake --build $BuildDir --target crackdown_runtime_tests | Out-Host
-        if ($LASTEXITCODE) { throw "Headless runtime test build failed ($LASTEXITCODE)" }
-        $targets = @('crackdown_physical_heap_stress', 'crackdown_title_thread_shutdown_tests', 'crackdown_lote1_runtime_tests')
-        foreach ($t in $targets) {
-            if ($Filter -and $t -notmatch $Filter) { continue }
-            Write-Host "Running $t..."
-            & (Join-Path $BuildDir "$t.exe") | Out-Host
-            if ($LASTEXITCODE) { throw "$t failed ($LASTEXITCODE)" }
-        }
-    } else {
-        & $Toolchain.CMake --build $BuildDir --target crackdown_tests | Out-Host
-        if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
-        $ctest = Join-Path (Split-Path $Toolchain.CMake) 'ctest.exe'
-        $ctestArgs = @('--test-dir', $BuildDir, '--output-on-failure')
-        if ($Filter) { $ctestArgs += @('-R', $Filter) }
-        & $ctest @ctestArgs | Out-Host
-        if ($LASTEXITCODE) { throw "Tests failed ($LASTEXITCODE)" }
-        $releaseUpdater = Join-Path $Root 'build-release\trg-updater-clang64\trg-updater.exe'
-        if ((Test-Path -LiteralPath $releaseUpdater) -and 'update_helper_tests' -match $Filter) {
-            Write-Host "update_helper_tests (release CLANG64 build: $releaseUpdater)"
-            & (Join-Path $BuildDir 'update_helper_tests.exe') $releaseUpdater | Out-Host
-            if ($LASTEXITCODE) { throw "Updater helper tests failed against the release CLANG64 build ($LASTEXITCODE)" }
-        }
-    }
-} catch {
-    $Failure = $_.Exception.Message
-} finally {
-    Restore-BuildEnvironment $SavedEnv
-}
-if ($Failure) {
-    Write-Host "ERROR: $Failure" -ForegroundColor Red
+. (Join-Path $PSScriptRoot 'build-common.ps1')
+$script:BuildToolchain = $null
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+. (Join-Path $PSScriptRoot '_test_history.ps1')
+. (Join-Path $PSScriptRoot '_progress.ps1')
+. (Join-Path $PSScriptRoot '_test_runner.ps1')
+
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+
+# Resolves the effective group from shorthand switches and -Group.
+$requestedGroup = $Group
+$switchCount = @($RuntimeTests, $Lote1, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+if ($requestedGroup -and $switchCount -gt 0) {
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
+if ($switchCount -gt 1) {
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Patches.' -ForegroundColor Red
+    exit 1
+}
+if (-not $requestedGroup) {
+    if ($RuntimeTests) { $requestedGroup = 'runtime' }
+    elseif ($Lote1) { $requestedGroup = 'lote1' }
+    elseif ($Patches) { $requestedGroup = 'patches' }
+    else { $requestedGroup = 'pure' }
+}
+
+# Pure-logic test catalog mapped to logical groups.
+$pureGroupMap = @{
+    launcher_achievements_tests      = @('pure', 'launcher', 'lote1')
+    launcher_pages_tests             = @('pure', 'launcher')
+    achievements_overlay_rules_tests = @('pure', 'launcher', 'lote1')
+    aspect_ratio_tests               = @('pure', 'graphics')
+    d3d12_async_submission_tests     = @('pure', 'graphics')
+    audio_pcm_firewall_tests         = @('pure', 'audio')
+    audio_wave_timeout_tests         = @('pure', 'audio')
+    button_glyph_plan_tests          = @('pure', 'graphics')
+    character_step_fixes_tests       = @('pure', 'guest')
+    cheat_menu_tests                 = @('pure', 'input', 'lote1')
+    compensated_step_clock_tests     = @('pure', 'guest')
+    sha1_tests                       = @('pure', 'content')
+    content_policy_tests             = @('pure', 'content')
+    stfs_tests                       = @('pure', 'content')
+    dlc_tests                        = @('pure', 'content')
+    title_update_tests               = @('pure', 'content')
+    content_state_tests              = @('pure', 'content')
+    save_compat_tests                = @('pure', 'save')
+    save_generation_tests            = @('pure', 'save')
+    packaging_tests                  = @('pure', 'content')
+    cursor_hider_tests               = @('pure', 'input')
+    entity_registry_tests            = @('pure', 'guest')
+    expected_miss_tests              = @('pure', 'guest')
+    font_atlas_tests                 = @('pure', 'graphics')
+    frame_timing_tests               = @('pure', 'graphics')
+    internal_render_scale_tests      = @('pure', 'graphics')
+    graphics_adapter_tests           = @('pure', 'graphics')
+    guest_fault_region_tests         = @('pure', 'guest', 'lote1')
+    guest_isolation_tests            = @('pure', 'guest')
+    guest_layout_tests               = @('pure', 'guest')
+    installer_sha256_tests           = @('pure', 'updater')
+    installer_tests                  = @('pure', 'updater')
+    invalid_fetch_log_tests          = @('pure', 'guest')
+    keyboard_tests                   = @('pure', 'input')
+    language_setting_tests           = @('pure', 'launcher')
+    launcher_assets_tests            = @('pure', 'launcher')
+    launcher_quit_tests              = @('pure', 'launcher')
+    lifecycle_tests                  = @('pure', 'launcher')
+    dpi_tests                        = @('pure', 'launcher')
+    log_path_tests                   = @('pure', 'updater')
+    crash_report_tests               = @('pure', 'updater')
+    massive_server_guard_tests       = @('pure', 'guest')
+    mouse_look_tests                 = @('pure', 'input', 'lote1')
+    nan_guard_rules_tests            = @('pure', 'graphics')
+    orb_map_rules_tests              = @('pure', 'guest')
+    presentation_setting_tests       = @('pure', 'launcher')
+    relaunch_tests                   = @('pure', 'launcher')
+    save_recovery_tests              = @('pure', 'save', 'lote1')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1')
+    settings_file_tests              = @('pure', 'launcher')
+    update_tests                     = @('pure', 'updater')
+    update_helper_tests              = @('pure', 'updater')
+    user_data_tests                  = @('pure', 'content')
+    vehicle_action_step_tests        = @('pure', 'guest')
+    visibility_grid_guard_tests      = @('pure', 'graphics')
+    window_placement_tests           = @('pure', 'launcher')
+    window_title_tests               = @('pure', 'launcher')
+    xaudio_barrier_tests             = @('pure', 'audio')
+}
+
+# Conditional pure-logic tests whose CMake target requires headers from out\rexglue-sdk-src.
+$conditionalHeaders = @{
+    save_recovery_tests      = 'out\rexglue-sdk-src\include\rex\system\guest_page_recovery.h'
+    guest_fault_region_tests = 'out\rexglue-sdk-src\include\rex\system\guest_fault_region.h'
+    expected_miss_tests      = 'out\rexglue-sdk-src\include\rex\filesystem\expected_miss.h'
+    invalid_fetch_log_tests  = 'out\rexglue-sdk-src\include\rex\graphics\pipeline\texture\invalid_fetch_log.h'
+}
+
+function Get-DiscoveredPureTargets {
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $script:RepoRoot 'tests\cmake') -Filter '*.cmake' -File | Sort-Object Name)) {
+        foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
+            if ($line -match 'crackdown_add_test\(\s*([^\s\)]+)') {
+                $name = $Matches[1]
+                if (-not $found.Contains($name)) { $found.Add($name) }
+            }
+        }
+    }
+    return $found.ToArray()
+}
+
+function Build-TestCatalog {
+    $catalog = New-Object System.Collections.Generic.List[object]
+
+    foreach ($target in (Get-DiscoveredPureTargets)) {
+        $groups = if ($pureGroupMap.ContainsKey($target)) { $pureGroupMap[$target] } else { @('pure') }
+        $reqRel = if ($conditionalHeaders.ContainsKey($target)) { $conditionalHeaders[$target] } else { '' }
+        if ($reqRel -and -not (Test-Path -LiteralPath (Join-Path $script:RepoRoot $reqRel) -PathType Leaf)) {
+            $reason = "requires patched SDK source tree ($reqRel)"
+            $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups $groups -Key $target -SkipReason $reason -Nominal 0))
+            continue
+        }
+        $catalog.Add((Test-Step $target -Exe $target -Target $target -Kind 'pure' -Groups $groups -Quiet -Nominal 1))
+    }
+
+    $releaseUpdater = Join-Path $script:RepoRoot 'build-release\trg-updater-clang64\trg-updater.exe'
+    if (Test-Path -LiteralPath $releaseUpdater -PathType Leaf) {
+        $catalog.Add((Test-Step 'update_helper_tests (release CLANG64 trg-updater.exe)' -Exe 'update_helper_tests' -Target 'update_helper_tests' `
+            -Key 'update_helper_tests (release updater)' -Arguments @($releaseUpdater) -Kind 'pure' -Groups @('pure', 'updater') -Quiet -Nominal 1))
+    }
+
+    $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
+        -Groups @('patches', 'lote1') -Key 'rexglue-patch-series' -Capture -Block {
+            Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
+        } -Nominal 2))
+
+    $catalog.Add((Test-Step 'progress and timing history tests (tools\_progress.ps1, tools\_test_history.ps1)' `
+        -Script 'tests\progress_script_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'progress_script_tests' -Quiet -Nominal 2))
+    $catalog.Add((Test-Step 'test runner infrastructure tests (tools\_test_runner.ps1, memory, filtering, isolation)' `
+        -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'test_runner_tests' -Quiet -Nominal 5))
+
+    $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
+        -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
+    $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
+        -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'Lote 1 runtime hardening tests (patches 0105-0112)' -Exe 'crackdown_lote1_runtime_tests' `
+        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 5))
+
+    $catalog.Add((Test-Step 'shutdown order tests (SDL window teardown)' -Exe 'crackdown_shutdown_order_tests' `
+        -Target 'crackdown_shutdown_order_tests' -Kind 'manual' -Groups @('runtime', 'lote1', 'manual') -Manual `
+        -ManualReason 'manual/graphical: creates an SDL window; build with tools\build.ps1 -Target crackdown_shutdown_order_tests and run manually' -Nominal 15))
+
+    return $catalog.ToArray()
+}
+
+$catalog = Build-TestCatalog
+
+if ($ListGroups) {
+    Write-Host 'Available test groups:' -ForegroundColor Cyan
+    foreach ($g in $script:ValidGroups) {
+        $members = if ($g -eq 'all') { @($catalog) } else { @($catalog | Where-Object { $_.Groups -contains $g }) }
+        $autoCount = @($members | Where-Object { -not $_.Manual }).Count
+        $manualCount = @($members | Where-Object { $_.Manual }).Count
+        $suffix = if ($manualCount -gt 0) { " ($autoCount headless, $manualCount manual/graphical)" } else { " ($autoCount headless)" }
+        Write-Host ("  {0,-12} {1}" -f $g, $suffix) -ForegroundColor Green
+        if ($g -ne 'all') {
+            $names = @($members | ForEach-Object { $n = Get-TestName $_; if ($_.Manual) { "$n [MANUAL]" } else { $n } })
+            Write-Host ("    " + ($names -join ', ')) -ForegroundColor DarkGray
+        }
+    }
+    exit 0
+}
+
+try {
+    $selected = @(Select-TestSteps $catalog $script:ValidGroups $requestedGroup $Filter)
+} catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+if ($selected.Count -eq 0) {
+    Write-Host "ERROR: No tests matched group '$requestedGroup'$(if ($Filter) { " and filter '$Filter'" })." -ForegroundColor Red
+    exit 1
+}
+
+# Separate default build directories prevent pure-logic and runtime CMake configs from invalidating each other.
+if ($BuildDir) {
+    $resolvedBuildDir = if ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $script:RepoRoot $BuildDir }
+    $script:PureBuildDir = $resolvedBuildDir
+    $script:RuntimeBuildDir = $resolvedBuildDir
+} else {
+    $script:PureBuildDir = Join-Path $script:RepoRoot 'out\tests'
+    $script:RuntimeBuildDir = Join-Path $script:RepoRoot "out\tests-runtime-$($RuntimeConfig.ToLowerInvariant())"
+}
+
+$pureTargets = @($selected | Where-Object { $_.Kind -eq 'pure' -and $_.Target } | ForEach-Object { $_.Target } | Select-Object -Unique)
+$runtimeTargets = @($selected | Where-Object { $_.Kind -eq 'runtime' -and $_.Target } | ForEach-Object { $_.Target } | Select-Object -Unique)
+
+$availMemMB = Get-AvailableMemoryMB
+$jobPlan = Get-BuildJobLimit -RequestedJobs $Jobs -AvailableMemoryMB $availMemMB -EnvOverride "$($env:CRACKDOWN_TEST_JOBS)" -Sequential:$Sequential
+$memLabel = if ($null -ne $jobPlan.AvailableMemoryMB) { "$($jobPlan.AvailableMemoryMB) MiB free" } else { 'memory unavailable' }
+Write-Host "Concurrency: $($jobPlan.Jobs) compile job(s) ($($jobPlan.Source); $memLabel, $($jobPlan.CpuCount) logical CPUs), sequential test execution" -ForegroundColor DarkGray
+
+$script:BuildWarnings = 0
+
+function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$EnableRuntime, $Toolchain) {
+    $cache = Read-CMakeCache $Dir
+    $ninjaFile = Join-Path $Dir 'build.ninja'
+    $runtimeWant = if ($EnableRuntime) { 'ON' } else { 'OFF' }
+    $cacheRuntime = if ($cache.ContainsKey('CRACKDOWN_BUILD_RUNTIME_TESTS')) { $cache['CRACKDOWN_BUILD_RUNTIME_TESTS'] } else { 'OFF' }
+    $needsConfigure = -not (Test-Path -LiteralPath $ninjaFile -PathType Leaf) -or
+        $cache['CMAKE_BUILD_TYPE'] -ne $BuildType -or
+        $cacheRuntime -ne $runtimeWant -or
+        -not (Test-SamePath $cache['CMAKE_CXX_COMPILER'] $Toolchain.ClangXX) -or
+        -not (Test-SamePath $cache['CMAKE_LINKER'] $Toolchain.LldLink)
+    if (-not $needsConfigure) { return }
+    Write-Step "Configuring CMake ($BuildType, runtime=$runtimeWant) in $Dir"
+    $cmakeArgs = @(
+        '-S', (Join-Path $script:RepoRoot 'tests'),
+        '-B', $Dir,
+        '-G', 'Ninja',
+        "-DCMAKE_BUILD_TYPE=$BuildType",
+        "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)",
+        "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)",
+        "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)",
+        "-DCRACKDOWN_BUILD_RUNTIME_TESTS=$runtimeWant"
+    )
+    & $Toolchain.CMake @cmakeArgs | Out-Host
+    if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
+}
+
+function Invoke-CMakeBuildTargets([string]$Dir, [string[]]$Targets, [int]$ParallelJobs, $Toolchain) {
+    if ($Targets.Count -eq 0) { return }
+    Write-Step "Building $($Targets.Count) test target(s) in $Dir (-j $ParallelJobs)"
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $buildArgs = @('--build', $Dir, '--target') + $Targets + @('--parallel', "$ParallelJobs")
+        $lines = & $Toolchain.CMake @buildArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    foreach ($entry in $lines) {
+        $text = "$entry"
+        if ($text -match '(?i)\bwarning:') {
+            $script:BuildWarnings++
+            Write-Host $text -ForegroundColor Yellow
+        } elseif ($code -ne 0 -or $text -match '(?i)\berror:|ninja: build stopped') {
+            Write-Host $text -ForegroundColor Red
+        } elseif ($text -notmatch '^ninja: no work to do\.$') {
+            Write-Host $text
+        }
+    }
+    if ($code -ne 0) { throw "Test build failed ($code)" }
+}
+
+$SavedEnv = $null
+$BuildFailure = $null
+try {
+    if ($runtimeTargets.Count -gt 0) {
+        $runtimeLayout = Get-RexglueLayout $script:RepoRoot $RuntimeConfig
+        $runtimeProblems = @(Get-RexglueInstallProblems $runtimeLayout)
+        if ($runtimeProblems.Count -gt 0) {
+            throw "Installed ReXGlue runtime ($RuntimeConfig) is not current with patches\rexglue-sdk: $($runtimeProblems -join '; '). Rebuild it with .\tools\build-patched-rexruntime.ps1 -Config $RuntimeConfig"
+        }
+        Write-Host "ReXGlue runtime ($RuntimeConfig): current ($(Get-RexglueSummary $runtimeLayout))" -ForegroundColor DarkGray
+    }
+
+    if (-not $NoBuild -and ($pureTargets.Count -gt 0 -or $runtimeTargets.Count -gt 0)) {
+        $Toolchain = Get-BuildToolchain
+        $SavedEnv = Save-BuildEnvironment
+        Import-BuildEnvironment $Toolchain
+        if ($pureTargets.Count -gt 0) {
+            Invoke-CMakeConfigureIfNeeded $script:PureBuildDir 'RelWithDebInfo' $false $Toolchain
+            Invoke-CMakeBuildTargets $script:PureBuildDir $pureTargets $jobPlan.Jobs $Toolchain
+        }
+        if ($runtimeTargets.Count -gt 0) {
+            Invoke-CMakeConfigureIfNeeded $script:RuntimeBuildDir $RuntimeConfig $true $Toolchain
+            Invoke-CMakeBuildTargets $script:RuntimeBuildDir $runtimeTargets $jobPlan.Jobs $Toolchain
+        }
+    }
+
+    if ($runtimeTargets.Count -gt 0) {
+        Sync-TestRuntimeDll $runtimeLayout $script:RuntimeBuildDir
+    }
+} catch {
+    $BuildFailure = $_.Exception.Message
+} finally {
+    if ($null -ne $SavedEnv) { Restore-BuildEnvironment $SavedEnv }
+}
+
+if ($BuildFailure) {
+    Write-Host "ERROR: $BuildFailure" -ForegroundColor Red
+    exit 1
+}
+
+$script:BuildSeconds = $script:Clock.Elapsed.TotalSeconds
+$script:failed = New-Object System.Collections.Generic.List[string]
+$script:captured = @{}
+$script:skipped = @{}
+$script:exitCodes = @{}
+$script:mode = if ($Filter) { "$requestedGroup|filter=$Filter" } else { $requestedGroup }
+$finishedRun = $false
+
+$historyPath = Join-Path $script:RepoRoot 'out\test-history\timings.json'
+$script:History = New-TestHistory $historyPath
+$interactive = Test-InteractiveConsole
+$groups = @($selected | ForEach-Object {
+    $name = Get-TestName $_
+    if ($_.Manual -or $_.SkipReason) {
+        New-ProgressGroup $name $_.Platform 'main' 0 0.0 $true $null
+    } else {
+        $estimate = Get-DurationEstimate $script:History $_.Platform $script:mode $name $_.Nominal
+        New-ProgressGroup $name $_.Platform 'main' 0 $estimate.Seconds $estimate.Known $estimate.Previous
+    }
+})
+$script:Progress = New-ProgressReporter $groups $script:Clock.Elapsed.TotalSeconds $interactive {
+    param([string]$Text, [bool]$NoNewline)
+    if ($NoNewline) { Write-Host $Text -NoNewline } else { Write-Host $Text }
+} 0 $script:StartClock
+
+Write-Host $(if ($interactive) {
+    'Progress: animated line (set CRACKDOWN_TEST_ANIMATE=0 for plain lines)'
+} else {
+    'Progress: plain RUNNING lines every 30 s (set CRACKDOWN_TEST_ANIMATE=1 to force the animated line)'
+}) -ForegroundColor DarkGray
+
+try {
+    Invoke-TestList $selected
+    $finishedRun = $true
+    Complete-ProgressRun $script:Progress $script:Clock.Elapsed.TotalSeconds
+} finally {
+    Stop-LiveNative
+    Clear-ProgressLine $script:Progress
+    Write-Host ''
+    Write-RunReport $finishedRun
+}
+
+$ranCount = $selected.Count - $script:skipped.Count
+$passCount = $ranCount - $script:failed.Count
+$manualSkipped = @($selected | Where-Object { $_.Manual } | ForEach-Object { Get-TestName $_ })
+Write-Host ''
+Write-Host ('Result: {0} PASS, {1} FAIL, {2} SKIPPED, 0 BLOCKED | Compiler warnings: {3}' -f $passCount, $script:failed.Count, $script:skipped.Count, $script:BuildWarnings) -ForegroundColor Cyan
+foreach ($name in $script:skipped.Keys) {
+    $tag = if ($manualSkipped -contains $name) { 'MANUAL/SKIPPED' } else { 'SKIPPED' }
+    Write-Host "  ${tag}: $name ($($script:skipped[$name]))" -ForegroundColor Yellow
+}
+if ($script:failed.Count -gt 0) {
+    Write-Host ('FAILED: ' + ($script:failed -join ', ')) -ForegroundColor Red
+    exit 1
+}
+Write-Host 'All selected headless tests passed.' -ForegroundColor Green
+exit 0

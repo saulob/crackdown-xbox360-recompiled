@@ -112,9 +112,13 @@ void TestWindowsPackageCarriesOneExecutable() {
   const std::string script = Read("tools/package-release.ps1");
   CHECK(Has(script, "$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe'"));
   CHECK(Has(script, "$ForbiddenNames = @('crackdown_tu6.exe', 'save-versions',"));
-  CHECK(Has(script, "'.switch-*')"));
+  CHECK(Has(script, "'.switch-*'"));
+  CHECK(Has(script, "'VkLayer_*'"));
+  CHECK(Has(script, "'renderdoc*'"));
   CHECK(Has(Read("tools/test-release-check.ps1"), "'save snapshots'"));
-  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'trg-updater.exe', 'rexruntime.dll'"));
+  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml'))"));
+  CHECK(Has(script, "$Updater = Join-Path $UpdaterBuild 'trg-updater.exe'"));
+  CHECK(Has(script, "Copy-Item -LiteralPath $Updater $Stage"));
   CHECK(!Has(script, "Copy-Item (Join-Path $ReleaseBuild 'crackdown_tu6.exe')"));
   CHECK(Has(Read("tools/test-release-check.ps1"), "'second executable' = 'crackdown_tu6.exe'"));
   CHECK(Has(Read("tools/build.ps1"), "foreach ($name in @('crackdown.exe', 'crackdown.toml')"));
