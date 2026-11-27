@@ -35,3 +35,26 @@ file(GLOB _fragments CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/*.cmak
 foreach(_fragment ${_fragments})
     include("${_fragment}")
 endforeach()
+
+option(CRACKDOWN_BUILD_RUNTIME_TESTS "Build headless runtime-linked test targets" OFF)
+if(CRACKDOWN_BUILD_RUNTIME_TESTS)
+    list(APPEND CMAKE_PREFIX_PATH "${CRACKDOWN_SDK_DIR}")
+    find_package(rexglue REQUIRED)
+    add_custom_target(crackdown_runtime_tests)
+    function(crackdown_add_headless_runtime_test name source)
+        add_executable(${name} "${source}")
+        target_link_libraries(${name} PRIVATE rex::runtime)
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+        add_custom_command(TARGET ${name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${name}>"
+            VERBATIM
+        )
+        if(NOT WIN32)
+            set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN")
+        endif()
+        add_dependencies(crackdown_runtime_tests ${name})
+    endfunction()
+    crackdown_add_headless_runtime_test(crackdown_physical_heap_stress physical_heap_stress.cpp)
+    crackdown_add_headless_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
+    crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
+endif()

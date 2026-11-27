@@ -142,12 +142,15 @@ void ClampPitchToCameraLimits(float& pitch) {
     return;
   }
   uint8_t* base = kernel->memory()->virtual_membase();
-  const uint32_t block = rex::memory::load_and_swap<uint32_t>(base + crackdown::Layout().camera_tuning);
+  const uint32_t block =
+      rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr<const uint8_t*>(base, crackdown::Layout().camera_tuning));
   if (!block) {
     return;
   }
-  const float a = rex::memory::load_and_swap<float>(base + block + kPitchMinOffset);
-  const float b = rex::memory::load_and_swap<float>(base + block + kPitchMaxOffset);
+  const float a =
+      rex::memory::load_and_swap<float>(rex::memory::GuestPtr<const uint8_t*>(base, block + kPitchMinOffset));
+  const float b =
+      rex::memory::load_and_swap<float>(rex::memory::GuestPtr<const uint8_t*>(base, block + kPitchMaxOffset));
   if (!std::isfinite(a) || !std::isfinite(b)) {
     return;
   }

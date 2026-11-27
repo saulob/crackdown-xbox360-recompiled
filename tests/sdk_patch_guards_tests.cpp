@@ -535,6 +535,37 @@ void TestXexPatchOverride() {
   CHECK(guests.find("crackdown_add_guest(tu6 guest_tu6_") != std::string::npos);
 }
 
+void TestLote1PatchSeriesIntegrity() {
+  const std::regex pattern(R"(^([0-9]{4})-[a-z0-9]+(-[a-z0-9]+)*(\.(windows|linux))?\.patch$)");
+  std::set<std::string> numbers;
+  for (const auto& entry : std::filesystem::directory_iterator(CRACKDOWN_PATCH_DIR)) {
+    if (entry.path().extension() != ".patch") continue;
+    const std::string name = entry.path().filename().string();
+    std::smatch match;
+    CHECK(std::regex_match(name, match, pattern));
+    if (match.size() > 1) {
+      CHECK(numbers.insert(match[1].str()).second);
+    }
+  }
+  CHECK(HasLine(ReadPatch("0105-"), "+    GuestWait wait;"));
+  CHECK(HasLine(ReadPatch("0106-"), "+    rex::system::XThread::CheckTitleTermination();"));
+  CHECK(HasLine(ReadPatch("0107-"), "+  const std::string& recompiled_key() const { return recompiled_key_; }"));
+  CHECK(HasLine(ReadPatch("0108-"), "+    REXSYS_ERROR(\"BaseHeap::Release failed because {:08X} is not a region start (heap {:08X})\","));
+  CHECK(HasLine(ReadPatch("0109-"), "-  memory()->LookupHeap(base_address_)->Reset();"));
+  CHECK(HasLine(ReadPatch("0110-"), "+    Platform::InitHostExceptions(csr);"));
+  CHECK(HasLine(ReadPatch("0111-"), "+  if (!parent_heap_->CanProtectRange(GetPhysicalAddress(address), size) ||"));
+  CHECK(HasLine(ReadPatch("0112-"), "+REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)"));
+}
+
+void TestHostHooksUseGuestPtr() {
+  const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
+  for (const char* rel : {"src/achievements_input.cpp", "src/cheat_menu_input.cpp", "src/mouse_look.cpp"}) {
+    const std::string text = check::ReadText(root / rel);
+    CHECK(text.find("rex::memory::GuestPtr") != std::string::npos);
+    CHECK(text.find("base + ") == std::string::npos);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -567,5 +598,7 @@ int main() {
   TestPresentLatencyWait();
   TestVehicleActionHookIsWired();
   TestXexPatchOverride();
+  TestLote1PatchSeriesIntegrity();
+  TestHostHooksUseGuestPtr();
   return check::Finish("sdk_patch_guards_tests");
 }

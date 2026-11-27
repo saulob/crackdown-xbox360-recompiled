@@ -9,6 +9,7 @@
 
 #include <rex/hook.h>
 #include <rex/ppc.h>
+#include <rex/system/xmemory.h>
 
 #include "achievements_overlay_rules.h"
 #include "cheat_hooks.h"
@@ -27,15 +28,15 @@ AchievementsOverlayGate g_gate;  // guarded by g_gate_mutex
 std::function<void()> g_close_request;
 std::atomic<float> g_scroll_axis{0.0f};
 
-uint16_t LoadBE16(const uint8_t* base, uint32_t addr) {
+uint16_t LoadBE16(uint8_t* base, uint32_t addr) {
   uint16_t value;
-  std::memcpy(&value, base + addr, sizeof(value));
+  std::memcpy(&value, rex::memory::GuestPtr<const uint8_t*>(base, addr), sizeof(value));
   return std::byteswap(value);
 }
 
 void StoreBE16(uint8_t* base, uint32_t addr, uint16_t value) {
   value = std::byteswap(value);
-  std::memcpy(base + addr, &value, sizeof(value));
+  std::memcpy(rex::memory::GuestPtr<uint8_t*>(base, addr), &value, sizeof(value));
 }
 
 void FilterGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
@@ -50,7 +51,7 @@ void FilterGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t st
   g_scroll_axis.store(verdict.scroll, std::memory_order_relaxed);
   if (verdict.close && g_close_request) g_close_request();
   if (verdict.hide_input) {
-    std::memset(base + state + kInputStateGamepadOffset, 0, kInputStateGamepadSize);
+    std::memset(rex::memory::GuestPtr<uint8_t*>(base, state + kInputStateGamepadOffset), 0, kInputStateGamepadSize);
   } else if (verdict.clear_b) {
     StoreBE16(base, state + kInputStateGamepadOffset, buttons & ~kXinputButtonB);
   }

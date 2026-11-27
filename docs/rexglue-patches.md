@@ -5,8 +5,8 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 56 patches are common, 26 are Windows only and
-13 are Linux only, so 82 apply on Windows and 69 apply on Linux. Patches 0005, 0052 and 0095 change the code generator and
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 64 patches are common, 26 are Windows only and
+13 are Linux only, so 90 apply on Windows and 77 apply on Linux. Patches 0005, 0052 and 0095 change the code generator and
 are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime and the GPU plugin.
 
 | # | Platform | Purpose |
@@ -96,6 +96,14 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0102 | windows | profile-guided optimization of the GPU plugin in Release: `REXGPU_PGO_USE` names a merged profile to optimize it with, and `tools\rexruntime-patch.ps1` sets it to `patches\rexglue-sdk-pgo\rexgpu-xenos.profdata` when that file exists (see [build-workflow.md](build-workflow.md#profile-guided-optimization-of-the-gpu-plugin)) |
 | 0103 | windows | `d3d12_present_latency_wait` (on, restart): the swap chain has a frame-latency waitable object (at most 2 frames queued) and painting waits on it before recording, so a V-Sync forced by the driver no longer makes `Present` wait for a back buffer on the direct queue the GPU emulation submits to; `ResizeBuffers` keeps the same flags and the handle is closed with the swap chain |
 | 0104 | all | `xex_patch` (runtime option): the guest path of the XEX patch applied to the main module, instead of the `.xexp` next to the XEX. The Title Update 6 guest sets it to `update:\Default.xexp` with `--update_data_root` pointing at the installed update, so the patch never sits in the game folder the base build reads. A patch file is not given a patch of its own; with the option set, a missing file fails the load. Unset, nothing changes |
+| 0105 | all | self-suspend (`XThread::Suspend` on self, `XThread::SelfSuspend`) and `XObject::SignalAndWait` participate in `GuestWait` and `CheckTitleTermination` so a self-suspended guest thread does not stall title shutdown |
+| 0106 | all | `xeKeKfAcquireSpinLock` checks `XThread::CheckTitleTermination` in its spin loop so guest threads spinning on a held lock exit on title termination while host workers keep spinning |
+| 0107 | all | `UserModule` stores the manifest key it was wired under in `LoadUserModule`, and `UnloadUserModule` unregisters and unloads using that key instead of the absolute VFS path |
+| 0108 | all | `BaseHeap::Release` bounds-checks the address and logs the failing address and heap base |
+| 0109 | all | `XexModule::ReadImage` no longer resets the whole `0x80000000` heap, preserving page-table regions of already-loaded XEX modules |
+| 0110 | all | keep host FP exception masks set in `FPSCRRegister::setcsr`/`loadFromHost`, `FunctionDispatcher::Execute`/`ExecuteInterrupt`, and `XHostThread::Execute` |
+| 0111 | all | validate `PhysicalHeap::Protect` ranges before clearing write watches, combine all guest pages in a larger host page for watch enable/unprotect, use `size_t` page-run lengths, and verify host granularity matches `PhysicalHostOffset` on `Memory::Initialize` |
+| 0112 | all | fix kernel object leaks and invalid handle paths (`xam_net`, `xboxkrnl_io`, `XSocket::Close`), implement `ObReferenceObject` safely for registered guest objects, guard null `ObDereferenceObject`, and skip redundant recursive lock in `XObject::GetNativeObject` |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

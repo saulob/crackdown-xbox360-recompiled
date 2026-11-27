@@ -6,6 +6,8 @@
 #include <deque>
 #include <mutex>
 
+#include <rex/system/xmemory.h>
+
 #include "cheat_menu_rules.h"
 
 namespace crackdown::cheats {
@@ -25,9 +27,9 @@ double Now() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-uint16_t LoadBE16(const uint8_t* base, uint32_t addr) {
+uint16_t LoadBE16(uint8_t* base, uint32_t addr) {
   uint16_t value;
-  std::memcpy(&value, base + addr, sizeof(value));
+  std::memcpy(&value, rex::memory::GuestPtr<const uint8_t*>(base, addr), sizeof(value));
   return std::byteswap(value);
 }
 
@@ -70,7 +72,7 @@ void FilterMenuInput(uint8_t* base, uint32_t user, uint32_t state) {
     }
   }
   if (verdict.hide_input) {
-    std::memset(base + pad, 0, kInputStateGamepadSize);
+    std::memset(rex::memory::GuestPtr<uint8_t*>(base, pad), 0, kInputStateGamepadSize);
   }
 }
 
