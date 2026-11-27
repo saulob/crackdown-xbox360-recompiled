@@ -110,6 +110,11 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0116 | windows | D3D12 backs size-0 `kInvalidVertex` fetches with 4 KiB in tiled shared memory, clamps size-0 DXBC vertex fetches to zero, and sizes 3D-as-2D scaled resolve wrappers to the scaled slice |
 | 0117 | all | Vulkan optional `VK_EXT_device_fault` enablement (ABI-preserving), null-device memory fallback, bounded VRAM allocation fallback on `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and bounded submission tracker fence waits |
 | 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing, SPIR-V size-0 vertex fetch zero-clamp, and scaled 3D-as-2D wrapper dimensions |
+| 0119 | all | SDL audio callback restores the queue semaphore credit when `SDL_PutAudioStreamData` fails, preventing permanent queue shrinkage |
+| 0120 | all | `audio_sdl_device_sample_frames` (default 0, 0-8192, restart) configures `SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES` and logs the negotiated device period in frames |
+| 0121 | all | `RaiseAudioThreadPriority` raises the audio callback worker and XMA decoder threads to time-critical priority on Windows, and `XThread::SetPriority` raises guest audio mix threads (priority 15/16) to `kHighest` |
+| 0122 | all | `CallbackPacer` per-client monotonic pacing, `UnregisterClient` bounded wait for active callbacks, safe `RegisterClient`/`SubmitFrame`/`Shutdown` teardown outside locks, and `SDLAudioSystem::~SDLAudioSystem` shutdown |
+| 0123 | all | XMA stream packet continuity: split-header frame counting in `GetPacketInfo`, cross-buffer interleaved packet resolution (`LocateStreamPacket`/`AdvanceStream`), carried `pending_packet_`, and waiting for unrefilled continuation buffers |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

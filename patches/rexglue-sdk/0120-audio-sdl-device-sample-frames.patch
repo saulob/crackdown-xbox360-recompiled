@@ -1,0 +1,67 @@
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstring>
++#include <string>
+ 
+ #include <rex/assert.h>
+ #include <rex/audio/conversion.h>
+@@ -26,6 +27,11 @@
+ 
+ REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+ 
++REXCVAR_DEFINE_UINT32(audio_sdl_device_sample_frames, 0, "Audio",
++                      "Sample frames per SDL device buffer, 0 for the system default. 256 is one guest audio frame")
++    .range(0, 8192)
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ namespace rex::audio::sdl {
+ 
+ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* semaphore)
+@@ -40,6 +46,11 @@ bool SDLAudioDriver::Initialize() {
+   // Set audio category for proper OS audio handling
+   SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
+ 
++  // SDL reads this hint when the device opens; SDL_AUDIO_DEVICE_SAMPLE_FRAMES env var takes precedence.
++  if (const uint32_t sample_frames = REXCVAR_GET(audio_sdl_device_sample_frames)) {
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(sample_frames).c_str());
++  }
++
+   // Set app name for audio device identification
+   SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
+ 
+@@ -68,7 +79,8 @@ bool SDLAudioDriver::Initialize() {
+     return false;
+   }
+ 
+-  if (!SDL_GetAudioDeviceFormat(sdl_device, &obtained_spec, NULL)) {
++  int device_frames = 0;
++  if (!SDL_GetAudioDeviceFormat(sdl_device, &obtained_spec, &device_frames)) {
+     REXAPU_WARN("SDL_GetAudioDeviceFormat() failed: {}", SDL_GetError());
+     obtained_spec = desired_spec;
+   }
+@@ -91,15 +103,19 @@ bool SDLAudioDriver::Initialize() {
+       REXAPU_ERROR("SDL_GetAudioStreamDevice() failed after stereo fallback: {}", SDL_GetError());
+       return false;
+     }
++    if (!SDL_GetAudioDeviceFormat(sdl_device, &obtained_spec, &device_frames)) {
++      REXAPU_WARN("SDL_GetAudioDeviceFormat() failed after stereo fallback: {}", SDL_GetError());
++    }
+   }
+ 
+   // The endpoint layout decides which mix the callback runs, and it is the
+   // first thing worth knowing when a report says the balance is wrong on one
+   // speaker setup and right on another.
+   const char* device_name = SDL_GetAudioDeviceName(sdl_device);
+-  REXAPU_INFO("audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}; submitting {} ch",
++  REXAPU_INFO("audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}, period {} frames; submitting {} ch",
+               device_name ? device_name : "?", obtained_spec.channels, obtained_spec.freq,
+-              static_cast<uint32_t>(obtained_spec.format), static_cast<int>(sdl_device_channels_));
++              static_cast<uint32_t>(obtained_spec.format), device_frames,
++              static_cast<int>(sdl_device_channels_));
+ 
+   if (!SDL_ResumeAudioDevice(sdl_device)) {
+     REXAPU_ERROR("SDL_ResumeAudioDevice() failed: {}", SDL_GetError());

@@ -1,0 +1,109 @@
+diff --git a/include/rex/audio/thread_priority.h b/include/rex/audio/thread_priority.h
+new file mode 100644
+--- /dev/null
++++ b/include/rex/audio/thread_priority.h
+@@ -0,0 +1,8 @@
++#pragma once
++
++namespace rex::audio {
++
++// Raises the calling audio worker thread to time-critical priority when the host permits it.
++bool RaiseAudioThreadPriority();
++
++}  // namespace rex::audio
+diff --git a/src/audio/audio_system.cpp b/src/audio/audio_system.cpp
+--- a/src/audio/audio_system.cpp
++++ b/src/audio/audio_system.cpp
+@@ -13,6 +13,7 @@
+ #include <rex/audio/audio_driver.h>
+ #include <rex/audio/audio_system.h>
+ #include <rex/audio/flags.h>
++#include <rex/audio/thread_priority.h>
+ #include <rex/audio/xma/decoder.h>
+ #include <rex/dbg.h>
+ #include <rex/logging.h>
+@@ -29,6 +30,10 @@
+ 
+ #include <SDL3/SDL_timer.h>
+ 
++#if defined(_WIN32)
++#include <windows.h>
++#endif
++
+ REXCVAR_DEFINE_INT32(
+     audio_maxqframes, 8, "Audio",
+     "Max buffered audio frames (range 4-64). Lower reduces latency but may cause stuttering.");
+@@ -104,7 +109,22 @@ X_STATUS AudioSystem::Setup(system::KernelState* kernel_state) {
+   return X_STATUS_SUCCESS;
+ }
+ 
++bool RaiseAudioThreadPriority() {
++#if defined(_WIN32)
++  return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
++#else
++  return false;
++#endif
++}
++
+ void AudioSystem::WorkerThreadMain() {
++  if (!RaiseAudioThreadPriority()) {
++#if defined(_WIN32)
++    REXAPU_WARN("AudioWorker: cannot raise thread priority");
++#else
++    REXAPU_DEBUG("AudioWorker: native thread priority raise unavailable");
++#endif
++  }
+   // Initialize driver and ringbuffer.
+   Initialize();
+ 
+diff --git a/src/audio/xma_decoder.cpp b/src/audio/xma_decoder.cpp
+--- a/src/audio/xma_decoder.cpp
++++ b/src/audio/xma_decoder.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <rex/audio/xma/context.h>
++#include <rex/audio/thread_priority.h>
+ #include <rex/audio/xma/decoder.h>
+ #include <rex/cvar.h>
+ #include <rex/dbg.h>
+@@ -138,6 +139,13 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
+ }
+ 
+ void XmaDecoder::WorkerThreadMain() {
++  if (!RaiseAudioThreadPriority()) {
++#if defined(_WIN32)
++    REXAPU_WARN("XMA: cannot raise decoder thread priority");
++#else
++    REXAPU_DEBUG("XMA: native decoder thread priority raise unavailable");
++#endif
++  }
+   while (worker_running_) {
+     // Okay, let's loop through XMA contexts to find ones we need to decode!
+     bool did_work = false;
+diff --git a/src/system/xthread.cpp b/src/system/xthread.cpp
+--- a/src/system/xthread.cpp
++++ b/src/system/xthread.cpp
+@@ -939,6 +939,10 @@ int32_t XThread::QueryPriority() {
+ }
+ 
+ void XThread::SetPriority(int32_t increment) {
++  // Guest audio mix threads request priority 15 (XAudio) or 16 (time-critical).
++  const auto is_audio_priority = [](int32_t value) { return value == 15 || value == 16; };
++  const bool raise = is_audio_priority(increment);
++  const bool was_raised = is_audio_priority(priority_);
+   priority_ = increment;
+ 
+   // Write priority to guest X_KTHREAD struct.
+@@ -957,7 +961,10 @@ void XThread::SetPriority(int32_t increment) {
+   } else {
+     target_priority = rex::thread::ThreadPriority::kNormal;
+   }
+-  if (!REXCVAR_GET(ignore_thread_priorities)) {
++  if (raise || was_raised) {
++    thread_->set_priority(raise ? rex::thread::ThreadPriority::kHighest
++                                : rex::thread::ThreadPriority::kNormal);
++  } else if (!REXCVAR_GET(ignore_thread_priorities)) {
+     thread_->set_priority(target_priority);
+   }
+ }

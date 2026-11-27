@@ -437,6 +437,8 @@ crackdown_add_runtime_test(crackdown_physical_heap_stress physical_heap_stress.c
 crackdown_add_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
 crackdown_add_runtime_test(crackdown_shutdown_order_tests shutdown_order_tests.cpp)
 crackdown_add_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
+crackdown_add_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
+target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/out/rexglue-sdk-src/include")
 
 # Log file selection and the Detailed logging filter need the runtime's logger registry.
 function(crackdown_add_logging_test name)
