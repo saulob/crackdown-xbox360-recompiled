@@ -19,10 +19,25 @@ struct AchievementTotals {
   int gamerscore_earned = 0;
 };
 
-AchievementTotals TotalAchievements(const std::vector<AchievementEntry>& entries);
+inline constexpr uint32_t kAchievementFlagTypeMask = 0x00000007u;
+inline constexpr uint32_t kAchievementFlagShowUnachieved = 0x00000008u;
 
-// The unlocked description once earned; the locked one while it is not, falling back to the unlocked
-// description when the title has no locked text.
+enum class AchievementCatalogState {
+  kGameNotInstalled,
+  kLoading,
+  kMetadataUnavailable,
+  kMetadataInvalid,
+  kEmpty,
+  kReady,
+  kUnavailable = kGameNotInstalled,
+};
+
+AchievementCatalogState ClassifyAchievementCatalog(bool manager_available, size_t entry_count);
+AchievementTotals TotalAchievements(const std::vector<AchievementEntry>& entries);
+bool IsSecretLockedAchievement(const AchievementEntry& entry);
+
+// Returns unlocked description once earned, secret placeholder for locked hidden XDBF entries,
+// or unachieved description (falling back to description when absent).
 const std::string& AchievementDescription(const AchievementEntry& entry);
 
 }  // namespace crackdown

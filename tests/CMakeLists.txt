@@ -79,6 +79,25 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     endif()
     add_dependencies(crackdown_runtime_tests crackdown_lote8_sdl_input_tests)
 
+    add_executable(crackdown_lote11_runtime_tests
+        lote11_runtime_tests.cpp
+        ../src/launcher_achievements.cpp
+        ../src/launcher_achievements_loader.cpp
+    )
+    target_include_directories(crackdown_lote11_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
+    target_include_directories(crackdown_lote11_runtime_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(crackdown_lote11_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(crackdown_lote11_runtime_tests PRIVATE rex::runtime)
+    target_compile_options(crackdown_lote11_runtime_tests PRIVATE -Wall -Wextra)
+    add_custom_command(TARGET crackdown_lote11_runtime_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown_lote11_runtime_tests>"
+        VERBATIM
+    )
+    if(NOT WIN32)
+        set_target_properties(crackdown_lote11_runtime_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    endif()
+    add_dependencies(crackdown_runtime_tests crackdown_lote11_runtime_tests)
+
     add_executable(crackdown_active_log_tests active_log_tests.cpp ../src/active_log.cpp ../src/log_filter.cpp)
     target_include_directories(crackdown_active_log_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(crackdown_active_log_tests PRIVATE rex::runtime)

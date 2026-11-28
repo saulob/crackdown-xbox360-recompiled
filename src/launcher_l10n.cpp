@@ -216,9 +216,23 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Clique em uma tecla e pressione a nova. Esc cancela."},
       {"That key cannot be used.", "Essa tecla n\xC3\xA3o pode ser usada."},
 
-      // Achievements page
+      // Achievements page & local profile
       {"Install the game to see its achievements.", "Instale o jogo para ver suas conquistas."},
       {"This game lists no achievements.", "Este jogo n\xC3\xA3o lista conquistas."},
+      {"Loading achievements...", "Carregando conquistas..."},
+      {"Achievement metadata could not be loaded from the installed game files.",
+       "N\xC3\xA3o foi poss\xC3\xADvel carregar os metadados de conquistas dos arquivos instalados do jogo."},
+      {"Achievement metadata in the installed game files is invalid or unsupported.",
+       "Os metadados de conquistas nos arquivos instalados do jogo s\xC3\xA3o inv\xC3\xA1lidos ou n\xC3\xA3o suportados."},
+      {"No achievements unlocked yet.", "Nenhuma conquista desbloqueada ainda."},
+      {"unlocked", "desbloqueadas"},
+      {"UNLOCKED", "DESBLOQUEADA"},
+      {"LOCKED", "BLOQUEADA"},
+      {"Secret achievement", "Conquista secreta"},
+      {"Player", "Jogador"},
+      {"Player name", "Nome do jogador"},
+      {"Name shown for your local Xbox profile (up to 15 bytes). Leave empty for User.",
+       "Nome exibido no seu perfil local do Xbox (at\xC3\xA9 15 bytes). Deixe vazio para User."},
 
       // Bug Report page
       {"Environment", "Ambiente"},

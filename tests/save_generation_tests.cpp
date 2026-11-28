@@ -72,7 +72,8 @@ Tree Snapshot(const fs::path& root) {
     return tree;
   }
   for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-    tree[fs::relative(it->path(), root).generic_string()] = it->is_regular_file() ? check::ReadText(it->path()) : "<dir>";
+    tree[it->path().lexically_relative(root).generic_string()] =
+        it->is_regular_file() ? check::ReadText(it->path()) : "<dir>";
   }
   return tree;
 }

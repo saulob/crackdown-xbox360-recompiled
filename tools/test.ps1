@@ -33,6 +33,7 @@ param(
     [switch]$Lote8,
     [switch]$Lote9,
     [switch]$Lote10,
+    [switch]$Lote11,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -54,17 +55,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -79,15 +80,16 @@ if (-not $requestedGroup) {
     elseif ($Lote8) { $requestedGroup = 'lote8' }
     elseif ($Lote9) { $requestedGroup = 'lote9' }
     elseif ($Lote10) { $requestedGroup = 'lote10' }
+    elseif ($Lote11) { $requestedGroup = 'lote11' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
 
 # Pure-logic test catalog mapped to logical groups.
 $pureGroupMap = @{
-    launcher_achievements_tests      = @('pure', 'launcher', 'lote1', 'lote9')
+    launcher_achievements_tests      = @('pure', 'launcher', 'lote1', 'lote9', 'lote11')
     launcher_pages_tests             = @('pure', 'launcher', 'lote8', 'lote9', 'lote10')
-    achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8')
+    achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8', 'lote11')
     aspect_ratio_tests               = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
     d3d12_async_submission_tests     = @('pure', 'graphics', 'gpu', 'lote2', 'lote5', 'lote6', 'lote7')
     audio_pcm_firewall_tests         = @('pure', 'audio', 'lote3')
@@ -102,8 +104,8 @@ $pureGroupMap = @{
     dlc_tests                        = @('pure', 'content')
     title_update_tests               = @('pure', 'content')
     content_state_tests              = @('pure', 'content')
-    save_compat_tests                = @('pure', 'save')
-    save_generation_tests            = @('pure', 'save')
+    save_compat_tests                = @('pure', 'save', 'lote11')
+    save_generation_tests            = @('pure', 'save', 'lote11')
     packaging_tests                  = @('pure', 'content')
     cursor_hider_tests               = @('pure', 'input', 'lote8', 'lote10')
     entity_registry_tests            = @('pure', 'guest')
@@ -119,7 +121,7 @@ $pureGroupMap = @{
     installer_tests                  = @('pure', 'updater')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
-    language_setting_tests           = @('pure', 'launcher', 'lote9')
+    language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')
     launcher_assets_tests            = @('pure', 'launcher', 'lote9', 'lote10')
     launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote9', 'lote10')
     lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote10')
@@ -134,6 +136,7 @@ $pureGroupMap = @{
     lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8', 'lote10')
     lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9', 'lote10')
     lote10_launcher_robustness_tests = @('pure', 'launcher', 'display', 'timing', 'input', 'diagnostics', 'lote10')
+    lote11_saves_profiles_achievements_tests = @('pure', 'save', 'content', 'launcher', 'patches', 'lote11')
     log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
     crash_report_tests               = @('pure', 'updater', 'diagnostics', 'lote4')
     massive_server_guard_tests       = @('pure', 'guest')
@@ -142,12 +145,12 @@ $pureGroupMap = @{
     orb_map_rules_tests              = @('pure', 'guest')
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10')
-    save_recovery_tests              = @('pure', 'save', 'lote1')
-    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8')
-    settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10')
+    save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11')
+    settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
     update_tests                     = @('pure', 'updater')
     update_helper_tests              = @('pure', 'updater')
-    user_data_tests                  = @('pure', 'content', 'lote4')
+    user_data_tests                  = @('pure', 'content', 'save', 'lote4', 'lote11')
     vehicle_action_step_tests        = @('pure', 'guest', 'timing', 'lote7')
     visibility_grid_guard_tests      = @('pure', 'graphics', 'lote7')
     window_placement_tests           = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
@@ -200,7 +203,7 @@ function Build-TestCatalog {
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8') -Key 'rexglue-patch-series' -Capture -Block {
+        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11') -Key 'rexglue-patch-series' -Capture -Block {
             Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
         } -Nominal 2))
 
@@ -223,6 +226,8 @@ function Build-TestCatalog {
         -Target 'crackdown_lote5_cpu_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patch 0147)' -Exe 'crackdown_lote8_sdl_input_tests' `
         -Target 'crackdown_lote8_sdl_input_tests' -Kind 'runtime' -Groups @('runtime', 'input', 'lote8') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'Lote 11 XDBF, AchievementManager and UserProfile runtime tests (patches 0148-0152)' -Exe 'crackdown_lote11_runtime_tests' `
+        -Target 'crackdown_lote11_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `

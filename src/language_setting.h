@@ -16,19 +16,20 @@ struct GameLanguage {
   const char* key;
   const char* label;
   uint32_t title_index;
+  uint32_t xbox_language;
 };
 
 inline constexpr GameLanguage kGameLanguages[] = {
-    {"en-US", "English", 0},
-    {"fr-FR", "French", 1},
-    {"de-DE", "German", 3},
-    {"it-IT", "Italian", 2},
-    {"es-ES", "Spanish (Spain)", 4},
-    {"es-LA", "Spanish (Latin America)", 5},
-    {"cs-CZ", "Czech", 6},
-    {"pl-PL", "Polish", 7},
-    {"hu-HU", "Hungarian", 8},
-    {"ja-JP", "Japanese", 9},
+    {"en-US", "English", 0, 1},
+    {"fr-FR", "French", 1, 4},
+    {"de-DE", "German", 3, 3},
+    {"it-IT", "Italian", 2, 6},
+    {"es-ES", "Spanish (Spain)", 4, 5},
+    {"es-LA", "Spanish (Latin America)", 5, 5},
+    {"cs-CZ", "Czech", 6, 1},
+    {"pl-PL", "Polish", 7, 11},
+    {"hu-HU", "Hungarian", 8, 1},
+    {"ja-JP", "Japanese", 9, 2},
 };
 
 // An unknown value selects English.

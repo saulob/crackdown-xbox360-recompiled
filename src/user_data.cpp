@@ -31,10 +31,20 @@ UserDataSelection NotWritable(const std::filesystem::path& root, std::string det
   return {UserDataOutcome::kNotWritable, root, std::move(detail)};
 }
 
+std::string PathUtf8(const std::filesystem::path& path) {
+  const std::u8string text = path.u8string();
+  return std::string(text.begin(), text.end());
+}
+
 }  // namespace
 
 UserDataSelection SelectUserData(const UserDataRequest& request, const UserDataFileOps& ops) {
   if (!request.explicit_root.empty()) {
+    std::error_code ec;
+    if (std::filesystem::exists(request.explicit_root, ec) &&
+        !std::filesystem::is_directory(request.explicit_root, ec)) {
+      return NotWritable(request.explicit_root, "it exists and is not a folder");
+    }
     return {UserDataOutcome::kExplicit, request.explicit_root, {}};
   }
 
@@ -55,20 +65,21 @@ UserDataSelection SelectUserData(const UserDataRequest& request, const UserDataF
 }
 
 UserDataMessage DescribeUserData(const UserDataSelection& selection) {
+  const std::string root = PathUtf8(selection.root);
   switch (selection.outcome) {
     case UserDataOutcome::kExplicit:
-      return {false, "User data: " + selection.root.string() + " (--user_data_root)"};
+      return {false, "User data: " + root + " (--user_data_root)"};
     case UserDataOutcome::kNotWritable:
-      return {true, "User data: " + selection.root.string() + " cannot be used: " + selection.detail};
+      return {true, "User data: " + root + " cannot be used: " + selection.detail};
     case UserDataOutcome::kPortable:
       break;
   }
-  return {false, "User data: " + selection.root.string()};
+  return {false, "User data: " + root};
 }
 
 std::string UserDataNotWritableText(const UserDataSelection& selection) {
   return "Crackdown cannot save its settings and progress because it cannot write to:\n\n" +
-         selection.root.string() +
+         PathUtf8(selection.root) +
          "\n\nMove the Crackdown folder to a place you can write to, such as a games folder in your "
          "user profile, and start it again.";
 }

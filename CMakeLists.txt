@@ -223,6 +223,7 @@ set(CRACKDOWN_SOURCES
     src/imgui_gamepad.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
+    src/launcher_achievements_loader.cpp
     src/launcher_achievements_page.cpp
     src/launcher_bug_report.cpp
     src/launcher_content_page.cpp

@@ -139,6 +139,11 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0145 | windows | D3D12 resolution-scaled texture load footprints cover both mip-first and scale-first extents, and non-packed `CopyTextureRegion` clamps the source box to destination mip dimensions |
 | 0146 | windows | D3D12 `SetupContext` checks `fxaa_extreme_pipeline_` instead of `fxaa_pipeline_` after creating the extreme FXAA compute pipeline |
 | 0147 | all | `SDLInputDriver`: ignore duplicate `SDL_EVENT_GAMEPAD_ADDED` events, log and return instead of asserting on failed `SDL_OpenGamepad`, gate and deduplicate `SetDeviceVibration`, and stop active rumble on focus loss, device removal and shutdown |
+| 0148 | all | `XamUserWriteProfileSettings` guards zero-size BINARY/CONTENT `memcpy`, `XamUserReadProfileSettingsEx` validates `setting_ids` and always reports required buffer size on `X_ERROR_INSUFFICIENT_BUFFER`, and `UserProfile::Setting` has a virtual destructor |
+| 0149 | all | atomic write-flush-replace for `UserProfile::SaveSetting`, `ContentManager::WriteContentHeaderFile`, and `AchievementManager::SaveUnlockState`; safe `ftell`/short-read checks; path-traversal rejection in `ContentManager`; resilient per-entry TOML parsing in `AchievementManager::LoadUnlockState` |
+| 0150 | all | `XdbfWrapper` overflow-safe bounds validation on headers, entry/free tables, blocks, string tables, achievement tables, and `XSTC` default language |
+| 0151 | all | configurable local user display names (`local_player_1_name`..`4`) via `UserProfile::display_name`, keeping `UserProfile::profile_id` (`User`) unchanged for persistent save/profile paths |
+| 0152 | all | offline Xbox Live services: `XamUserCreateStatsEnumerator` initializes outputs and returns `X_ERROR_NOT_LOGGED_ON`; `XamShowMarketplaceUI` logs once, broadcasts `XN_SYS_UI(0)` and returns `X_ERROR_FUNCTION_FAILED`; `XamShowFriendsUI`, `XamShowGamerCardUIForXUID`, `XamUserGetMembershipTierFromXUID` and `XamUserGetOnlineCountryFromXUID` return clean offline results |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

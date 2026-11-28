@@ -247,6 +247,9 @@ class CrackdownApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig&) override {
     startup_stages_.Start(crackdown::NowMonotonicNs());
     game_settings_.Capture(crackdown::PlayerSettingsPath(user_data_root()), shipped_config_);
+    rex::cvar::SetFlagByName(
+        "user_language",
+        std::to_string(crackdown::LanguageFor(REXCVAR_GET(crackdown_language)).xbox_language));
     startup_stages_.Mark(crackdown::StartupStage::kSettingsReady, crackdown::NowMonotonicNs());
     show_launcher_ = crackdown::ShouldShowLauncher(game_data_root(), !crackdown::content::UnsafeContent(startup_.content));
     if (show_launcher_) {

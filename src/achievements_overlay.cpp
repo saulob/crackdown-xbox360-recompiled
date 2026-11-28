@@ -12,6 +12,7 @@
 
 #include "achievements_overlay_rules.h"
 #include "controller_glyphs.h"
+#include "launcher_achievements.h"
 
 namespace crackdown {
 namespace {
@@ -46,8 +47,10 @@ void DrawHeader(const rex::ui::AchievementsStyle& style, int unlocked_count, int
 
 // Splits the draw list so the row band (channel 0) renders behind the text (channel 1).
 void DrawRow(const rex::ui::AchievementsStyle& style, rex::ui::ImmediateTexture* icon,
-             const rex::system::AchievementInfo& a, bool unlocked, ImDrawList* draw_list) {
-  const std::string& description = unlocked ? a.description : a.unachieved_description;
+             const AchievementEntry& entry, ImDrawList* draw_list) {
+  const rex::system::AchievementInfo& a = entry.info;
+  const bool unlocked = entry.unlocked;
+  const std::string& description = AchievementDescription(entry);
   const float pad = 4.0f;
 
   ImGui::PushID(static_cast<int>(a.id));
@@ -139,18 +142,14 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.item_spacing);
   if (ImGui::Begin("Achievements##overlay", nullptr, kWindowFlags)) {
     const auto achievements = achievements_->ListAchievements();
-    int unlocked_count = 0;
-    int earned_gs = 0;
-    int total_gs = 0;
+    std::vector<AchievementEntry> entries;
+    entries.reserve(achievements.size());
     for (const auto& a : achievements) {
-      total_gs += static_cast<int>(a.gamerscore);
-      if (achievements_->IsUnlocked(a.id)) {
-        ++unlocked_count;
-        earned_gs += static_cast<int>(a.gamerscore);
-      }
+      entries.push_back({a, achievements_->IsUnlocked(a.id)});
     }
+    const AchievementTotals totals = TotalAchievements(entries);
     const float header_row_y = ImGui::GetCursorPosY();
-    DrawHeader(style, unlocked_count, static_cast<int>(achievements.size()), earned_gs, total_gs);
+    DrawHeader(style, totals.unlocked, totals.total, totals.gamerscore_earned, totals.gamerscore_total);
     if (DrawCloseButton(style, header_row_y)) controls_.request_close();
 
     const float hint_size = ImGui::GetFontSize() * kHintScale;
@@ -160,8 +159,8 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
       ImGui::SetScrollY(std::clamp(target, 0.0f, ImGui::GetScrollMaxY()));
     }
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
-    for (const auto& a : achievements) {
-      DrawRow(style, icon_cache_.GetIcon(a), a, achievements_->IsUnlocked(a.id), draw_list);
+    for (const auto& entry : entries) {
+      DrawRow(style, icon_cache_.GetIcon(entry.info), entry, draw_list);
     }
     ImGui::EndChild();
 

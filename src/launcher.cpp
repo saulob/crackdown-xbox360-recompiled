@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -48,11 +49,14 @@
 #include "keybinds.h"
 #include "language_setting.h"
 #include "launcher_achievements.h"
+#include "launcher_achievements_loader.h"
 #include "launcher_achievements_page.h"
+#include "title_update.h"
 #include "launcher_assets.h"
 #include "launcher_bug_report.h"
 #include "launcher_content_page.h"
 #include "launcher_header_art.h"
+#include "player_name.h"
 #include "launcher_l10n.h"
 #include "launcher_pacing.h"
 #include "launcher_pages.h"
@@ -212,14 +216,6 @@ std::vector<trg::Option> AspectRatioOptions() {
   return options;
 }
 
-std::vector<AchievementEntry> LoadAchievementEntries(const rex::system::AchievementManager& manager) {
-  std::vector<AchievementEntry> entries;
-  for (rex::system::AchievementInfo& info : manager.ListAchievements()) {
-    const bool unlocked = manager.IsUnlocked(info.id);
-    entries.push_back({std::move(info), unlocked});
-  }
-  return entries;
-}
 
 class LauncherDialog;
 LauncherDialog* g_dialog = nullptr;
@@ -239,12 +235,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     g_dialog = this;
     const int64_t init_ns = NowMonotonicNs();
     reveal_.Begin(init_ns);
-    if (game_.achievements) {
-      entries_ = LoadAchievementEntries(*game_.achievements);
-    }
-    if (game_.runtime && game_.immediate_drawer) {
-      icons_ = std::make_unique<rex::ui::AchievementIconCache>(game_.immediate_drawer, game_.runtime);
-    }
+    achievements_loader_ = std::make_unique<LauncherAchievementsLoader>(game_.runtime, game_.achievements,
+                                                                        game_.immediate_drawer);
     if (SelectedAspectRatio() != AspectRatio::k16x9) {
       SelectWindowSizeForAspect();
     }
@@ -282,6 +274,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   ~LauncherDialog() override {
     StopBackgroundWorkers();
+    achievements_loader_.reset();
     if (g_dialog == this) {
       g_dialog = nullptr;
     }
@@ -446,6 +439,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   bool BuildChanged() const { return content::SelectGuestBuild(content_->State()) != RunningBuild(); }
 
   void StartGame() {
+    if (achievements_loader_) {
+      achievements_loader_->Reset();
+    }
     if ((cb_.window_changed && cb_.window_changed()) || BuildChanged()) {
       if (!play_guard_.BeginRelaunch()) {
         return;
@@ -513,7 +509,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       slot.texture.reset();
       slot.pixels = 0;
     }
-    icons_.reset();
+    if (achievements_loader_) {
+      achievements_loader_->Reset();
+    }
   }
 
  private:
@@ -571,6 +569,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     pacer_.RequestShutdown();
     SetWindowStartupCloak(WindowHandle(), false);
     StopBackgroundWorkers();
+    if (achievements_loader_) {
+      achievements_loader_->Reset();
+    }
     if (updater_) {
       updater_->Cancel();
       if (updater_->Busy()) {
@@ -812,16 +813,40 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     return {};
   }
 
+  AchievementLoadRequest CurrentAchievementRequest() const {
+    const bool use_tu6 = content_ && content::SelectGuestBuild(content_->State()) == content::GuestBuild::kTitleUpdate6;
+    const uint32_t xbox_language = LanguageFor(settings_.Get(kLanguageSetting, kDefaultLanguage)).xbox_language;
+    return {paths_.game_dir, paths_.user_dir, use_tu6 ? TitleUpdateFolder(paths_.user_dir) : std::filesystem::path(),
+            game_files_ == GameFiles::kReady, use_tu6, xbox_language};
+  }
+
   void PageAchievements(trg::Ui& ui) {
-    if (!game_.achievements) {
+    if (!achievements_loader_) {
       ui.Paragraph("Install the game to see its achievements.");
       return;
     }
-    if (entries_.empty()) {
-      ui.Paragraph("This game lists no achievements.");
-      return;
+    achievements_loader_->EnsureLoaded(CurrentAchievementRequest());
+    switch (achievements_loader_->state()) {
+      case AchievementCatalogState::kGameNotInstalled:
+        ui.Paragraph("Install the game to see its achievements.");
+        return;
+      case AchievementCatalogState::kLoading:
+        ui.Paragraph("Loading achievements...");
+        return;
+      case AchievementCatalogState::kMetadataUnavailable:
+        ui.Paragraph("Achievement metadata could not be loaded from the installed game files.");
+        return;
+      case AchievementCatalogState::kMetadataInvalid:
+        ui.Paragraph("Achievement metadata in the installed game files is invalid or unsupported.");
+        return;
+      case AchievementCatalogState::kEmpty:
+        ui.Paragraph("This game lists no achievements.");
+        return;
+      case AchievementCatalogState::kReady:
+        break;
     }
-    DrawAchievementsPage(ui, entries_, icons_.get());
+    const std::string player_name = DisplayPlayerName(ui.settings().Get(kLocalPlayerNameKey, ""));
+    DrawAchievementsPage(ui, achievements_loader_->entries(), achievements_loader_->icons(), player_name);
   }
 
   void PagePlay(trg::Ui& ui) {
@@ -991,6 +1016,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       if (result.ok()) {
         game_files_ = outcome->files.state;
         REXLOG_INFO("Game files installed");
+        if (achievements_loader_) {
+          achievements_loader_->Invalidate("game_installed");
+          achievements_loader_->EnsureLoaded(CurrentAchievementRequest());
+        }
       } else {
         REXLOG_INFO("Game install cancelled");
       }
@@ -1183,6 +1212,19 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       ApplyLanguageIfChanged();
     }
     ui.Combo("Game language", kLanguageHelp, kLanguageSetting, kDefaultLanguage, cached_game_languages_);
+    ui.Row("Player name",
+           "Name shown for your local Xbox profile (up to 15 bytes). Leave empty for User.");
+    const std::string saved_name = ui.settings().Get(kLocalPlayerNameKey, "");
+    char name_buf[32]{};
+    const size_t copy_len = std::min(saved_name.size(), sizeof(name_buf) - 1);
+    std::memcpy(name_buf, saved_name.data(), copy_len);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputText("##local_player_name", name_buf, sizeof(name_buf))) {
+      const std::string accepted = AcceptPlayerNameEdit(saved_name, name_buf);
+      if (accepted != saved_name) {
+        ui.settings().Set(kLocalPlayerNameKey, accepted);
+      }
+    }
     ui.Toggle("Skip intro", "Start directly at the title screen", "crackdown_skip_intro", false, "Off", "On");
     ui.Combo("Frame rate",
              "The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
@@ -1460,8 +1502,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   GameSettings& settings_;
   LauncherGameContext game_;
   GameFiles::State game_files_;
-  std::vector<AchievementEntry> entries_;
-  std::unique_ptr<rex::ui::AchievementIconCache> icons_;
+  std::unique_ptr<LauncherAchievementsLoader> achievements_loader_;
   std::vector<MonitorInfo> monitors_;
   std::vector<GraphicsAdapter> graphics_adapters_;
   std::unique_ptr<rex::ui::ImmediateTexture> header_art_;

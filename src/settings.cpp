@@ -25,6 +25,7 @@
 #include "mouse_look.h"
 #include "multisampling.h"
 #include "platform.h"
+#include "player_name.h"
 #include "presentation_setting.h"
 #include "settings_file.h"
 
@@ -97,6 +98,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "crackdown_aspect_ratio",
       kLanguageSetting,
       "crackdown_launcher_language",
+      kLocalPlayerNameKey,
       kLetterboxSetting,
       "resolution_scale",
       "internal_render_scale",
@@ -144,7 +146,8 @@ bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 
 // Settings the running session reads itself, so changing one never needs a new process.
 bool IsLiveKey(std::string_view key) {
-  return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting;
+  return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting ||
+         key == kLocalPlayerNameKey;
 }
 
 bool IsWindowKey(std::string_view key) {
@@ -415,6 +418,7 @@ void GameSettings::Apply() const {
   ApplyAspectRatio();
   ApplyInternalRenderPath();
   ApplyMultisampling();
+  rex::cvar::SetFlagByName("user_language", std::to_string(LanguageFor(REXCVAR_GET(crackdown_language)).xbox_language));
   SetButtonPromptPreference(ParseButtonPromptPreference(REXCVAR_GET(crackdown_button_prompts)));
   mouse_look::Configure();
   SyncSavedCheats();
