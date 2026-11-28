@@ -1,6 +1,7 @@
 #include "launcher.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -52,8 +54,11 @@
 #include "launcher_content_page.h"
 #include "launcher_header_art.h"
 #include "launcher_l10n.h"
+#include "launcher_pacing.h"
 #include "launcher_pages.h"
 #include "launcher_quit.h"
+#include "launcher_startup.h"
+#include "launcher_transition.h"
 #include "lifecycle.h"
 #include "page_icons.h"
 #include "session_log.h"
@@ -230,8 +235,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         game_(game),
         game_files_(CheckAndLogGameFiles(paths_.game_dir).state),
         monitors_(ListMonitors()),
-        graphics_adapters_(ListGraphicsAdapters()) {
+        hardware_cache_(GraphicsBackendName()) {
     g_dialog = this;
+    const int64_t init_ns = NowMonotonicNs();
+    reveal_.Begin(init_ns);
     if (game_.achievements) {
       entries_ = LoadAchievementEntries(*game_.achievements);
     }
@@ -243,9 +250,20 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
     header_art_ = LoadHeaderArt(game_.immediate_drawer);
     sponsor_icon_ = LoadLauncherImage(game_.immediate_drawer, "sponsor-heart.png", true);
-    SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
+    cached_licenses_path_ = FindLicensesFile();
+    cached_bug_facts_ = CurrentBugReportFacts();
+    cached_aspect_options_ = AspectRatioOptions();
+    for (const auto& [value, label] : FrameRateOptions()) {
+      cached_frame_rate_options_.push_back({value, label});
+    }
+    for (const LauncherLanguageOption& opt : kLauncherLanguages) {
+      cached_launcher_languages_.push_back({opt.key, opt.label});
+    }
+    for (const GameLanguage& language : kGameLanguages) {
+      cached_game_languages_.push_back({language.key, language.label});
+    }
+    ApplyLanguageIfChanged();
     trg::SetTranslator(&TranslateLauncherText);
-    RefreshBugReportLogs();
     content_ = std::make_unique<ContentPage>(
         paths_.user_dir, paths_.game_dir,
         FindGuestImage(content::GuestBuild::kTitleUpdate6) != nullptr, paths_.save_error,
@@ -253,6 +271,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     updater_->StartCheck();
+    StartHardwareDiscovery();
     if (WindowFullscreen()) {
       restore_when_windowed_ = true;
       RequestFullscreen(false);
@@ -262,13 +281,27 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   ~LauncherDialog() override {
+    StopBackgroundWorkers();
     if (g_dialog == this) {
       g_dialog = nullptr;
     }
   }
 
+  void NotifyMinimized(bool minimized) {
+    minimized_ = minimized;
+    if (!minimized) {
+      pacer_.WakeUp();
+      loop_monitor_.Reset();
+    }
+  }
+
+  void NotifyResized() {
+    last_resize_ns_ = NowMonotonicNs();
+    pacer_.WakeUp();
+  }
+
   void FileDropped(const std::filesystem::path& path) {
-    if (starting_ || install_.running() || content_->Busy()) {
+    if (play_guard_.active() || install_.running() || content_->Busy()) {
       return;
     }
     if (PeekPackageKind(path) != PackageKind::kNotPackage) {
@@ -284,18 +317,53 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     if (done_) {
       return;
     }
+    const int64_t frame_start_ns = NowMonotonicNs();
+    const int64_t present_gap_ns = last_frame_end_ns_ > 0 && frame_start_ns >= last_frame_end_ns_
+                                       ? (frame_start_ns - last_frame_end_ns_)
+                                       : 0;
+
+    // Reveal the cloaked window after the first valid frame has completed submission and presentation.
+    if (!reveal_.revealed()) {
+      if (submitted_frames_ >= 1 && reveal_.OnFramePresented()) {
+        SetWindowStartupCloak(WindowHandle(), false);
+        REXLOG_INFO("Launcher startup: window revealed after first presented frame");
+      } else if (reveal_.CheckTimeout(frame_start_ns)) {
+        SetWindowStartupCloak(WindowHandle(), false);
+        REXLOG_WARN("Launcher startup: window revealed via safety timeout");
+      }
+    }
+
     PollInstall();
     content_->Poll();
     PollUpdate();
-    TrackPlacement();
+    PollHardwareDiscovery();
+
+    const bool focused = LocalInputAccepted();
+    const bool is_minimized = minimized_ || (cb_.window_minimized && cb_.window_minimized());
+    const LauncherIdleDecision idle = EvaluateLauncherIdle(
+        {true, is_minimized, false, focused, install_.running() || content_->Busy(), done_});
+
     if (!nav_taken_) {
       saved_nav_flags_ = io.ConfigFlags & kNavFlags;
       saved_has_gamepad_ = io.BackendFlags & ImGuiBackendFlags_HasGamepad;
       io.ConfigFlags |= kNavFlags;
       nav_taken_ = true;
     }
-    gamepad_.Update(io, LocalInputAccepted());
-    if (!starting_ && ImGui::IsKeyPressed(ImGuiKey_F11, false) && !fullscreen_gate_.Pending()) {
+
+    if (idle.poll_controllers) {
+      gamepad_.Update(io, focused, is_minimized);
+    } else {
+      gamepad_.Update(io, false, is_minimized);
+    }
+
+    if (!is_minimized) {
+      TrackPlacement();
+    }
+
+    const bool modal_or_popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    const bool f11_pressed = ImGui::IsKeyPressed(ImGuiKey_F11, false);
+    if (CanToggleLauncherFullscreen(starting_, f11_pressed, false, focused, modal_or_popup, io.WantTextInput,
+                                    fullscreen_gate_.Pending())) {
       ToggleLauncherFullscreen();
     }
     if (starting_ && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds && !LeavingFullscreen()) {
@@ -303,13 +371,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       return;
     }
     if (starting_) {
-      // TRG's hotkeys read the same key state, so release it before Frame() runs.
       io.ClearInputKeys();
       io.ClearInputMouse();
     }
     ImGui::BeginDisabled(starting_);
     launcher_->SetRenderScale(g_font_density);
-    SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
+    ApplyLanguageIfChanged();
     const trg::Result result = launcher_->Frame();
     ImGui::EndDisabled();
     if (result == trg::Result::kNone && !starting_) {
@@ -331,15 +398,42 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       case trg::Result::kNone:
         break;
     }
+
+    const int64_t frame_end_ns = NowMonotonicNs();
+    last_frame_end_ns_ = frame_end_ns;
+    ++submitted_frames_;
+    reveal_.OnFrameSubmitted();
+
+    if (!is_minimized) {
+      const LauncherFrameTimes times{frame_end_ns - frame_start_ns, 0, present_gap_ns};
+      const bool resize_active =
+          last_resize_ns_ > 0 && frame_end_ns >= last_resize_ns_ && (frame_end_ns - last_resize_ns_) < 500 * kLauncherNsPerMs;
+      const PresentStallReport stall = stall_tracker_.Observe(
+          frame_end_ns, {reveal_.revealed() ? "launcher_interactive" : "first_frame", "launcher",
+                         GraphicsBackendName(), WindowFullscreen() ? "fullscreen" : "windowed", present_gap_ns,
+                         resize_active, false});
+      if (stall.should_log) {
+        REXLOG_WARN("{}", stall.line);
+      }
+      if (const auto sample = loop_monitor_.RecordFrame(frame_end_ns, times, QueryCurrentThreadCpuTimeNs())) {
+        if (DetailedLoggingEnabled() || sample->first || sample->excessive_rate || sample->present_stall) {
+          REXLOG_INFO("{}", FormatLauncherLoopSample(GraphicsBackendName(), *sample));
+        }
+      }
+    }
   }
 
   // Every PLAY (mouse, Enter, Xbox Start) ends here. The one save happens here; StartGame never saves.
   void RequestPlay() {
-    if (starting_ || install_.running() || content_->Busy() || content_->NeedsAttention() ||
+    if (play_guard_.active() || starting_ || install_.running() || content_->Busy() || content_->NeedsAttention() ||
         game_files_ != GameFiles::kReady) {
       return;
     }
+    if (!play_guard_.BeginPlay()) {
+      return;
+    }
     if (!launcher_->Save()) {
+      play_guard_.AbortToIdle();
       return;
     }
     starting_ = true;
@@ -353,24 +447,34 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   void StartGame() {
     if ((cb_.window_changed && cb_.window_changed()) || BuildChanged()) {
+      if (!play_guard_.BeginRelaunch()) {
+        return;
+      }
       if (BuildChanged()) {
         const SaveSwitchResult saves = PrepareSaveGeneration(
             paths_.user_dir, GenerationFor(content::SelectGuestBuild(content_->State())));
         if (saves.blocks_play()) {
           starting_ = false;
+          play_guard_.AbortToIdle();
           launcher_->SetStatus(DescribeSaveSwitch(saves), 8);
           return;
         }
         GlobalLifecycle().RecordExit(ExitClassification::kGuestBuildSwitch);
       }
       if (cb_.restart && cb_.restart()) {
+        play_guard_.Complete();
         Finish(nullptr);
         return;
       }
       starting_ = false;
+      play_guard_.AbortToIdle();
       launcher_->SetStatus("Could not start the game in a new window. Press Play to try again.", 8);
       return;
     }
+    if (!play_guard_.BeginLaunch()) {
+      return;
+    }
+    play_guard_.Complete();
     RestoreStartupWindow();
     Finish(cb_.play);
   }
@@ -388,6 +492,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   // Runs inside the last frame; the in-game overlays share this ImGui context.
   void OnClose() override {
+    pacer_.RequestShutdown();
+    reveal_.OnCancel();
+    SetWindowStartupCloak(WindowHandle(), false);
+    StopBackgroundWorkers();
     if (updater_) {
       updater_->Cancel();
       if (updater_->Busy()) {
@@ -398,11 +506,71 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     gamepad_.Release(io);
     io.ConfigFlags = (io.ConfigFlags & ~kNavFlags) | saved_nav_flags_;
     io.BackendFlags = (io.BackendFlags & ~ImGuiBackendFlags_HasGamepad) | saved_has_gamepad_;
+    // Release launcher-only GPU textures; shared gameplay resources remain untouched.
+    header_art_.reset();
+    sponsor_icon_.reset();
+    for (PageIconSlot& slot : page_icons_) {
+      slot.texture.reset();
+      slot.pixels = 0;
+    }
+    icons_.reset();
   }
 
  private:
+  void ApplyLanguageIfChanged() {
+    const std::string lang = settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage);
+    if (lang != last_language_) {
+      last_language_ = lang;
+      SetLauncherLanguage(lang);
+    }
+  }
+
+  void StartHardwareDiscovery() {
+    StopHardwareWorker();
+    stop_hw_worker_.store(false, std::memory_order_release);
+    const uint64_t gen = hardware_cache_.BeginRefresh(GraphicsBackendName());
+    const std::string backend = GraphicsBackendName();
+    hw_worker_ = std::thread([this, gen, backend]() {
+      std::vector<GraphicsAdapter> adapters = ListGraphicsAdapters();
+      const bool cancelled = stop_hw_worker_.load(std::memory_order_acquire);
+      const bool ok = !adapters.empty();
+      hardware_cache_.PublishResult(gen, backend, std::move(adapters), ok, cancelled, false,
+                                    ok ? std::string() : std::string("No compatible GPU adapter found"));
+    });
+  }
+
+  void PollHardwareDiscovery() {
+    const HardwareCacheSnapshot snap = hardware_cache_.Snapshot();
+    if (snap.generation != cached_hw_generation_ || snap.state != cached_hw_state_) {
+      cached_hw_generation_ = snap.generation;
+      cached_hw_state_ = snap.state;
+      if (snap.has_valid_data) {
+        graphics_adapters_ = snap.adapters;
+        cached_adapter_options_.clear();
+        for (const auto& [option_value, label] : GraphicsAdapterOptions(graphics_adapters_)) {
+          cached_adapter_options_.push_back({option_value, label});
+        }
+      }
+    }
+  }
+
+  void StopHardwareWorker() {
+    stop_hw_worker_.store(true, std::memory_order_release);
+    hardware_cache_.CancelActive();
+    if (hw_worker_.joinable()) {
+      hw_worker_.join();
+    }
+  }
+
+  void StopBackgroundWorkers() {
+    StopHardwareWorker();
+  }
+
   void Finish(std::function<void()> action) {
     done_ = true;
+    pacer_.RequestShutdown();
+    SetWindowStartupCloak(WindowHandle(), false);
+    StopBackgroundWorkers();
     if (updater_) {
       updater_->Cancel();
       if (updater_->Busy()) {
@@ -844,7 +1012,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     ui.Row("Monitor", "The display the game opens on.");
     MonitorCombo();
     if (ui.Combo("Aspect Ratio", "Sets the game's target rendering format and the Window size choices.",
-                 "crackdown_aspect_ratio", "16:9", AspectRatioOptions())) {
+                 "crackdown_aspect_ratio", "16:9", cached_aspect_options_)) {
       SelectWindowSizeForAspect();
     }
     ui.Row("VSync", "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.");
@@ -957,21 +1125,35 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageGraphics(trg::Ui& ui) {
-    if (const std::optional<int> adapter = ResolveGraphicsAdapter(
-            settings_.Get("crackdown_graphics_adapter"), graphics_adapters_)) {
-      const std::string value = std::to_string(*adapter);
-      settings_.Set("crackdown_graphics_adapter", value);
-      std::vector<trg::Option> adapters;
-      for (const auto& [option_value, label] : GraphicsAdapterOptions(graphics_adapters_)) {
-        adapters.push_back({option_value, label});
-      }
+    const HardwareCacheSnapshot hw = hardware_cache_.Snapshot();
+    if (hw.loading && !hw.has_valid_data) {
+      ui.Info("Graphics card", "Detecting graphics hardware...");
+    } else if (hw.has_valid_data && !cached_adapter_options_.empty()) {
+      const EffectiveGpuSelection gpu =
+          ResolveEffectiveGpu(settings_.Get("crackdown_graphics_adapter"), graphics_adapters_);
+      const std::string fallback_value = gpu.effective_index ? std::to_string(*gpu.effective_index) : std::string("0");
       ui.Combo("Graphics card", "Selects which GPU renders the game and restarts the game window.",
-               "crackdown_graphics_adapter", value.c_str(), adapters);
+               "crackdown_graphics_adapter", fallback_value.c_str(), cached_adapter_options_);
+      if (gpu.fallback_active && !gpu.effective_name.empty()) {
+        const std::string note = "Configured GPU (" + gpu.configured + ") is unavailable; using " + gpu.effective_name +
+                                 " until you select another card.";
+        ui.Help(note.c_str());
+      }
+    } else if (hw.state == HardwareCacheState::kRefreshFailed || hw.state == HardwareCacheState::kConfirmedUnavailable) {
+      if (ui.ButtonRow("Graphics card", "Could not detect a compatible GPU adapter.", "Retry detection")) {
+        StartHardwareDiscovery();
+      }
+    }
+    const AspectRatio aspect = SelectedAspectRatio();
+    if (!cached_render_res_valid_ || cached_render_res_aspect_ != aspect) {
+      cached_render_res_aspect_ = aspect;
+      cached_render_res_options_ = RenderResolutionOptions(aspect);
+      cached_render_res_valid_ = true;
     }
     ui.Combo("Render resolution",
              "Draws the game at a multiple of its own picture, then scales it to the window. Higher is sharper and "
              "costs more GPU time. Window size is separate.",
-             "resolution_scale", "1", RenderResolutionOptions(SelectedAspectRatio()));
+             "resolution_scale", "1", cached_render_res_options_);
     ui.Combo("Internal render resolution",
              "Renders the game internally at a lower resolution, then scales it to the selected render resolution. "
              "Lower values improve GPU performance but reduce image sharpness.",
@@ -996,28 +1178,16 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageGameplay(trg::Ui& ui) {
-    std::vector<trg::Option> launcher_languages;
-    for (const LauncherLanguageOption& opt : kLauncherLanguages) {
-      launcher_languages.push_back({opt.key, opt.label});
-    }
     if (ui.Combo("Launcher language", "Language used by the launcher interface. Changes apply immediately.",
-                 kLauncherLanguageSetting, kDefaultLauncherLanguage, launcher_languages)) {
-      SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
+                 kLauncherLanguageSetting, kDefaultLauncherLanguage, cached_launcher_languages_)) {
+      ApplyLanguageIfChanged();
     }
-    std::vector<trg::Option> languages;
-    for (const GameLanguage& language : kGameLanguages) {
-      languages.push_back({language.key, language.label});
-    }
-    ui.Combo("Game language", kLanguageHelp, kLanguageSetting, kDefaultLanguage, languages);
+    ui.Combo("Game language", kLanguageHelp, kLanguageSetting, kDefaultLanguage, cached_game_languages_);
     ui.Toggle("Skip intro", "Start directly at the title screen", "crackdown_skip_intro", false, "Off", "On");
-    std::vector<trg::Option> frame_rates;
-    for (const auto& [value, label] : FrameRateOptions()) {
-      frame_rates.push_back({value, label});
-    }
     ui.Combo("Frame rate",
              "The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
              "console's own timing.",
-             "crackdown_frame_rate", "60", frame_rates);
+             "crackdown_frame_rate", "60", cached_frame_rate_options_);
     ui.Toggle("Frame rate in title", "Shows the game's frame rate in the window title: Crackdown Recompiled | FPS: 60.00",
               "crackdown_show_fps", true, "Off", "On");
     ui.Toggle("Render resolution in title", "Shows the game's render resolution in the window title",
@@ -1154,7 +1324,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageBugReport(trg::Ui& ui) {
-    const BugReportFacts facts = CurrentBugReportFacts();
+    if (!bug_logs_loaded_) {
+      bug_logs_loaded_ = true;
+      RefreshBugReportLogs();
+    }
+    const BugReportFacts& facts = cached_bug_facts_;
     ui.Heading("Environment");
     ui.Info("Port version", (facts.port_version + " (" + facts.build_config + ")").c_str());
     ui.Info("Game", facts.game_build.c_str());
@@ -1262,9 +1436,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
             "ReXGlue SDK " REXGLUE_VERSION_STRING "   \xC2\xB7   TRG Launcher " CRACKDOWN_TRG_VERSION
             "   \xC2\xB7   Dear ImGui   \xC2\xB7   SDL3   \xC2\xB7   NanoSVG");
     ui.Info("Credits", "SauloB   \xC2\xB7   ReXGlue SDK   \xC2\xB7   TRG Launcher   \xC2\xB7   Dear ImGui   \xC2\xB7   SDL3");
-    if (const std::filesystem::path licenses = FindLicensesFile(); !licenses.empty()) {
+    if (!cached_licenses_path_.empty()) {
       if (ui.ButtonRow("Licenses", "Third-party open-source licenses bundled with this port.", "Open licenses")) {
-        trg::OpenInFileManager(Utf8(licenses));
+        trg::OpenInFileManager(Utf8(cached_licenses_path_));
       }
     }
     ui.Link(DisplayUrl(kRepositoryUrl).c_str(), kRepositoryUrl);
@@ -1319,6 +1493,32 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   trg::Task install_;
   std::unique_ptr<trg::update::UpdateController> updater_;
   bool skip_finish_save_ = false;
+  HardwareDiscoveryCache hardware_cache_;
+  std::atomic<bool> stop_hw_worker_{false};
+  std::thread hw_worker_;
+  uint64_t cached_hw_generation_ = 0;
+  HardwareCacheState cached_hw_state_ = HardwareCacheState::kNoDataYet;
+  std::vector<trg::Option> cached_adapter_options_;
+  std::vector<trg::Option> cached_aspect_options_;
+  std::vector<trg::Option> cached_render_res_options_;
+  AspectRatio cached_render_res_aspect_ = AspectRatio::k16x9;
+  bool cached_render_res_valid_ = false;
+  std::vector<trg::Option> cached_frame_rate_options_;
+  std::vector<trg::Option> cached_launcher_languages_;
+  std::vector<trg::Option> cached_game_languages_;
+  std::filesystem::path cached_licenses_path_;
+  BugReportFacts cached_bug_facts_;
+  bool bug_logs_loaded_ = false;
+  std::string last_language_;
+  LauncherFramePacer pacer_;
+  LauncherLoopMonitor loop_monitor_;
+  PresentStallTracker stall_tracker_;
+  WindowRevealController reveal_;
+  PlayTransitionGuard play_guard_;
+  int64_t last_frame_end_ns_ = 0;
+  int64_t last_resize_ns_ = 0;
+  int64_t submitted_frames_ = 0;
+  bool minimized_ = false;
 };
 
 bool g_skipped_once = false;
@@ -1409,6 +1609,7 @@ void PrepareLauncherWindow() {
   rex::cvar::SetFlagByName("window_height", std::to_string(height));
   // Monitor 0 lets SDL centre the window on the primary display, whatever the display order.
   rex::cvar::SetFlagByName("monitor", "0");
+  RequestPreShowStartupCloak(true);
   const WindowPlacement saved = SavedLauncherPlacement();
   InstallPreShowPlacement(PlanPreShow(saved, WorkAreas()), saved);
 }
@@ -1421,6 +1622,18 @@ void ShowLauncher(rex::ui::ImGuiDrawer* drawer, LauncherPaths paths, GameSetting
 void LauncherFileDropped(const std::filesystem::path& path) {
   if (g_dialog) {
     g_dialog->FileDropped(path);
+  }
+}
+
+void NotifyLauncherWindowMinimized(bool minimized) {
+  if (g_dialog) {
+    g_dialog->NotifyMinimized(minimized);
+  }
+}
+
+void NotifyLauncherWindowResized() {
+  if (g_dialog) {
+    g_dialog->NotifyResized();
   }
 }
 

@@ -46,12 +46,15 @@ struct WindowState {
 
 inline constexpr int kMinPlacementWidth = 320;
 inline constexpr int kMinPlacementHeight = 240;
+inline constexpr int kMaxPlacementExtent = 32768;
 inline constexpr int kMinVisibleWidth = 100;
 inline constexpr int kMinVisibleHeight = 50;
 inline constexpr double kPlacementSaveDelaySeconds = 0.5;
 
 inline bool PlacementIsSet(const WindowPlacement& placement) {
-  return placement.normal.width() >= kMinPlacementWidth && placement.normal.height() >= kMinPlacementHeight;
+  const int64_t w = int64_t(placement.normal.right) - int64_t(placement.normal.left);
+  const int64_t h = int64_t(placement.normal.bottom) - int64_t(placement.normal.top);
+  return w >= kMinPlacementWidth && h >= kMinPlacementHeight && w <= kMaxPlacementExtent && h <= kMaxPlacementExtent;
 }
 
 // Enough of the window must lie on a display to be grabbed. Display coordinates may be negative.
@@ -60,13 +63,38 @@ inline bool PlacementIsVisible(const WindowPlacement& placement, std::span<const
     return false;
   }
   for (const Rect& area : work_areas) {
-    const int width = std::min(placement.normal.right, area.right) - std::max(placement.normal.left, area.left);
-    const int height = std::min(placement.normal.bottom, area.bottom) - std::max(placement.normal.top, area.top);
+    const int64_t width =
+        int64_t(std::min(placement.normal.right, area.right)) - int64_t(std::max(placement.normal.left, area.left));
+    const int64_t height =
+        int64_t(std::min(placement.normal.bottom, area.bottom)) - int64_t(std::max(placement.normal.top, area.top));
     if (width >= kMinVisibleWidth && height >= kMinVisibleHeight) {
       return true;
     }
   }
   return false;
+}
+
+// Recovers a usable rectangle on an available monitor when the saved monitor was disconnected.
+// Leaves placements that are already visible untouched. Keeps the title bar accessible.
+inline std::optional<Rect> RecoverDisconnectedPlacement(const WindowPlacement& saved,
+                                                        std::span<const Rect> work_areas) {
+  if (!PlacementIsSet(saved) || work_areas.empty()) {
+    return std::nullopt;
+  }
+  if (PlacementIsVisible(saved, work_areas)) {
+    return saved.normal;
+  }
+  const Rect& target = work_areas.front();
+  const int target_w = target.width();
+  const int target_h = target.height();
+  if (target_w < kMinPlacementWidth || target_h < kMinPlacementHeight) {
+    return std::nullopt;
+  }
+  const int w = std::clamp(saved.normal.width(), kMinPlacementWidth, target_w);
+  const int h = std::clamp(saved.normal.height(), kMinPlacementHeight, target_h);
+  const int left = target.left + (target_w - w) / 2;
+  const int top = std::max(target.top, target.top + (target_h - h) / 2);
+  return Rect{left, top, left + w, top + h};
 }
 
 // A maximized window with an unusable rectangle is maximized where the window already is.
@@ -89,10 +117,18 @@ inline PreShowPlan PlanPreShow(const WindowPlacement& saved, std::span<const Rec
 template <typename Settings>
 WindowPlacement ReadPlacement(const Settings& settings) {
   WindowPlacement placement;
-  placement.normal.left = settings.GetInt(kLauncherXKey, 0);
-  placement.normal.top = settings.GetInt(kLauncherYKey, 0);
-  placement.normal.right = placement.normal.left + settings.GetInt(kLauncherWidthKey, 0);
-  placement.normal.bottom = placement.normal.top + settings.GetInt(kLauncherHeightKey, 0);
+  const int64_t left = settings.GetInt(kLauncherXKey, 0);
+  const int64_t top = settings.GetInt(kLauncherYKey, 0);
+  const int64_t width = settings.GetInt(kLauncherWidthKey, 0);
+  const int64_t height = settings.GetInt(kLauncherHeightKey, 0);
+  if (width >= kMinPlacementWidth && height >= kMinPlacementHeight && width <= kMaxPlacementExtent &&
+      height <= kMaxPlacementExtent && left >= -kMaxPlacementExtent * 4 && left <= kMaxPlacementExtent * 4 &&
+      top >= -kMaxPlacementExtent * 4 && top <= kMaxPlacementExtent * 4) {
+    placement.normal.left = int(left);
+    placement.normal.top = int(top);
+    placement.normal.right = int(left + width);
+    placement.normal.bottom = int(top + height);
+  }
   placement.maximized = settings.GetBool(kLauncherMaximizedKey, false);
   return placement;
 }

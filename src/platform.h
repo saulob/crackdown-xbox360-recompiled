@@ -58,11 +58,11 @@ struct GraphicsFallbackInfo {
   std::string game_dir;
   std::string game_files_status;
   bool game_files_ready = false;
+  std::string error_report;
 };
 
-// Tells the player that graphics could not start. Windows shows a message box. Linux opens the launcher's window,
-// drawn on an SDL surface with no GPU: it shows the game files and graphics status, and Play explains the failure.
-// Returns when the player closes it.
+// Tells the player that graphics could not start. Windows shows a native error dialog; Linux opens an SDL surface
+// fallback with stderr fallback if headless. Returns when the player closes it.
 void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info);
 
 // True while Shift is held. On Linux SDL only knows the keyboard once a window has focus.
@@ -93,6 +93,14 @@ std::optional<WindowState> QueryWindowState(void* native_handle);
 
 // Puts the window at the placement: the restored rectangle first, then maximized when asked.
 void ApplyWindowPlacement(void* native_handle, const WindowPlacement& placement);
+
+// Windows: cloaks/uncloaks the window via DWMWA_CLOAK so D3D12 can present the first valid frame before reveal,
+// preventing white window flashes without deadlocking swapchain creation. No-op elsewhere.
+void SetWindowStartupCloak(void* native_handle, bool cloaked);
+void RequestPreShowStartupCloak(bool enable);
+
+// Windows: restores a relaunched game window if the handoff inherited a minimized state. No-op elsewhere.
+void CompleteLauncherHandoff(void* native_handle);
 
 struct PreShowResult {
   WindowPlacement startup;  // where the window was created

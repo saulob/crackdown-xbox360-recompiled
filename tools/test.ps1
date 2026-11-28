@@ -32,6 +32,7 @@ param(
     [switch]$Lote7,
     [switch]$Lote8,
     [switch]$Lote9,
+    [switch]$Lote10,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -53,17 +54,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -77,6 +78,7 @@ if (-not $requestedGroup) {
     elseif ($Lote7) { $requestedGroup = 'lote7' }
     elseif ($Lote8) { $requestedGroup = 'lote8' }
     elseif ($Lote9) { $requestedGroup = 'lote9' }
+    elseif ($Lote10) { $requestedGroup = 'lote10' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -84,7 +86,7 @@ if (-not $requestedGroup) {
 # Pure-logic test catalog mapped to logical groups.
 $pureGroupMap = @{
     launcher_achievements_tests      = @('pure', 'launcher', 'lote1', 'lote9')
-    launcher_pages_tests             = @('pure', 'launcher', 'lote8', 'lote9')
+    launcher_pages_tests             = @('pure', 'launcher', 'lote8', 'lote9', 'lote10')
     achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8')
     aspect_ratio_tests               = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
     d3d12_async_submission_tests     = @('pure', 'graphics', 'gpu', 'lote2', 'lote5', 'lote6', 'lote7')
@@ -103,51 +105,52 @@ $pureGroupMap = @{
     save_compat_tests                = @('pure', 'save')
     save_generation_tests            = @('pure', 'save')
     packaging_tests                  = @('pure', 'content')
-    cursor_hider_tests               = @('pure', 'input', 'lote8')
+    cursor_hider_tests               = @('pure', 'input', 'lote8', 'lote10')
     entity_registry_tests            = @('pure', 'guest')
     expected_miss_tests              = @('pure', 'guest')
     font_atlas_tests                 = @('pure', 'graphics')
-    frame_timing_tests               = @('pure', 'graphics', 'gpu', 'cpu', 'timing', 'lote5', 'lote6', 'lote7')
+    frame_timing_tests               = @('pure', 'graphics', 'gpu', 'cpu', 'timing', 'lote5', 'lote6', 'lote7', 'lote10')
     internal_render_scale_tests      = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
-    graphics_adapter_tests           = @('pure', 'graphics', 'display', 'lote4', 'lote7', 'lote9')
+    graphics_adapter_tests           = @('pure', 'graphics', 'display', 'lote4', 'lote7', 'lote9', 'lote10')
     guest_fault_region_tests         = @('pure', 'guest', 'diagnostics', 'lote1', 'lote4')
     guest_isolation_tests            = @('pure', 'guest', 'cpu', 'lote5')
     guest_layout_tests               = @('pure', 'guest', 'cpu', 'lote5')
     installer_sha256_tests           = @('pure', 'updater')
     installer_tests                  = @('pure', 'updater')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
-    keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9')
+    keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9')
-    launcher_assets_tests            = @('pure', 'launcher', 'lote9')
-    launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote9')
-    lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8')
-    dpi_tests                        = @('pure', 'launcher', 'display', 'lote7', 'lote9')
+    launcher_assets_tests            = @('pure', 'launcher', 'lote9', 'lote10')
+    launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote9', 'lote10')
+    lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote10')
+    dpi_tests                        = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
     lote2_gpu_hardening_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote2', 'lote4', 'lote6', 'lote7')
     lote3_audio_hardening_tests      = @('pure', 'audio', 'patches', 'lote3')
-    lote4_diagnostics_tests          = @('pure', 'diagnostics', 'lote4')
+    lote4_diagnostics_tests          = @('pure', 'diagnostics', 'lote4', 'lote10')
     lote4_retention_tests            = @('pure', 'diagnostics', 'lote4')
     lote5_cpu_runtime_tests          = @('pure', 'cpu', 'patches', 'lote5', 'lote6', 'lote7')
     lote6_gpu_performance_tests      = @('pure', 'graphics', 'gpu', 'patches', 'lote6', 'lote7')
     lote7_display_rendering_timing_tests = @('pure', 'graphics', 'gpu', 'display', 'timing', 'patches', 'lote7')
-    lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8')
-    lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9')
+    lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8', 'lote10')
+    lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9', 'lote10')
+    lote10_launcher_robustness_tests = @('pure', 'launcher', 'display', 'timing', 'input', 'diagnostics', 'lote10')
     log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
     crash_report_tests               = @('pure', 'updater', 'diagnostics', 'lote4')
     massive_server_guard_tests       = @('pure', 'guest')
     mouse_look_tests                 = @('pure', 'input', 'lote1', 'lote8')
     nan_guard_rules_tests            = @('pure', 'graphics', 'gpu', 'lote6')
     orb_map_rules_tests              = @('pure', 'guest')
-    presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9')
-    relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4')
+    presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
+    relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10')
     save_recovery_tests              = @('pure', 'save', 'lote1')
     sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8')
-    settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9')
+    settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10')
     update_tests                     = @('pure', 'updater')
     update_helper_tests              = @('pure', 'updater')
     user_data_tests                  = @('pure', 'content', 'lote4')
     vehicle_action_step_tests        = @('pure', 'guest', 'timing', 'lote7')
     visibility_grid_guard_tests      = @('pure', 'graphics', 'lote7')
-    window_placement_tests           = @('pure', 'launcher', 'display', 'lote7', 'lote9')
+    window_placement_tests           = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
     window_title_tests               = @('pure', 'launcher', 'lote9')
     xaudio_barrier_tests             = @('pure', 'audio', 'lote3')
 }

@@ -1,6 +1,7 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -29,6 +30,7 @@
 #include "crash_dump.h"
 #include "crash_report.h"
 #include "dpi.h"
+#include "launcher_transition.h"
 #include "log_path.h"
 #include "relaunch_command.h"
 #include "session_log.h"
@@ -94,6 +96,46 @@ PreShowPlan g_plan;
 WindowPlacement g_saved;
 HHOOK g_hook = nullptr;
 std::optional<PreShowResult> g_result;
+bool g_pre_show_cloak = false;
+std::atomic<bool> g_error_ui_active{false};
+
+using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+
+DwmSetWindowAttributeFn LoadDwmSetWindowAttribute() {
+  static const DwmSetWindowAttributeFn fn = []() -> DwmSetWindowAttributeFn {
+    if (HMODULE dll = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+      if (FARPROC proc = GetProcAddress(dll, "DwmSetWindowAttribute")) {
+        return reinterpret_cast<DwmSetWindowAttributeFn>(reinterpret_cast<void*>(proc));
+      }
+    }
+    return nullptr;
+  }();
+  return fn;
+}
+
+void ApplyDwmCloak(HWND hwnd, bool cloaked) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return;
+  }
+  if (const auto set_attr = LoadDwmSetWindowAttribute()) {
+    constexpr DWORD kDwmwaCloak = 13;
+    const BOOL value = cloaked ? TRUE : FALSE;
+    set_attr(hwnd, kDwmwaCloak, &value, sizeof(value));
+  }
+}
+
+void ApplyDwmDarkFrame(HWND hwnd) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return;
+  }
+  if (const auto set_attr = LoadDwmSetWindowAttribute()) {
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    const BOOL enabled = TRUE;
+    set_attr(hwnd, kDwmwaUseImmersiveDarkMode, &enabled, sizeof(enabled));
+  }
+}
+
+static_assert(kHandoffShowCommand == SW_SHOWNORMAL);
 
 LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
   const auto* message = reinterpret_cast<const CWPSTRUCT*>(lparam);
@@ -102,6 +144,11 @@ LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
     HHOOK hook = g_hook;
     g_hook = nullptr;
     const HWND window = message->hwnd;
+    ApplyDwmDarkFrame(window);
+    if (g_pre_show_cloak) {
+      ApplyDwmCloak(window, true);
+      g_pre_show_cloak = false;
+    }
     RECT before;
     GetWindowRect(window, &before);
     g_result = PreShowResult{{{before.left, before.top, before.right, before.bottom}, false}, g_saved};
@@ -332,8 +379,12 @@ void ShowFatalMessage(const std::string& text) {
   MessageBoxA(nullptr, text.c_str(), kWindowTitle, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
-void RunLauncherWithoutGraphics(const GraphicsFallbackInfo&) {
-  ShowFatalMessage(kGraphicsUnavailableText);
+void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info) {
+  if (g_error_ui_active.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  ShowFatalMessage(info.error_report.empty() ? std::string(kGraphicsUnavailableText) : info.error_report);
+  g_error_ui_active.store(false, std::memory_order_release);
 }
 
 bool GraphicalSessionAvailable() {
@@ -377,8 +428,31 @@ void ApplyWindowPlacement(void* native_handle, const WindowPlacement& placement)
   }
 }
 
+void SetWindowStartupCloak(void* native_handle, bool cloaked) {
+  ApplyDwmCloak(static_cast<HWND>(native_handle), cloaked);
+}
+
+void RequestPreShowStartupCloak(bool enable) {
+  g_pre_show_cloak = enable;
+  if (enable && !g_hook) {
+    g_result.reset();
+    g_hook = SetWindowsHookExW(WH_CALLWNDPROC, PreShowProc, nullptr, GetCurrentThreadId());
+  }
+}
+
+void CompleteLauncherHandoff(void* native_handle) {
+  const HWND window = static_cast<HWND>(native_handle);
+  if (!window || !IsWindow(window)) {
+    return;
+  }
+  if (IsIconic(window)) {
+    ShowWindow(window, SW_SHOWNORMAL);
+  }
+  SetForegroundWindow(window);
+}
+
 void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& saved) {
-  if (g_hook || !plan.Needed()) {
+  if (g_hook || (!plan.Needed() && !g_pre_show_cloak)) {
     return;
   }
   g_plan = plan;
@@ -392,6 +466,7 @@ std::optional<PreShowResult> TakePreShowResult() {
     UnhookWindowsHookEx(g_hook);
     g_hook = nullptr;
   }
+  g_pre_show_cloak = false;
   std::optional<PreShowResult> result = g_result;
   g_result.reset();
   return result;
@@ -419,6 +494,8 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   std::wstring command_line = GetCommandLineW();
   command_line += L' ';
   command_line += extra_args;
+  command_line += L' ';
+  command_line += kLauncherHandoffWideArg;
   wchar_t exe[MAX_PATH];
   if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
     CancelSessionLogHandoff();
@@ -426,6 +503,8 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   }
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESHOWWINDOW;
+  startup.wShowWindow = kHandoffShowCommand;
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(exe, command_line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
                       &process)) {
@@ -833,6 +912,12 @@ void ApplyWindowPlacement(void*, const WindowPlacement& placement) {
     SDL_MaximizeWindow(window);
   }
 }
+
+void SetWindowStartupCloak(void*, bool) {}
+
+void RequestPreShowStartupCloak(bool) {}
+
+void CompleteLauncherHandoff(void*) {}
 
 void InstallPreShowPlacement(const PreShowPlan&, const WindowPlacement&) {}
 

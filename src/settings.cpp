@@ -71,6 +71,10 @@ REXCVAR_DEFINE_INT32(cheat_hidden_orbs_on_map, 0, "Crackdown",
                      "Uncollected hidden orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
 REXCVAR_DEFINE_BOOL(crackdown_launcher_fullscreen, false, "Crackdown",
                     "Launcher was left in its own F11 fullscreen, written by the launcher");
+REXCVAR_DEFINE_BOOL(crackdown_launcher_handoff, false, "Crackdown",
+                    "Process was started via a launcher-to-game handoff");
+REXCVAR_DEFINE_INT32(crackdown_relaunch_attempt, 0, "Crackdown",
+                     "Bounded relaunch attempt counter to prevent relaunch loops");
 REXCVAR_DEFINE_STRING(crackdown_button_prompts, "auto", "Crackdown",
                       "Controller button prompts: auto, xbox or playstation");
 
@@ -467,12 +471,12 @@ void ApplyGraphicsAdapter() {
   const auto chosen = std::find_if(adapters.begin(), adapters.end(),
                                    [&](const GraphicsAdapter& adapter) { return adapter.index == *index; });
   if (ParseGraphicsAdapter(setting) && ParseGraphicsAdapter(setting) != index) {
-    REXLOG_WARN("Graphics card {} is not available, using {} (adapter {})", setting, chosen->name, *index);
+    REXLOG_WARN("Configured graphics card {} is unavailable; using fallback {} (adapter {})", setting, chosen->name,
+                *index);
   } else {
     REXLOG_INFO("Graphics card: {} (adapter {})", chosen->name, *index);
   }
   rex::cvar::SetFlagByName("d3d12_adapter", std::to_string(*index));
-  rex::cvar::SetFlagByName("crackdown_graphics_adapter", std::to_string(*index));
 #endif
 }
 

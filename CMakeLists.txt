@@ -227,6 +227,7 @@ set(CRACKDOWN_SOURCES
     src/launcher_bug_report.cpp
     src/launcher_content_page.cpp
     src/launcher_l10n.cpp
+    src/launcher_pacing.cpp
     src/lifecycle.cpp
     src/log_filter.cpp
     src/log_path.cpp

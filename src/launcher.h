@@ -49,6 +49,7 @@ struct LauncherCallbacks {
   std::function<void*()> window_handle;     // the native window the launcher is shown in
   std::function<bool()> window_fullscreen;
   std::function<void(bool)> set_window_fullscreen;  // the launcher's own temporary fullscreen
+  std::function<bool()> window_minimized;
 };
 
 // `density` is the window's display scale, so text is rasterized for its real pixel size.
@@ -84,5 +85,9 @@ void ShowLauncher(rex::ui::ImGuiDrawer* drawer, LauncherPaths paths, GameSetting
 
 // A file or folder dropped on the launcher window is offered as the install source. Call on the UI thread.
 void LauncherFileDropped(const std::filesystem::path& path);
+
+// Window state notifications from CrackdownApp so the launcher can throttle minimized work and classify resize stalls.
+void NotifyLauncherWindowMinimized(bool minimized);
+void NotifyLauncherWindowResized();
 
 }  // namespace crackdown

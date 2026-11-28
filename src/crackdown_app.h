@@ -47,6 +47,9 @@
 #include "internal_render_scale.h"
 #include "language_setting.h"
 #include "launcher.h"
+#include "launcher_pacing.h"
+#include "launcher_startup.h"
+#include "launcher_transition.h"
 #include "lifecycle.h"
 #include "log_filter.h"
 #include "log_path.h"
@@ -142,26 +145,47 @@ class CrackdownApp : public rex::ReXApp {
   bool SetupPresentation() override {
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGraphicsInit);
     crackdown::GlobalLifecycle().RecordSubsystemTransition("graphics_init");
+    startup_stages_.Mark(crackdown::StartupStage::kRendererInitStarted, crackdown::NowMonotonicNs());
     if (!crackdown::GraphicalSessionAvailable()) {
       crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kGraphicsInit,
                                                         "No usable graphical display session");
+      startup_stages_.Fail(crackdown::StartupStage::kRendererInitStarted, crackdown::NowMonotonicNs(),
+                           "No usable graphical display session");
       REXLOG_ERROR("STARTUP FAILURE (graphics_init): No usable graphical display session");
       rex::FlushLogging();
       return false;
     }
+    const std::string plugin_issue =
+        crackdown::CheckGpuPluginConfig(rex::cvar::GetFlagByName("gpu_plugin"), shipped_config_);
+    if (!plugin_issue.empty()) {
+      crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kGraphicsInit, plugin_issue);
+      startup_stages_.Fail(crackdown::StartupStage::kRendererInitStarted, crackdown::NowMonotonicNs(), plugin_issue);
+      REXLOG_ERROR("STARTUP FAILURE (graphics_init): {}", plugin_issue);
+      rex::FlushLogging();
+      crackdown::RunLauncherWithoutGraphics(DescribeGameFiles(plugin_issue, true));
+      return false;
+    }
     if (rex::ReXApp::SetupPresentation()) {
+      const int64_t now_ns = crackdown::NowMonotonicNs();
+      startup_stages_.Mark(crackdown::StartupStage::kRendererInitCompleted, now_ns);
       if (window()) {
+        startup_stages_.Mark(crackdown::StartupStage::kWindowCreated, now_ns);
         AttachMouseFocusGate(window());
+        if (!show_launcher_) {
+          crackdown::SetWindowStartupCloak(window()->GetNativeWindowHandle(), false);
+        }
       }
       crackdown::RecordGpuTimelineEvent("Presentation initialized");
       return true;
     }
     crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kGraphicsInit,
                                                       "Graphics presentation initialization failed");
+    startup_stages_.Fail(crackdown::StartupStage::kRendererInitStarted, crackdown::NowMonotonicNs(),
+                         "Graphics presentation initialization failed");
     REXLOG_ERROR("STARTUP FAILURE (graphics_init): Graphics presentation unavailable");
     REXLOG_WARN("Graphics unavailable; showing the graphics error");
     rex::FlushLogging();
-    crackdown::RunLauncherWithoutGraphics(DescribeGameFiles());
+    crackdown::RunLauncherWithoutGraphics(DescribeGameFiles("Graphics presentation initialization failed", false));
     return false;
   }
 
@@ -208,11 +232,27 @@ class CrackdownApp : public rex::ReXApp {
 
   void OnWindowFocusChanged(bool focused) override { OnWindowFocus(focused, window(), imgui_drawer()); }
 
+  void OnWindowMinimized() override {
+    window_minimized_ = true;
+    crackdown::NotifyLauncherWindowMinimized(true);
+  }
+
+  void OnWindowRestored() override {
+    window_minimized_ = false;
+    crackdown::NotifyLauncherWindowMinimized(false);
+  }
+
+  void OnWindowResized(uint32_t, uint32_t) override { crackdown::NotifyLauncherWindowResized(); }
+
   void OnPreSetup(rex::RuntimeConfig&) override {
+    startup_stages_.Start(crackdown::NowMonotonicNs());
     game_settings_.Capture(crackdown::PlayerSettingsPath(user_data_root()), shipped_config_);
+    startup_stages_.Mark(crackdown::StartupStage::kSettingsReady, crackdown::NowMonotonicNs());
     show_launcher_ = crackdown::ShouldShowLauncher(game_data_root(), !crackdown::content::UnsafeContent(startup_.content));
     if (show_launcher_) {
       crackdown::PrepareLauncherWindow();
+    } else {
+      crackdown::RequestPreShowStartupCloak(false);
     }
     game_settings_.MarkWindowCreated();
     crackdown::FitWindowToDisplay();
@@ -222,6 +262,10 @@ class CrackdownApp : public rex::ReXApp {
                                                  std::function<void(rex::PathConfig)> resume) override {
     if (window()) {
       window()->SetTitle(kWindowTitle);
+      if (rex::cvar::GetFlagByName(crackdown::kLauncherHandoffKey) == "true") {
+        rex::cvar::ResetToDefault(crackdown::kLauncherHandoffKey);
+        crackdown::CompleteLauncherHandoff(window()->GetNativeWindowHandle());
+      }
     }
     crackdown::ApplyWindowIcon();
     game_settings_.CaptureLateRegistered();
@@ -229,12 +273,18 @@ class CrackdownApp : public rex::ReXApp {
       show_launcher_ = true;
     }
     if (!show_launcher_) {
+      if (window()) {
+        crackdown::SetWindowStartupCloak(window()->GetNativeWindowHandle(), false);
+      }
       crackdown::ApplyAspectRatio();
       crackdown::ApplyInternalRenderPath();
       crackdown::ApplyMultisampling();
       return defaults;
     }
     if (!imgui_drawer()) {
+      if (window()) {
+        crackdown::SetWindowStartupCloak(window()->GetNativeWindowHandle(), false);
+      }
       game_settings_.Apply();
       return defaults;
     }
@@ -443,8 +493,14 @@ class CrackdownApp : public rex::ReXApp {
     };
     callbacks.window_changed = [this] { return game_settings_.WindowChanged(); };
     callbacks.restart = [this] {
+      if (!relaunch_guard_.TryReserveRelaunch()) {
+        REXLOG_WARN("Relaunch blocked: bounded relaunch attempt limit ({}) reached",
+                    crackdown::kMaxRelaunchAttempts);
+        return false;
+      }
       crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kSettingsRelaunch);
       if (!crackdown::RelaunchSelf(L"--crackdown_skip_launcher=true")) {
+        relaunch_guard_.CancelFailedRelaunch();
         return false;
       }
       app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); });
@@ -463,6 +519,7 @@ class CrackdownApp : public rex::ReXApp {
         window()->SetFullscreen(fullscreen);
       }
     };
+    callbacks.window_minimized = [this] { return window_minimized_; };
     return callbacks;
   }
 
@@ -525,16 +582,35 @@ class CrackdownApp : public rex::ReXApp {
                                  port_folder != rex::filesystem::GetExecutableFolder());
   }
 
-  crackdown::GraphicsFallbackInfo DescribeGameFiles() const {
+  crackdown::GraphicsFallbackInfo DescribeGameFiles(std::string_view failure_detail = {},
+                                                    bool plugin_missing = false) const {
     const std::string folder = crackdown::Utf8(game_data_root());
+    crackdown::GraphicsFallbackInfo info;
+    info.game_dir = folder;
     switch (crackdown::CheckGameFiles(game_data_root()).state) {
       case crackdown::GameFiles::kReady:
-        return {folder, "Ready", true};
+        info.game_files_status = "Ready";
+        info.game_files_ready = true;
+        break;
       case crackdown::GameFiles::kUnsupported:
-        return {folder, "Unsupported version", false};
+        info.game_files_status = "Unsupported version";
+        info.game_files_ready = false;
+        break;
       default:
-        return {folder, "Setup required", false};
+        info.game_files_status = "Setup required";
+        info.game_files_ready = false;
+        break;
     }
+    crackdown::StartupErrorContext err;
+    err.what_failed = "Crackdown could not initialize the graphics renderer.";
+    err.backend = crackdown::GraphicsBackendName();
+    err.configured_gpu = rex::cvar::GetFlagByName("crackdown_graphics_adapter");
+    err.gpu_plugin_missing = plugin_missing;
+    err.gpu_plugin_detail = std::string(failure_detail);
+    err.compatible_gpu_found = !plugin_missing && !crackdown::ListGraphicsAdapters().empty();
+    err.redacted_logs_hint = crackdown::RedactSensitivePath(crackdown::Utf8(LogsDir(user_data_root())));
+    info.error_report = crackdown::FormatStartupErrorReport(err);
+    return info;
   }
 
   // F11 changes the window at once and keeps the choice as the player's Display mode for the next start.
@@ -645,7 +721,10 @@ class CrackdownApp : public rex::ReXApp {
   std::unique_ptr<crackdown::AchievementsOverlay> achievements_;
   std::unique_ptr<crackdown::CheatMenuOverlay> cheat_menu_;
   std::unique_ptr<crackdown::CheatMenuKey> cheat_menu_key_;
+  crackdown::StartupStageTracker startup_stages_;
+  crackdown::RelaunchLoopGuard relaunch_guard_;
   bool show_launcher_ = false;
   bool show_launcher_after_runtime_ = false;
   bool launcher_open_ = false;
+  bool window_minimized_ = false;
 };
