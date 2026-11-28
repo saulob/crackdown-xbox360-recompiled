@@ -48,6 +48,8 @@
 #include "launcher_content_page.h"
 #include "launcher_pages.h"
 #include "launcher_quit.h"
+#include "lifecycle.h"
+#include "session_log.h"
 #include "log_filter.h"
 #include "mouse_look.h"
 #include "platform.h"
@@ -318,6 +320,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
           launcher_->SetStatus(DescribeSaveSwitch(saves), 8);
           return;
         }
+        GlobalLifecycle().RecordExit(ExitClassification::kGuestBuildSwitch);
       }
       if (cb_.restart && cb_.restart()) {
         Finish(nullptr);
@@ -688,6 +691,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
           }
           SavePlacement(placement_.Flush());
           if (updater_->Retry()) {
+            GlobalLifecycle().RecordExit(ExitClassification::kUpdaterRestart);
+            ExportParentSessionForUpdater();
             skip_finish_save_ = true;
             Finish(cb_.quit);
           }
@@ -705,6 +710,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         }
         SavePlacement(placement_.Flush());
         if (updater_->BeginInstall()) {
+          GlobalLifecycle().RecordExit(ExitClassification::kUpdaterRestart);
+          ExportParentSessionForUpdater();
           skip_finish_save_ = true;
           Finish(cb_.quit);
         }

@@ -201,8 +201,10 @@ set(CRACKDOWN_SOURCES
     src/content_fs.cpp
     src/content_install.cpp
     src/content_state.cpp
+    src/crash_dump.cpp
     src/crash_report.cpp
     src/crt_native.cpp
+    src/diagnostics.cpp
     src/dlc.cpp
     src/entity_registry.cpp
     src/font_atlas.cpp
@@ -221,14 +223,17 @@ set(CRACKDOWN_SOURCES
     src/launcher_achievements.cpp
     src/launcher_achievements_page.cpp
     src/launcher_content_page.cpp
+    src/lifecycle.cpp
     src/log_filter.cpp
     src/log_path.cpp
+    src/log_retention.cpp
     src/main_menu_quit.cpp
     src/massive_server_guard.cpp
     src/mouse_look.cpp
     src/nan_guards.cpp
     src/orb_map.cpp
     src/platform.cpp
+    src/privacy.cpp
     src/save_compat.cpp
     src/save_generation.cpp
     src/session_log.cpp
@@ -236,6 +241,7 @@ set(CRACKDOWN_SOURCES
     src/settings_file.cpp
     src/startup_selection.cpp
     src/stfs.cpp
+    src/system_info.cpp
     src/title_compat.cpp
     src/title_language.cpp
     src/title_update.cpp
@@ -300,6 +306,8 @@ target_link_libraries(crackdown PRIVATE trg::launcher)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
+    CRACKDOWN_BUILD_CONFIG="$<CONFIG>"
+    CRACKDOWN_RUNTIME_FINGERPRINT="640AC84F5186"
     # CD_UPDATE_TEST* environment overrides for manual updater testing; release packages are built as Release.
     $<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>)
 
@@ -465,9 +473,15 @@ crackdown_add_logging_test(crackdown_active_log_tests
 crackdown_add_logging_test(crackdown_log_filter_tests
     tests/log_filter_tests.cpp
     src/active_log.cpp
+    src/crash_dump.cpp
     src/crash_report.cpp
+    src/diagnostics.cpp
+    src/lifecycle.cpp
     src/log_filter.cpp
+    src/log_retention.cpp
+    src/privacy.cpp
     src/session_log.cpp
+    src/system_info.cpp
 )
 target_compile_definitions(crackdown_log_filter_tests PRIVATE CRACKDOWN_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 

@@ -59,4 +59,32 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
     crackdown_add_headless_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
     target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
+
+    add_executable(crackdown_active_log_tests active_log_tests.cpp ../src/active_log.cpp ../src/log_filter.cpp)
+    target_include_directories(crackdown_active_log_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(crackdown_active_log_tests PRIVATE rex::runtime)
+    target_compile_options(crackdown_active_log_tests PRIVATE -Wall -Wextra)
+    add_dependencies(crackdown_runtime_tests crackdown_active_log_tests)
+
+    add_executable(crackdown_log_filter_tests
+        log_filter_tests.cpp
+        ../src/active_log.cpp
+        ../src/crash_dump.cpp
+        ../src/crash_report.cpp
+        ../src/diagnostics.cpp
+        ../src/lifecycle.cpp
+        ../src/log_filter.cpp
+        ../src/log_retention.cpp
+        ../src/privacy.cpp
+        ../src/session_log.cpp
+        ../src/system_info.cpp
+    )
+    target_include_directories(crackdown_log_filter_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(crackdown_log_filter_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
+    target_link_libraries(crackdown_log_filter_tests PRIVATE rex::runtime)
+    if(WIN32)
+        target_link_libraries(crackdown_log_filter_tests PRIVATE shell32 dbghelp)
+    endif()
+    target_compile_options(crackdown_log_filter_tests PRIVATE -Wall -Wextra)
+    add_dependencies(crackdown_runtime_tests crackdown_log_filter_tests)
 endif()

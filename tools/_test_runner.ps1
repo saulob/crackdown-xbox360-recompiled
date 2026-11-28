@@ -161,7 +161,7 @@ function Select-TestSteps($Catalog, [string[]]$ValidGroups, [string]$Group = '',
     return @($selected)
 }
 
-$script:QuietLines = '^(PASS|FAIL|OK |FAILED|SKIPPED|GROUP\||\[[0-9]+\]|.*passed \(|.*checks, )'
+$script:QuietLines = '^(PASS|FAIL|OK |FAILED|SKIPPED|BLOCKED|GROUP\||\[[0-9]+\]|.*passed \(|.*checks, )'
 
 function ConvertTo-ArgumentString([string[]]$Arguments) {
     ($Arguments | ForEach-Object {
@@ -280,7 +280,14 @@ function Complete-Test($Test, $Run) {
     $name = Get-TestName $Test
     if ($Test.Block -or $Test.Command -or $Test.Capture) { $script:captured[$name] = $Run.Lines }
     $state = 'PASS'
-    if ($Run.Code -ne 0) {
+    if ($Run.Code -eq 78) {
+        $state = 'BLOCKED'
+        $reasonLine = @($Run.Lines | Where-Object { $_ -match '^BLOCKED:' } | Select-Object -First 1)
+        $reason = if ($reasonLine.Count -gt 0) { ($reasonLine[0] -replace '^BLOCKED:\s*', '') } else { 'blocked by host environment (exit code 78)' }
+        if ($null -eq (Get-Variable -Name blocked -Scope Script -ErrorAction SilentlyContinue)) { $script:blocked = @{} }
+        $script:blocked[$name] = $reason
+        $script:exitCodes[$name] = $Run.Code
+    } elseif ($Run.Code -ne 0) {
         $state = 'FAIL'
         $script:failed.Add($name)
         $script:exitCodes[$name] = $Run.Code
@@ -296,6 +303,11 @@ function Write-TestResult($Test, $Run) {
     Clear-ProgressLine $script:Progress
     if ($Run.Skip) { Write-Host "    SKIPPED: $($Run.Skip)" -ForegroundColor Yellow; return }
     $name = Get-TestName $Test
+    if ($Run.Code -eq 78) {
+        $reason = if ($script:blocked -and $script:blocked.ContainsKey($name)) { $script:blocked[$name] } else { 'blocked by host environment' }
+        Write-Host "    BLOCKED: $reason" -ForegroundColor Yellow
+        return
+    }
     if ($Run.Code -ne 0 -and $Run.PSObject.Properties['Hidden']) {
         foreach ($line in @($Run.Hidden)) { Write-Host $line }
     }

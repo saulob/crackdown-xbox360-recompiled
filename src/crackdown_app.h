@@ -33,8 +33,11 @@
 #include "frame_counter.h"
 #include "frame_rate.h"
 #include "content_state.h"
+#include "crash_report.h"
+#include "diagnostics.h"
 #include "game_files.h"
 #include "glyph_overlay.h"
+#include "graphics_adapters.h"
 #include "guest_build.h"
 #include "guest_image.h"
 #include "guest_fault_log.h"
@@ -42,16 +45,20 @@
 #include "internal_render_scale.h"
 #include "language_setting.h"
 #include "launcher.h"
+#include "lifecycle.h"
 #include "log_filter.h"
 #include "log_path.h"
+#include "log_retention.h"
 #include "main_menu_quit.h"
 #include "mouse_look.h"
 #include "orb_map.h"
 #include "platform.h"
+#include "privacy.h"
 #include "session_log.h"
 #include "settings.h"
 #include "skip_intro.h"
 #include "startup_selection.h"
+#include "system_info.h"
 #include "user_data.h"
 #include "window_host.h"
 
@@ -60,6 +67,8 @@ class CrackdownApp : public rex::ReXApp {
   // The guest is chosen here, from the installed content, before the runtime is constructed: the image the runtime
   // gets is the selected guest's and no other guest is initialized.
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+    crackdown::InitializeProcessUptime();
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestSelection);
     crackdown::SetApplicationId();
     const std::string explicit_root = rex::cvar::GetFlagByName("user_data_root");
     crackdown::StartupSelection startup = crackdown::SelectStartup(
@@ -67,6 +76,9 @@ class CrackdownApp : public rex::ReXApp {
         crackdown::FindGuestImage(crackdown::content::GuestBuild::kTitleUpdate6) != nullptr);
     const crackdown::GuestImage* guest = crackdown::SelectGuest(startup.build);
     if (!guest) {
+      crackdown::GlobalLifecycle().RecordStartupFailure(
+          crackdown::StartupPhase::kGuestSelection,
+          "Installed content requires a guest build not present in this executable");
       crackdown::ShowFatalMessage("This program does not contain the game version the installed content needs. "
                                   "Reinstall the port.");
       std::_Exit(1);
@@ -95,6 +107,8 @@ class CrackdownApp : public rex::ReXApp {
   }
 
   void OnConfigurePaths(rex::PathConfig& paths) override {
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kPathConfig);
+    crackdown::ConsumeParentSessionFromEnvironment();
     RestoreHeldPathFlags(paths);
     shipped_config_ = paths.config_path;
     if (const auto inherited = crackdown::TakeInheritedSessionLog()) {
@@ -110,48 +124,72 @@ class CrackdownApp : public rex::ReXApp {
       paths.update_data_root = crackdown::TitleUpdateFolder(paths.user_data_root);
       rex::cvar::SetFlagByName("xex_patch", "update:\\Default.xexp");
     }
-    // ReXGlue writes its logs beside the executable, which is read-only inside an AppImage.
     const bool appimage = port_folder != rex::filesystem::GetExecutableFolder();
-    if (appimage && rex::cvar::GetFlagByName("log_file").empty()) {
+    if (rex::cvar::GetFlagByName("log_file").empty()) {
       const std::filesystem::path logs = crackdown::LogsFolder(port_folder, paths.user_data_root, {}, appimage);
-      if (const std::filesystem::path file = crackdown::NextLogFile(logs, "crackdown"); !file.empty()) {
+      std::string session_id;
+      if (const std::filesystem::path file = crackdown::CreateSessionLogFile(logs, "crackdown", &session_id);
+          !file.empty()) {
+        crackdown::SetCurrentSessionId(std::move(session_id));
         rex::cvar::SetFlagByName("log_file", crackdown::Utf8(file));
       }
     }
   }
 
   bool SetupPresentation() override {
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGraphicsInit);
+    crackdown::GlobalLifecycle().RecordSubsystemTransition("graphics_init");
     if (!crackdown::GraphicalSessionAvailable()) {
+      crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kGraphicsInit,
+                                                        "No usable graphical display session");
+      REXLOG_ERROR("STARTUP FAILURE (graphics_init): No usable graphical display session");
+      rex::FlushLogging();
       return false;
     }
     if (rex::ReXApp::SetupPresentation()) {
+      crackdown::RecordGpuTimelineEvent("Presentation initialized");
       return true;
     }
+    crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kGraphicsInit,
+                                                      "Graphics presentation initialization failed");
+    REXLOG_ERROR("STARTUP FAILURE (graphics_init): Graphics presentation unavailable");
     REXLOG_WARN("Graphics unavailable; showing the graphics error");
+    rex::FlushLogging();
     crackdown::RunLauncherWithoutGraphics(DescribeGameFiles());
     return false;
   }
 
   void OnPostInitLogging() override {
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kLoggingInit);
+    if (crackdown::CurrentSessionId().empty()) {
+      crackdown::SetCurrentSessionId(crackdown::GenerateSessionId());
+    }
+    crackdown::SetCrashSessionContext(crackdown::CurrentSessionId().c_str(),
+                                      crackdown::BuildConfigurationName(),
+                                      crackdown::GraphicsBackendName());
     crackdown::InstallCrashReports();
+    crackdown::EnforceLogRetention(LogsDir(user_data_root()), crackdown::ActiveLogFile());
     if (crackdown::RecoverInterruptedInstall(game_data_root())) {
       REXLOG_WARN("Restored the game files after an interrupted install");
     }
     const crackdown::UserDataMessage message = crackdown::DescribeUserData(startup_.user_data);
     if (message.warning) {
-      REXLOG_WARN("{}", message.text);
+      REXLOG_WARN("{}", crackdown::RedactSensitivePath(message.text));
     } else {
-      REXLOG_INFO("{}", message.text);
+      REXLOG_INFO("{}", crackdown::RedactSensitivePath(message.text));
     }
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kSettingsLoad);
     crackdown::LoadPlayerSettings(crackdown::PlayerSettingsPath(user_data_root()));
     crackdown::ApplyDetailedLogging();
     crackdown::InstallSessionLogCleanup();
     REXLOG_INFO("Crackdown port {} ({}, {}, ReXGlue SDK {})", CRACKDOWN_PORT_VERSION,
                 crackdown::ArchitectureName(), crackdown::GraphicsBackendName(), REXGLUE_VERSION_STRING);
     REXLOG_INFO("Guest build: {}", crackdown::GuestBuildName(crackdown::RunningBuild()));
+    LogSessionHardwareSummary();
     LogSaveGeneration();
     REXLOG_INFO("Save compatibility: {}", crackdown::SaveCompatibilityName(startup_.content.save));
     crackdown::ApplyGraphicsAdapter();
+    crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Logging and settings initialized");
   }
 
   void OnConfigureFonts(ImFontAtlas* atlas) override {
@@ -213,14 +251,24 @@ class CrackdownApp : public rex::ReXApp {
   // With game files installed, the launcher opens after the runtime to read its achievement manager.
   void LaunchModule() override {
     if (!show_launcher_after_runtime_) {
+      crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestExecution);
+      crackdown::GlobalLifecycle().RecordSubsystemTransition("guest_launch");
+      crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Launching guest module");
       ReXApp::LaunchModule();
       return;
     }
     show_launcher_after_runtime_ = false;
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kLauncherUi);
+    crackdown::GlobalLifecycle().RecordSubsystemTransition("launcher_ui");
     REXLOG_INFO("Launcher shown after the runtime");
     launcher_open_ = true;
     SetCursorOverlayOpen(true);
-    crackdown::LauncherCallbacks callbacks = MakeLauncherCallbacks([this] { ReXApp::LaunchModule(); });
+    crackdown::LauncherCallbacks callbacks = MakeLauncherCallbacks([this] {
+      crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestExecution);
+      crackdown::GlobalLifecycle().RecordSubsystemTransition("guest_launch");
+      crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Launching guest module from launcher");
+      ReXApp::LaunchModule();
+    });
     // Settings the runtime reads at startup take effect only in a new process.
     callbacks.window_changed = [this] { return game_settings_.WindowChanged() || game_settings_.RuntimeChanged(); };
     crackdown::ShowLauncher(imgui_drawer(),
@@ -300,11 +348,16 @@ class CrackdownApp : public rex::ReXApp {
       cheat_menu_key_ = std::make_unique<crackdown::CheatMenuKey>(
           window(), [this] { app_context().CallInUIThreadDeferred([this] { ToggleCheatMenu(); }); });
     }
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kRunning);
+    crackdown::GlobalLifecycle().RecordSubsystemTransition("running");
+    crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kLifecycle, "Runtime setup complete");
   }
 
   void OnFileDrop(rex::ui::FileDropEvent& e) override { crackdown::LauncherFileDropped(e.filename()); }
 
   void OnShutdown() override {
+    crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kNormalGuestExit);
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kShutdown);
     CloseAchievements();
     cheat_menu_key_.reset();
     CloseCheatMenu();
@@ -316,17 +369,20 @@ class CrackdownApp : public rex::ReXApp {
     }
     crackdown::DetachFrameRate();
     crackdown::FinalizeSessionLog();
+    crackdown::ShutdownCrashReports();
   }
 
   // The hard-exit path must not wait for guest threads: the OS reclaims the process. Finalizing here is the
   // only chance to apply the logging policy before the hard exit.
   void OnClosing(rex::ui::UIEvent& e) override {
     (void)e;
+    crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kWindowClose);
     HardExitFromUIThread();
   }
 
  private:
   void RequestHardExitFromUIThread() {
+    crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kInGameQuit);
     app_context().CallInUIThreadDeferred([this] { HardExitFromUIThread(); });
   }
 
@@ -378,6 +434,7 @@ class CrackdownApp : public rex::ReXApp {
     };
     callbacks.window_changed = [this] { return game_settings_.WindowChanged(); };
     callbacks.restart = [this] {
+      crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kSettingsRelaunch);
       if (!crackdown::RelaunchSelf(L"--crackdown_skip_launcher=true")) {
         return false;
       }
@@ -385,6 +442,7 @@ class CrackdownApp : public rex::ReXApp {
       return true;
     };
     callbacks.quit = [this] {
+      crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kLauncherQuit);
       launcher_open_ = false;
       SetCursorOverlayOpen(false);
       app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); });
@@ -479,11 +537,60 @@ class CrackdownApp : public rex::ReXApp {
     game_settings_.SaveNow(crackdown::kFullscreenKey, value);
   }
 
+  void LogSessionHardwareSummary() const {
+    crackdown::SessionHardwareSummary summary{};
+    summary.session_id = crackdown::CurrentSessionId();
+    summary.parent_session_id = crackdown::ParentSessionId();
+    summary.port_version = CRACKDOWN_PORT_VERSION;
+    summary.build_config = crackdown::BuildConfigurationName();
+    summary.architecture = crackdown::ArchitectureName();
+    summary.guest_variant = crackdown::GuestBuildName(crackdown::RunningBuild());
+    summary.sdk_version = REXGLUE_VERSION_STRING;
+    summary.runtime_fingerprint = crackdown::RuntimePatchFingerprint();
+    summary.requested_renderer = rex::cvar::GetFlagByName("gpu");
+    summary.effective_renderer = crackdown::GraphicsBackendName();
+    summary.requested_adapter = rex::cvar::GetFlagByName("crackdown_graphics_adapter");
+    const std::vector<crackdown::GraphicsAdapter> adapters = crackdown::ListGraphicsAdapters();
+    if (const auto resolved = crackdown::ResolveGraphicsAdapter(summary.requested_adapter, adapters)) {
+      for (const crackdown::GraphicsAdapter& a : adapters) {
+        if (a.index == *resolved) {
+          summary.gpu_model = a.name;
+          summary.gpu_vendor_id = a.vendor_id;
+          summary.gpu_device_id = a.device_id;
+          summary.gpu_dedicated_vram_bytes = a.dedicated_vram_bytes;
+          summary.gpu_available_vram_bytes = a.available_vram_bytes;
+          summary.gpu_driver_version = a.driver_version;
+          break;
+        }
+      }
+    }
+    summary.cpu_model = crackdown::CpuDescription();
+    summary.logical_cpus = crackdown::LogicalProcessorCount();
+    summary.os_version = crackdown::OsDescription();
+    const crackdown::PhysicalMemoryInfo mem = crackdown::QueryPhysicalMemory();
+    summary.physical_mem_available_bytes = mem.available_bytes;
+    summary.physical_mem_total_bytes = mem.total_bytes;
+    summary.graphics_config =
+        "aspect=" + rex::cvar::GetFlagByName("crackdown_aspect_ratio") +
+        " | render_scale=" + rex::cvar::GetFlagByName("resolution_scale") +
+        " | internal_scale=" + rex::cvar::GetFlagByName("internal_render_scale") +
+        " | fullscreen=" + rex::cvar::GetFlagByName("fullscreen");
+    summary.audio_config =
+        "backend=" + rex::cvar::GetFlagByName("apu") +
+        " | max_queued_frames=" + rex::cvar::GetFlagByName("apu_max_queued_frames");
+    summary.detailed_logging = crackdown::DetailedLoggingEnabled();
+    for (const std::string& line : crackdown::FormatSessionHeader(summary)) {
+      REXLOG_INFO("{}", line);
+    }
+  }
+
   // The user data folder is the one the guest was selected from (see Create). The cache folder ReXGlue derived from the
   // system root follows it unless it was set explicitly.
   void ChooseUserData(rex::PathConfig& paths) {
     const crackdown::UserDataSelection& user_data = startup_.user_data;
     if (user_data.outcome == crackdown::UserDataOutcome::kNotWritable) {
+      crackdown::GlobalLifecycle().RecordStartupFailure(crackdown::StartupPhase::kPathConfig,
+                                                        "User data directory is not writable");
       crackdown::ShowFatalMessage(crackdown::UserDataNotWritableText(user_data));
       std::_Exit(1);
     }

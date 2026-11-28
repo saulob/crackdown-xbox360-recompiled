@@ -20,6 +20,7 @@
 #include "crash_report.h"
 #include "log_filter.h"
 #include "session_log.h"
+#include "test_isolation.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -579,7 +580,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(text, "CRASH REPORT"));
   CHECK(Has(text, "Exception code: 0xC0000374 (STATUS_HEAP_CORRUPTION)"));
   CHECK(!AnyFile(crash, "crash-", ".txt"));
-  CHECK(!AnyFile(crash, "", ".dmp"));
+  CHECK(AnyFile(crash, "", ".dmp"));
 
   const std::filesystem::path crash_detailed = root / "child_crash_detailed";
   std::filesystem::create_directories(crash_detailed);
@@ -591,7 +592,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(crash_detailed_text, "detailed pre-crash context"));
   CHECK(Has(crash_detailed_text, "CRASH REPORT"));
   CHECK(!AnyFile(crash_detailed, "crash-", ".txt"));
-  CHECK(!AnyFile(crash_detailed, "", ".dmp"));
+  CHECK(AnyFile(crash_detailed, "", ".dmp"));
 
   const std::filesystem::path on_off = root / "child_on_off";
   std::filesystem::create_directories(on_off);
@@ -635,7 +636,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(crash_transition_text, "CRASH REPORT"));
   CHECK(!Has(crash_transition_text, "game minimal segment"));
   CHECK(!AnyFile(crash_transition, "crash-", ".txt"));
-  CHECK(!AnyFile(crash_transition, "", ".dmp"));
+  CHECK(AnyFile(crash_transition, "", ".dmp"));
 
   // The launcher hands its Detailed-off session to the replacement process: the parent must not
   // delete the shared log, and the child appends to the same file instead of allocating another.
@@ -655,7 +656,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   const std::filesystem::path handoff_crash = root / "child_handoff_crash";
   std::filesystem::create_directories(handoff_crash);
   CHECK(RunChild(L"--child handoff-crash-parent \"" + handoff_crash.wstring() + L"\"") == 0);
-  CHECK(WaitForLogText(handoff_crash, "CRASH REPORT"));
+  CHECK(WaitForLogText(handoff_crash, "Minidump:"));
   const std::filesystem::path handoff_crash_log = OnlyLog(handoff_crash);
   CHECK(!handoff_crash_log.empty());
   const std::string handoff_crash_text = handoff_crash_log.empty() ? std::string() : ReadText(handoff_crash_log);
@@ -664,7 +665,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(handoff_crash_text, "Exception code: 0xC0000374 (STATUS_HEAP_CORRUPTION)"));
   CHECK(CountOfLogFiles(handoff_crash) == 1);
   CHECK(!AnyFile(handoff_crash, "crash-", ".txt"));
-  CHECK(!AnyFile(handoff_crash, "", ".dmp"));
+  CHECK(AnyFile(handoff_crash, "", ".dmp"));
 
   std::error_code ec;
   std::filesystem::remove_all(root / "child_clean", ec);
@@ -770,11 +771,12 @@ int main() {
   }
 #endif
 
-  std::error_code ec;
-  const std::filesystem::path dir =
-      std::filesystem::temp_directory_path(ec) / "crackdown_log_filter_tests";
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
+  auto iso = crackdown::test_isolation::IsolatedTempDir::Create("crackdown_log_filter_tests");
+  if (!iso.ok()) {
+    std::printf("FAIL: could not create isolated temp directory: %s\n", iso.error().c_str());
+    return 1;
+  }
+  const std::filesystem::path dir = iso.path();
 
   TestClassification();
   TestSettingValue(dir);
@@ -786,7 +788,7 @@ int main() {
 #endif
   TestWiring();
 
-  std::filesystem::remove_all(dir, ec);
+  iso.SafeCleanup();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

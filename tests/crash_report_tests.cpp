@@ -11,7 +11,10 @@
 #include <string>
 #include <string_view>
 
+#include "crash_dump.h"
 #include "crash_report.h"
+#include "lifecycle.h"
+#include "test_isolation.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -160,6 +163,44 @@ void TestParametersBounded() {
   CHECK(!Has(text, "parameter[15]"));
 }
 
+void TestGuestAndHostContextFormatting() {
+  std::printf("guest PowerPC context is formatted only when valid\n");
+  crackdown::CrashReport host_only = BaseReport();
+  host_only.guest.valid = false;
+  host_only.guest.is_guest_fault = false;
+  const std::string host_text = Format(host_only);
+  CHECK(Has(host_text, "Fault domain: host"));
+  CHECK(!Has(host_text, "Guest PowerPC context:"));
+  CHECK(!Has(host_text, "Guest regs:"));
+
+  crackdown::CrashReport guest = BaseReport();
+  guest.session_id = "20261127-201500-p4321-abcd";
+  guest.renderer = "Direct3D 12";
+  guest.startup_phase = "running";
+  guest.last_transition = "guest_launch";
+  guest.guest.valid = true;
+  guest.guest.is_guest_fault = true;
+  guest.guest.guest_thread_id = 0x80000004u;
+  guest.guest.guest_function_address = 0x82104500u;
+  guest.guest.guest_fault_address = 0x70001000u;
+  std::snprintf(guest.guest.guest_fault_region, sizeof(guest.guest.guest_fault_region), "guest_stack_range");
+  guest.guest.r1 = 0x700F0000u;
+  guest.guest.lr = 0x821044F0u;
+  guest.guest.ctr = 0x82104500u;
+  guest.guest.cr = 0x24000022u;
+  guest.guest.xer = 0x20000000u;
+  guest.guest.r3 = 0x11111111u;
+  const std::string guest_text = Format(guest);
+  CHECK(Has(guest_text, "Session ID: 20261127-201500-p4321-abcd"));
+  CHECK(Has(guest_text, "Fault domain: guest"));
+  CHECK(Has(guest_text, "Active renderer: Direct3D 12"));
+  CHECK(Has(guest_text, "Startup phase: running"));
+  CHECK(Has(guest_text, "Last subsystem transition: guest_launch"));
+  CHECK(Has(guest_text, "Guest PowerPC context: thread=0x80000004 function=0x82104500 fault_addr=0x70001000 region=guest_stack_range"));
+  CHECK(Has(guest_text, "Guest regs: r1=0x700F0000 lr=0x821044F0 ctr=0x82104500 cr=0x24000022 xer=0x20000000"));
+  CHECK(Has(guest_text, "Guest GPR: r3=0x11111111"));
+}
+
 void TestRecursionGuard() {
   std::printf("crash writer recursion guard\n");
   crackdown::crash_detail::ResetCrashWrite();
@@ -191,13 +232,8 @@ std::string Utf8(const std::wstring& wide) {
   return utf8;
 }
 
-std::filesystem::path TempDir() {
-  const std::filesystem::path dir = std::filesystem::temp_directory_path() /
-                                    ("crackdown_crash_report_tests_" + std::to_string(GetCurrentProcessId()));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
-  return dir;
+crackdown::test_isolation::IsolatedTempDir TempDir() {
+  return crackdown::test_isolation::IsolatedTempDir::Create("crackdown_crash_report_tests");
 }
 
 void WriteText(const std::filesystem::path& file, const std::string& text) {
@@ -223,12 +259,14 @@ bool AnyFile(const std::filesystem::path& dir, const char* prefix, const char* e
   return false;
 }
 
-DWORD RunChild(const std::wstring& arguments) {
+DWORD RunChild(const std::wstring& arguments, const std::filesystem::path& working_dir) {
+  crackdown::test_isolation::ClearSessionLogEnvironment();
   std::wstring command = L"\"" + SelfPath() + L"\" " + arguments;
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+  const wchar_t* cwd = working_dir.empty() ? nullptr : working_dir.c_str();
+  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd, &startup,
                       &process)) {
     std::printf("  FAIL could not start child (%lu)\n", GetLastError());
     return 0xFFFFFFFFu;
@@ -271,13 +309,16 @@ void TestInstallOnce() {
 
 void TestRealCrashAppendsToActiveLog() {
   std::printf("a real unhandled exception appends one block to the active log\n");
-  const std::filesystem::path dir = TempDir();
-  const std::filesystem::path active = dir / "crackdown_023.log";
-  const std::filesystem::path older = dir / "crackdown_022.log";
+  auto iso = TempDir();
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path dir = iso.path();
+  const std::filesystem::path active = iso.ChildPath("crackdown_023.log");
+  const std::filesystem::path older = iso.ChildPath("crackdown_022.log");
   WriteText(active, "run started\n");
   WriteText(older, "previous run\n");
 
-  CHECK(RunChild(L"--child corruption \"" + active.wstring() + L"\"") == 0xC0000374u);
+  CHECK(RunChild(L"--child corruption \"" + active.wstring() + L"\"", dir) == 0xC0000374u);
 
   const std::string text = ReadText(active);
   CHECK(Has(text, "run started"));
@@ -292,17 +333,21 @@ void TestRealCrashAppendsToActiveLog() {
   CHECK(!Has(text, "parameter["));
   CHECK(ReadText(older) == "previous run\n");
   CHECK(!AnyFile(dir, "crash-", ".txt"));
-  CHECK(!AnyFile(dir, "", ".dmp"));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
+  const std::filesystem::path expected_dmp = iso.ChildPath("crackdown_023.dmp");
+  CHECK(crackdown::ValidateMinidumpHeader(expected_dmp));
+  CHECK(Has(text, "Minidump: crackdown_023.dmp"));
+  CHECK(iso.SafeCleanup());
 }
 
 void TestRealAccessViolationBlock() {
   std::printf("a real access violation prints its classification and address\n");
-  const std::filesystem::path dir = TempDir();
-  const std::filesystem::path log = dir / "run_av.log";
+  auto iso = TempDir();
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path dir = iso.path();
+  const std::filesystem::path log = iso.ChildPath("run_av.log");
 
-  CHECK(RunChild(L"--child access-violation \"" + log.wstring() + L"\"") == 0xC0000005u);
+  CHECK(RunChild(L"--child access-violation \"" + log.wstring() + L"\"", dir) == 0xC0000005u);
 
   const std::string text = ReadText(log);
   CHECK(CountOf(text, "CRASH REPORT") == 1);
@@ -311,29 +356,31 @@ void TestRealAccessViolationBlock() {
   CHECK(Has(text, "Memory access: write"));
   CHECK(Has(text, "Referenced address: 0x0000000000001234"));
   CHECK(!AnyFile(dir, "crash-", ".txt"));
-  CHECK(!AnyFile(dir, "", ".dmp"));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
+  CHECK(crackdown::ValidateMinidumpHeader(iso.ChildPath("run_av.dmp")));
+  CHECK(Has(text, "Minidump: run_av.dmp"));
+  CHECK(iso.SafeCleanup());
 }
 
 void TestIntentionalExitHasNoBlock() {
   std::printf("intentional hard exit and normal return leave no crash block\n");
-  const std::filesystem::path dir = TempDir();
-  const std::filesystem::path hard_exit = dir / "hard_exit.log";
-  const std::filesystem::path normal = dir / "normal_exit.log";
+  auto iso = TempDir();
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path dir = iso.path();
+  const std::filesystem::path hard_exit = iso.ChildPath("hard_exit.log");
+  const std::filesystem::path normal = iso.ChildPath("normal_exit.log");
   WriteText(hard_exit, "Window closing, hard-exiting process.\n");
 
-  CHECK(RunChild(L"--child exit \"" + hard_exit.wstring() + L"\"") == 0);
+  CHECK(RunChild(L"--child exit \"" + hard_exit.wstring() + L"\"", dir) == 0);
   CHECK(!Has(ReadText(hard_exit), "CRASH REPORT"));
   CHECK(Has(ReadText(hard_exit), "hard-exiting process"));
 
-  CHECK(RunChild(L"--child normal \"" + normal.wstring() + L"\"") == 0);
+  CHECK(RunChild(L"--child normal \"" + normal.wstring() + L"\"", dir) == 0);
   CHECK(!Has(ReadText(normal), "CRASH REPORT"));
 
   CHECK(!AnyFile(dir, "crash-", ".txt"));
   CHECK(!AnyFile(dir, "", ".dmp"));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
+  CHECK(iso.SafeCleanup());
 }
 
 #endif
@@ -362,12 +409,14 @@ int main() {
   TestUnknownModuleFallback();
   TestStackFrames();
   TestParametersBounded();
+  TestGuestAndHostContextFormatting();
   TestRecursionGuard();
 #if defined(_WIN32)
   TestInstallOnce();
   TestRealCrashAppendsToActiveLog();
   TestRealAccessViolationBlock();
   TestIntentionalExitHasNoBlock();
+  crackdown::ShutdownCrashDumpSupport();
 #endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

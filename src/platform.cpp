@@ -28,8 +28,10 @@
 #include <rex/logging.h>
 
 #include "active_log.h"
+#include "crash_dump.h"
 #include "crash_report.h"
 #include "dpi.h"
+#include "log_path.h"
 #include "relaunch_command.h"
 #include "session_log.h"
 
@@ -317,6 +319,12 @@ void InstallCrashReports() {
   const std::filesystem::path absolute = std::filesystem::absolute(file, ec);
   InstallCrashReporting(Utf8(ec ? file : absolute).c_str());
   REXLOG_INFO("Windows crash reporting enabled for current log.");
+#endif
+}
+
+void ShutdownCrashReports() {
+#if defined(_WIN32)
+  ShutdownCrashDumpSupport();
 #endif
 }
 

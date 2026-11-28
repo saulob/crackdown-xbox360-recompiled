@@ -26,6 +26,7 @@ param(
     [switch]$Lote1,
     [switch]$Lote2,
     [switch]$Lote3,
+    [switch]$Lote4,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -47,17 +48,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -65,6 +66,7 @@ if (-not $requestedGroup) {
     elseif ($Lote1) { $requestedGroup = 'lote1' }
     elseif ($Lote2) { $requestedGroup = 'lote2' }
     elseif ($Lote3) { $requestedGroup = 'lote3' }
+    elseif ($Lote4) { $requestedGroup = 'lote4' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -97,8 +99,8 @@ $pureGroupMap = @{
     font_atlas_tests                 = @('pure', 'graphics')
     frame_timing_tests               = @('pure', 'graphics')
     internal_render_scale_tests      = @('pure', 'graphics')
-    graphics_adapter_tests           = @('pure', 'graphics')
-    guest_fault_region_tests         = @('pure', 'guest', 'lote1')
+    graphics_adapter_tests           = @('pure', 'graphics', 'lote4')
+    guest_fault_region_tests         = @('pure', 'guest', 'diagnostics', 'lote1', 'lote4')
     guest_isolation_tests            = @('pure', 'guest')
     guest_layout_tests               = @('pure', 'guest')
     installer_sha256_tests           = @('pure', 'updater')
@@ -107,25 +109,27 @@ $pureGroupMap = @{
     keyboard_tests                   = @('pure', 'input')
     language_setting_tests           = @('pure', 'launcher')
     launcher_assets_tests            = @('pure', 'launcher')
-    launcher_quit_tests              = @('pure', 'launcher')
-    lifecycle_tests                  = @('pure', 'launcher')
+    launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4')
+    lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4')
     dpi_tests                        = @('pure', 'launcher')
-    lote2_gpu_hardening_tests        = @('pure', 'graphics', 'patches', 'lote2')
+    lote2_gpu_hardening_tests        = @('pure', 'graphics', 'patches', 'lote2', 'lote4')
     lote3_audio_hardening_tests      = @('pure', 'audio', 'patches', 'lote3')
-    log_path_tests                   = @('pure', 'updater')
-    crash_report_tests               = @('pure', 'updater')
+    lote4_diagnostics_tests          = @('pure', 'diagnostics', 'lote4')
+    lote4_retention_tests            = @('pure', 'diagnostics', 'lote4')
+    log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
+    crash_report_tests               = @('pure', 'updater', 'diagnostics', 'lote4')
     massive_server_guard_tests       = @('pure', 'guest')
     mouse_look_tests                 = @('pure', 'input', 'lote1')
     nan_guard_rules_tests            = @('pure', 'graphics')
     orb_map_rules_tests              = @('pure', 'guest')
     presentation_setting_tests       = @('pure', 'launcher')
-    relaunch_tests                   = @('pure', 'launcher')
+    relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4')
     save_recovery_tests              = @('pure', 'save', 'lote1')
-    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3')
-    settings_file_tests              = @('pure', 'launcher')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4')
+    settings_file_tests              = @('pure', 'launcher', 'lote4')
     update_tests                     = @('pure', 'updater')
     update_helper_tests              = @('pure', 'updater')
-    user_data_tests                  = @('pure', 'content')
+    user_data_tests                  = @('pure', 'content', 'lote4')
     vehicle_action_step_tests        = @('pure', 'guest')
     visibility_grid_guard_tests      = @('pure', 'graphics')
     window_placement_tests           = @('pure', 'launcher')
@@ -177,7 +181,7 @@ function Build-TestCatalog {
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1', 'lote2', 'lote3') -Key 'rexglue-patch-series' -Capture -Block {
+        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4') -Key 'rexglue-patch-series' -Capture -Block {
             Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
         } -Nominal 2))
 
@@ -191,11 +195,15 @@ function Build-TestCatalog {
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
     $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
-        -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote3') -Quiet -Nominal 5))
+        -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote3', 'lote4') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 1 runtime hardening tests (patches 0105-0112)' -Exe 'crackdown_lote1_runtime_tests' `
-        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote2', 'lote3') -Quiet -Nominal 5))
+        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote2', 'lote3', 'lote4') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 3 audio, XMA and mixer runtime tests (patches 0119-0123)' -Exe 'crackdown_lote3_audio_runtime_tests' `
-        -Target 'crackdown_lote3_audio_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'lote3') -Quiet -Nominal 5))
+        -Target 'crackdown_lote3_audio_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'lote3', 'lote4') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `
+        -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
+    $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `
+        -Target 'crackdown_log_filter_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 8))
 
     $catalog.Add((Test-Step 'shutdown order tests (SDL window teardown)' -Exe 'crackdown_shutdown_order_tests' `
         -Target 'crackdown_shutdown_order_tests' -Kind 'manual' -Groups @('runtime', 'lote1', 'manual') -Manual `
@@ -350,6 +358,7 @@ $script:BuildSeconds = $script:Clock.Elapsed.TotalSeconds
 $script:failed = New-Object System.Collections.Generic.List[string]
 $script:captured = @{}
 $script:skipped = @{}
+$script:blocked = @{}
 $script:exitCodes = @{}
 $script:mode = if ($Filter) { "$requestedGroup|filter=$Filter" } else { $requestedGroup }
 $finishedRun = $false
@@ -389,17 +398,24 @@ try {
 }
 
 $ranCount = $selected.Count - $script:skipped.Count
-$passCount = $ranCount - $script:failed.Count
+$passCount = $ranCount - $script:failed.Count - $script:blocked.Count
 $manualSkipped = @($selected | Where-Object { $_.Manual } | ForEach-Object { Get-TestName $_ })
 Write-Host ''
-Write-Host ('Result: {0} PASS, {1} FAIL, {2} SKIPPED, 0 BLOCKED | Compiler warnings: {3}' -f $passCount, $script:failed.Count, $script:skipped.Count, $script:BuildWarnings) -ForegroundColor Cyan
+Write-Host ('Result: {0} PASS, {1} FAIL, {2} SKIPPED, {3} BLOCKED | Compiler warnings: {4}' -f $passCount, $script:failed.Count, $script:skipped.Count, $script:blocked.Count, $script:BuildWarnings) -ForegroundColor Cyan
 foreach ($name in $script:skipped.Keys) {
     $tag = if ($manualSkipped -contains $name) { 'MANUAL/SKIPPED' } else { 'SKIPPED' }
     Write-Host "  ${tag}: $name ($($script:skipped[$name]))" -ForegroundColor Yellow
 }
+foreach ($name in $script:blocked.Keys) {
+    Write-Host "  BLOCKED: $name ($($script:blocked[$name]))" -ForegroundColor Yellow
+}
 if ($script:failed.Count -gt 0) {
     Write-Host ('FAILED: ' + ($script:failed -join ', ')) -ForegroundColor Red
     exit 1
+}
+if ($script:blocked.Count -gt 0) {
+    Write-Host ('BLOCKED: ' + (($script:blocked.Keys | Sort-Object) -join ', ')) -ForegroundColor Yellow
+    exit 2
 }
 Write-Host 'All selected headless tests passed.' -ForegroundColor Green
 exit 0

@@ -1,7 +1,9 @@
 #include "crash_report.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -12,6 +14,10 @@
 #endif
 #include <windows.h>
 #endif
+
+#include "crash_dump.h"
+#include "lifecycle.h"
+#include "system_info.h"
 
 #if defined(CRACKDOWN_PORT_VERSION)
 #define CRACKDOWN_CRASH_GAME_VERSION CRACKDOWN_PORT_VERSION
@@ -25,8 +31,27 @@ namespace {
 constexpr int kSeparatorWidth = 60;
 constexpr char kHexDigits[] = "0123456789ABCDEF";
 
+char g_session_id[96]{};
+char g_build_config[32]{};
+char g_renderer[64]{};
+std::atomic<CrashGuestContextProvider> g_guest_provider{nullptr};
+
+void CopyFixedText(char* dst, size_t size, const char* src) {
+  if (!dst || size == 0) {
+    return;
+  }
+  size_t i = 0;
+  if (src) {
+    for (; i + 1 < size && src[i] != '\0'; ++i) {
+      const char c = src[i];
+      dst[i] = (c == '\r' || c == '\n') ? ' ' : c;
+    }
+  }
+  dst[i] = '\0';
+}
+
 #if defined(_WIN32)
-constexpr size_t kReportBufferBytes = 16384;
+constexpr size_t kReportBufferBytes = 24576;
 constexpr size_t kLogPathChars = 1024;
 constexpr const char* kArchitecture =
 #if defined(_M_ARM64)
@@ -40,8 +65,11 @@ constexpr const char* kArchitecture =
 #endif
 constexpr const char* kGameVersion = CRACKDOWN_CRASH_GAME_VERSION;
 
-wchar_t g_log_path[kLogPathChars];
-char g_report_buffer[kReportBufferBytes];
+wchar_t g_log_path[kLogPathChars]{};
+char g_utf8_log_path[kLogPathChars]{};
+char g_report_buffer[kReportBufferBytes]{};
+char g_minidump_status[512]{};
+char g_minidump_line[640]{};
 CrashReport g_report;
 volatile LONG g_filter_installed = 0;
 #endif
@@ -66,6 +94,9 @@ class CrashWriter {
   }
 
   void Text(const char* text) {
+    if (!text) {
+      return;
+    }
     while (*text != '\0') {
       Char(*text++);
     }
@@ -152,8 +183,9 @@ uint64_t ModuleOffset(uint64_t address, uint64_t base) {
 }
 
 uint32_t BoundedParameters(const CrashReport& report) {
-  return report.parameter_count < kCrashReportMaxParameters ? report.parameter_count
-                                                            : static_cast<uint32_t>(kCrashReportMaxParameters);
+  return report.parameter_count < kCrashReportMaxParameters
+             ? report.parameter_count
+             : static_cast<uint32_t>(kCrashReportMaxParameters);
 }
 
 const char* AccessKind(const CrashReport& report) {
@@ -238,6 +270,30 @@ void FillFrames(CrashReport& report) {
   }
 }
 
+void AppendRawToLog(const char* data, size_t length) {
+  if (g_log_path[0] == L'\0' || !data || length == 0) {
+    return;
+  }
+  const HANDLE file = CreateFileW(g_log_path, FILE_APPEND_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  size_t offset = 0;
+  while (offset < length) {
+    const size_t remaining = length - offset;
+    const DWORD chunk = static_cast<DWORD>(remaining < (1u << 20) ? remaining : (1u << 20));
+    DWORD written = 0;
+    if (!WriteFile(file, data + offset, chunk, &written, nullptr) || written == 0) {
+      break;
+    }
+    offset += written;
+  }
+  FlushFileBuffers(file);
+  CloseHandle(file);
+}
+
 void FillReport(CrashReport& report, const EXCEPTION_POINTERS* info) {
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   SYSTEMTIME now{};
@@ -256,53 +312,77 @@ void FillReport(CrashReport& report, const EXCEPTION_POINTERS* info) {
   report.process_id = GetCurrentProcessId();
   report.architecture = kArchitecture;
   report.game_version = kGameVersion;
+  if (g_build_config[0] != '\0') {
+    report.build_config = g_build_config;
+  }
+  if (g_session_id[0] != '\0') {
+    report.session_id = g_session_id;
+  }
+  if (g_renderer[0] != '\0') {
+    report.renderer = g_renderer;
+  }
+  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
+  const char* transition = GlobalLifecycle().last_transition();
+  if (transition && transition[0] != '\0') {
+    report.last_transition = transition;
+  }
+  report.uptime_ms = ProcessUptimeMs();
   FillModule(report.faulting_module, record.ExceptionAddress);
   FillContext(report, info->ContextRecord);
   FillFrames(report);
+
+  if (auto* provider = g_guest_provider.load(std::memory_order_acquire)) {
+    const uint64_t fault_addr = (record.ExceptionCode == 0xC0000005u && record.NumberParameters >= 2)
+                                    ? static_cast<uint64_t>(record.ExceptionInformation[1])
+                                    : 0ull;
+    provider(report.instruction_pointer, fault_addr, &report.guest);
+  }
+
+  report.event_count = static_cast<uint32_t>(
+      GlobalDiagnosticHistory().Snapshot(report.events, kCrashReportMaxEvents));
 }
 
-void WriteReport(const EXCEPTION_POINTERS* info) {
+void WriteReportAndDump(EXCEPTION_POINTERS* info) {
   g_report = CrashReport{};
   FillReport(g_report, info);
   const size_t length = FormatCrashReport(g_report, g_report_buffer, sizeof(g_report_buffer));
-  if (length == 0) {
-    return;
+  AppendRawToLog(g_report_buffer, length);
+
+  g_minidump_status[0] = '\0';
+  WriteCrashMinidump(g_utf8_log_path, g_session_id, info, g_report.thread_id, g_minidump_status,
+                     sizeof(g_minidump_status));
+  if (g_minidump_status[0] != '\0') {
+    CrashWriter writer(g_minidump_line, sizeof(g_minidump_line));
+    Prefix(writer, g_report);
+    writer.Text("Minidump: ");
+    writer.Text(g_minidump_status);
+    writer.Char('\n');
+    const size_t line_len = writer.Finish();
+    AppendRawToLog(g_minidump_line, line_len);
   }
-  const HANDLE file = CreateFileW(g_log_path, FILE_APPEND_DATA,
-                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-                                  FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) {
-    return;
-  }
-  size_t offset = 0;
-  while (offset < length) {
-    const size_t remaining = length - offset;
-    const DWORD chunk = static_cast<DWORD>(remaining < (1u << 20) ? remaining : (1u << 20));
-    DWORD written = 0;
-    if (!WriteFile(file, g_report_buffer + offset, chunk, &written, nullptr) || written == 0) {
-      break;
-    }
-    offset += written;
-  }
-  FlushFileBuffers(file);
-  CloseHandle(file);
 }
 
 LONG WINAPI HandleUnhandledException(EXCEPTION_POINTERS* info) {
   if (!crash_detail::EnterCrashWrite()) {
     return EXCEPTION_CONTINUE_SEARCH;
   }
-  if (g_log_path[0] != L'\0') {
-    WriteReport(info);
+  GlobalLifecycle().RecordExit(ExitClassification::kUnhandledNativeException);
+  if (g_log_path[0] != L'\0' && info != nullptr && info->ExceptionRecord != nullptr) {
+    WriteReportAndDump(info);
   }
+  const DWORD code =
+      (info != nullptr && info->ExceptionRecord != nullptr) ? info->ExceptionRecord->ExceptionCode : 1u;
+  TerminateProcess(GetCurrentProcess(), code);
   return EXCEPTION_EXECUTE_HANDLER;
 }
 
 void CacheLogFile(const char* utf8_log_file) {
   g_log_path[0] = L'\0';
+  g_utf8_log_path[0] = '\0';
   if (utf8_log_file == nullptr || *utf8_log_file == '\0') {
     return;
   }
+  CopyFixedText(g_utf8_log_path, sizeof(g_utf8_log_path), utf8_log_file);
   wchar_t path[kLogPathChars];
   int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8_log_file, -1, path,
                                    static_cast<int>(kLogPathChars));
@@ -319,6 +399,16 @@ void CacheLogFile(const char* utf8_log_file) {
 #endif
 
 }  // namespace
+
+void SetCrashSessionContext(const char* session_id, const char* build_config, const char* renderer) {
+  CopyFixedText(g_session_id, sizeof(g_session_id), session_id);
+  CopyFixedText(g_build_config, sizeof(g_build_config), build_config);
+  CopyFixedText(g_renderer, sizeof(g_renderer), renderer);
+}
+
+void SetCrashGuestContextProvider(CrashGuestContextProvider provider) {
+  g_guest_provider.store(provider, std::memory_order_release);
+}
 
 const char* ExceptionCodeName(uint32_t code) {
   switch (code) {
@@ -364,6 +454,18 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
 
   Prefix(writer, report);
   writer.Text("Windows unhandled exception\n");
+
+  if (report.session_id != nullptr && report.session_id[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Session ID: ");
+    writer.Text(report.session_id);
+    writer.Char('\n');
+  }
+
+  Prefix(writer, report);
+  writer.Text("Fault domain: ");
+  writer.Text(report.guest.is_guest_fault ? "guest" : "host");
+  writer.Char('\n');
 
   Prefix(writer, report);
   writer.Text("Exception code: ");
@@ -447,6 +549,36 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     writer.Text(report.game_version);
     writer.Char('\n');
   }
+  if (report.build_config != nullptr && report.build_config[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Build config: ");
+    writer.Text(report.build_config);
+    writer.Char('\n');
+  }
+  if (report.renderer != nullptr && report.renderer[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Active renderer: ");
+    writer.Text(report.renderer);
+    writer.Char('\n');
+  }
+  if (report.startup_phase != nullptr && report.startup_phase[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Startup phase: ");
+    writer.Text(report.startup_phase);
+    writer.Char('\n');
+  }
+  if (report.last_transition != nullptr && report.last_transition[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Last subsystem transition: ");
+    writer.Text(report.last_transition);
+    writer.Char('\n');
+  }
+  if (report.uptime_ms > 0) {
+    Prefix(writer, report);
+    writer.Text("Process uptime: ");
+    writer.Dec(report.uptime_ms);
+    writer.Text(" ms\n");
+  }
 
   if (report.has_context) {
     Prefix(writer, report);
@@ -463,6 +595,61 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
       writer.Hex(report.frame_pointer, 16);
       writer.Char('\n');
     }
+  }
+
+  if (report.guest.valid) {
+    Prefix(writer, report);
+    writer.Text("Guest PowerPC context: thread=");
+    writer.Hex(report.guest.guest_thread_id, 8);
+    if (report.guest.guest_function_address != 0) {
+      writer.Text(" function=");
+      writer.Hex(report.guest.guest_function_address, 8);
+    }
+    if (report.guest.is_guest_fault) {
+      writer.Text(" fault_addr=");
+      writer.Hex(report.guest.guest_fault_address, 8);
+      if (report.guest.guest_fault_region[0] != '\0') {
+        writer.Text(" region=");
+        writer.Text(report.guest.guest_fault_region);
+      }
+    }
+    writer.Char('\n');
+
+    Prefix(writer, report);
+    writer.Text("Guest regs: r1=");
+    writer.Hex(report.guest.r1, 8);
+    writer.Text(" lr=");
+    writer.Hex(report.guest.lr, 8);
+    writer.Text(" ctr=");
+    writer.Hex(report.guest.ctr, 8);
+    writer.Text(" cr=");
+    writer.Hex(report.guest.cr, 8);
+    writer.Text(" xer=");
+    writer.Hex(report.guest.xer, 8);
+    writer.Char('\n');
+
+    Prefix(writer, report);
+    writer.Text("Guest GPR: r3=");
+    writer.Hex(report.guest.r3, 8);
+    writer.Text(" r4=");
+    writer.Hex(report.guest.r4, 8);
+    writer.Text(" r5=");
+    writer.Hex(report.guest.r5, 8);
+    writer.Text(" r6=");
+    writer.Hex(report.guest.r6, 8);
+    writer.Text(" r7=");
+    writer.Hex(report.guest.r7, 8);
+    writer.Text(" r8=");
+    writer.Hex(report.guest.r8, 8);
+    writer.Text(" r9=");
+    writer.Hex(report.guest.r9, 8);
+    writer.Text(" r10=");
+    writer.Hex(report.guest.r10, 8);
+    writer.Text(" r11=");
+    writer.Hex(report.guest.r11, 8);
+    writer.Text(" r12=");
+    writer.Hex(report.guest.r12, 8);
+    writer.Char('\n');
   }
 
   if (report.frame_count == 0) {
@@ -495,6 +682,33 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     }
   }
 
+  if (report.event_count > 0) {
+    Prefix(writer, report);
+    writer.Text("Recent runtime events: ");
+    writer.Dec(report.event_count);
+    writer.Char('\n');
+    for (uint32_t i = 0; i < report.event_count && i < kCrashReportMaxEvents; ++i) {
+      const DiagnosticEvent& ev = report.events[i];
+      Prefix(writer, report);
+      writer.Text("  [+");
+      writer.Dec(ev.uptime_ms);
+      writer.Text("ms ");
+      writer.Text(DiagnosticCategoryName(ev.category));
+      writer.Text(" t");
+      writer.Dec(ev.thread_id);
+      writer.Text("] ");
+      writer.Text(ev.message);
+      writer.Char('\n');
+    }
+  }
+
+  if (report.minidump_status != nullptr && report.minidump_status[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Minidump: ");
+    writer.Text(report.minidump_status);
+    writer.Char('\n');
+  }
+
   Separator(writer, report);
   return writer.Finish();
 }
@@ -505,6 +719,7 @@ void InstallCrashReporting(const char* utf8_log_file) {
   if (g_log_path[0] == L'\0') {
     return;
   }
+  InstallCrashDumpSupport();
   if (InterlockedCompareExchange(&g_filter_installed, 1, 0) == 0) {
     SetUnhandledExceptionFilter(&HandleUnhandledException);
   }

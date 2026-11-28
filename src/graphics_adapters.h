@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,8 +12,13 @@ namespace crackdown {
 
 // A DXGI adapter that can create a Direct3D 12 device. `index` is the one ReXGlue's d3d12_adapter takes.
 struct GraphicsAdapter {
-  int index;
-  std::string name;
+  int index = 0;
+  std::string name{};
+  uint32_t vendor_id = 0;
+  uint32_t device_id = 0;
+  uint64_t dedicated_vram_bytes = 0;
+  uint64_t available_vram_bytes = 0;
+  std::string driver_version{};
 };
 
 // Windows: the hardware adapters in the order ReXGlue counts them for d3d12_adapter. Empty elsewhere.

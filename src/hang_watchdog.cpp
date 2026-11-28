@@ -29,6 +29,7 @@
 #include <fmt/format.h>
 #include <rex/logging.h>
 
+#include "crash_dump.h"
 #include "platform.h"
 #endif
 
@@ -158,6 +159,7 @@ std::string Describe(HANDLE process, DWORD64 address) {
 
 void WriteReport(const std::filesystem::path& folder, const char* reason) {
   const std::vector<ThreadStack> stacks = CaptureThreads();
+  AcquireDbgHelpLock();
   HANDLE process = GetCurrentProcess();
   SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
   static const bool symbols = SymInitializeW(process, nullptr, TRUE) != FALSE;
@@ -187,6 +189,7 @@ void WriteReport(const std::filesystem::path& folder, const char* reason) {
           << "\n";
     }
   }
+  ReleaseDbgHelpLock();
   out.close();
   REXLOG_ERROR("[HANG] {}: thread stacks written to {}", reason, Utf8(path));
 }

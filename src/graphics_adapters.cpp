@@ -4,8 +4,10 @@
 
 #include <windows.h>
 
+#include <cstdio>
+
 #include <d3d12.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 namespace crackdown {
@@ -21,6 +23,32 @@ std::string Utf8Name(const wchar_t* text) {
   std::string name(size_t(size - 1), '\0');
   WideCharToMultiByte(CP_UTF8, 0, text, -1, name.data(), size, nullptr, nullptr);
   return name;
+}
+
+std::string QueryDriverVersion(IDXGIAdapter1* adapter) {
+  LARGE_INTEGER umd{};
+  if (!adapter || FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd))) {
+    return {};
+  }
+  char buf[48];
+  std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
+                static_cast<unsigned>(HIWORD(umd.HighPart)),
+                static_cast<unsigned>(LOWORD(umd.HighPart)),
+                static_cast<unsigned>(HIWORD(umd.LowPart)),
+                static_cast<unsigned>(LOWORD(umd.LowPart)));
+  return buf;
+}
+
+uint64_t QueryAvailableVram(IDXGIAdapter1* adapter) {
+  Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
+  if (!adapter || FAILED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3)))) {
+    return 0;
+  }
+  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+    return 0;
+  }
+  return info.Budget > info.CurrentUsage ? (info.Budget - info.CurrentUsage) : 0;
 }
 
 }  // namespace
@@ -41,7 +69,15 @@ std::vector<GraphicsAdapter> ListGraphicsAdapters() {
         FAILED(create_device(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr))) {
       continue;
     }
-    adapters.push_back({int(index), Utf8Name(desc.Description)});
+    GraphicsAdapter entry{};
+    entry.index = int(index);
+    entry.name = Utf8Name(desc.Description);
+    entry.vendor_id = desc.VendorId;
+    entry.device_id = desc.DeviceId;
+    entry.dedicated_vram_bytes = static_cast<uint64_t>(desc.DedicatedVideoMemory);
+    entry.available_vram_bytes = QueryAvailableVram(adapter.Get());
+    entry.driver_version = QueryDriverVersion(adapter.Get());
+    adapters.push_back(std::move(entry));
   }
   return adapters;
 }

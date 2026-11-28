@@ -54,6 +54,7 @@ function Start-SyntheticRun($Tests) {
     $script:output.Clear()
     $script:captured = @{}
     $script:skipped = @{}
+    $script:blocked = @{}
     $script:exitCodes = @{}
     $script:failed = New-Object System.Collections.Generic.List[string]
     $script:mode = 'synthetic'
@@ -132,10 +133,14 @@ try {
         (New-SyntheticStep 'gamma_native_pass' "Write-Output 'PASS: 0 failure(s)'; exit 0" @('pure')),
         (Test-Step 'throwing_block' -Key 'throwing_block' -Kind 'script' -Groups @('pure') -Block { throw 'simulated infrastructure error' }),
         (New-SyntheticStep 'delta_after_error' "Write-Output 'delta ok'; exit 0" @('pure')),
+        (New-SyntheticStep 'blocked_sandbox_test' "Write-Output 'BLOCKED: sandbox denied canonical path'; exit 78" @('pure')),
         (New-SyntheticStep 'gui_window_test' "throw 'MUST NEVER EXECUTE'" @('runtime', 'lote1', 'manual') -Manual -ManualReason 'creates an SDL window')
     )
     Start-SyntheticRun $execSuite
     Equal $script:failed.Count 2 'beta_tests and throwing_block both recorded as failures'
+    Equal $script:blocked.Count 1 'exit code 78 recorded as BLOCKED (not PASS or FAIL)'
+    Check ($script:blocked.ContainsKey('blocked_sandbox_test')) 'blocked test key recorded'
+    Equal (Get-ProgressGroup $script:Progress 'blocked_sandbox_test').State 'BLOCKED' 'blocked test state recorded'
     Equal $script:exitCodes['beta_tests'] 7 'exact non-zero exit code preserved'
     Equal $script:exitCodes['throwing_block'] 1 'thrown block records exit code 1 without aborting suite'
     Check ($script:skipped.ContainsKey('expected_miss_skipped')) 'SkipReason test reported as skipped without crashing'
