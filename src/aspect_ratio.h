@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string_view>
@@ -130,6 +132,39 @@ WindowSize WindowSizeForAspect(AspectRatio aspect, WindowSize current, Fits fits
     }
   }
   return largest.width > 0 ? largest : preferred;
+}
+
+constexpr std::optional<double> AspectFromDimensions(int width, int height) {
+  if (width <= 0 || height <= 0) {
+    return std::nullopt;
+  }
+  return double(width) / double(height);
+}
+
+inline std::optional<double> HorizontalFovFromVertical(double vertical_fov_radians, double aspect_ratio) {
+  constexpr double kPi = 3.14159265358979323846;
+  if (!(vertical_fov_radians > 0.0 && vertical_fov_radians < kPi && aspect_ratio > 0.0)) {
+    return std::nullopt;
+  }
+  return 2.0 * std::atan(std::tan(vertical_fov_radians * 0.5) * aspect_ratio);
+}
+
+struct FitRect {
+  float x = 0.0f;
+  float y = 0.0f;
+  float width = 0.0f;
+  float height = 0.0f;
+};
+
+// Fits content_w x content_h whole and centered inside viewport_w x viewport_h without stretching or cropping.
+inline FitRect AspectFit(float viewport_w, float viewport_h, float content_w, float content_h) {
+  if (!(viewport_w > 0.0f && viewport_h > 0.0f && content_w > 0.0f && content_h > 0.0f)) {
+    return {};
+  }
+  const float scale = std::min(viewport_w / content_w, viewport_h / content_h);
+  const float w = content_w * scale;
+  const float h = content_h * scale;
+  return {(viewport_w - w) * 0.5f, (viewport_h - h) * 0.5f, w, h};
 }
 
 }  // namespace crackdown

@@ -765,7 +765,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     {
       const bool tearing = settings_.GetBool(kTearingSetting, true);
       if (int i = ui.Segmented("vsync", {"Off", "On"}, tearing ? 0 : 1); i >= 0) {
-        settings_.SetBool(kTearingSetting, i == 0);
+        for (std::string_view key : kVsyncOffSettings) {
+          settings_.SetBool(key, i == 0);
+        }
       }
     }
     ui.Row(kPresentationLabel, kPresentationHelp);

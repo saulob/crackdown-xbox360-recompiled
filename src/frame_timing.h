@@ -204,6 +204,26 @@ inline double DebugFrameDipSeconds(int max_ms, double seconds, double jitter, do
   return max * load * (0.6 + 0.4 * jitter);
 }
 
+inline constexpr int64_t kYieldThresholdNs = 500'000;
+inline constexpr int64_t kMaxWaitSliceNs = 16'000'000;
+
+// Sleeps in bounded slices until kYieldThresholdNs before deadline_ns, then yields, stopping early if should_stop().
+template <typename NowFn, typename SleepFn, typename YieldFn, typename StopFn>
+void WaitUntilDeadline(int64_t deadline_ns, NowFn&& now_fn, SleepFn&& sleep_fn, YieldFn&& yield_fn,
+                       StopFn&& should_stop) {
+  while (!should_stop()) {
+    const int64_t remaining = deadline_ns - now_fn();
+    if (remaining <= kYieldThresholdNs) {
+      break;
+    }
+    const int64_t sleep_ns = std::min(remaining - kYieldThresholdNs, kMaxWaitSliceNs);
+    sleep_fn(sleep_ns);
+  }
+  while (!should_stop() && now_fn() < deadline_ns) {
+    yield_fn();
+  }
+}
+
 // Host pacing for HostPacedFrameRate rates. A fixed rate releases frames on a grid of its period, so sleep overshoot
 // never accumulates, and an on-time frame steps exactly one period. A frame that starts after its slot restarts the
 // grid at once, and its step comes from StepSmoother. Unlimited never waits and steps through StepSmoother too.
@@ -215,7 +235,7 @@ class FramePacer {
   };
 
   Frame Next(int rate, int64_t now_ns) {
-    if (rate != rate_ || !started_) {
+    if (rate != rate_ || !started_ || now_ns < last_ns_) {
       rate_ = rate;
       started_ = true;
       Restart(now_ns);

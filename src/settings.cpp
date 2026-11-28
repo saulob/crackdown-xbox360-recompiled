@@ -84,7 +84,6 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "window_width",
       "window_height",
       "monitor",
-      kTearingSetting,
       "crackdown_graphics_adapter",
       "crackdown_aspect_ratio",
       kLanguageSetting,
@@ -107,19 +106,27 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "cheat_agility_orbs_on_map",
       "cheat_hidden_orbs_on_map",
   };
+  for (std::string_view key : kVsyncOffSettings) {
+    keys.emplace_back(key);
+  }
   for (const KeyboardAction& action : kKeyboardActions) {
     keys.emplace_back(action.key);
   }
   return keys;
 }();
 
-const std::vector<std::string> kWindowKeys = {
-    "window_width",
-    "window_height",
-    "monitor",
-    kTearingSetting,
-    "crackdown_graphics_adapter",
-};
+const std::vector<std::string> kWindowKeys = [] {
+  std::vector<std::string> keys = {
+      "window_width",
+      "window_height",
+      "monitor",
+      "crackdown_graphics_adapter",
+  };
+  for (std::string_view key : kVsyncOffSettings) {
+    keys.emplace_back(key);
+  }
+  return keys;
+}();
 
 // Cheats are read while the game runs, so changing one never needs a new process.
 bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }

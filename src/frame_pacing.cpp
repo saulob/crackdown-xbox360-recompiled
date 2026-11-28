@@ -30,6 +30,7 @@
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "hang_watchdog.h"
+#include "lifecycle.h"
 #include "settings.h"
 
 REXCVAR_DEFINE_INT32(crackdown_debug_frame_dips, 0, "Crackdown",
@@ -73,7 +74,7 @@ int g_logged_rate = -1;
 // 30 and 60 both present at the guest vblank (no host pacing), so a slow frame already shows up as a longer
 // measured interval here; resets the clock on a rate change so switching rates never carries over stale debt.
 crackdown::FrameStep ConsolePacedStep(int rate, double interval) {
-  if (rate != g_console_rate) {
+  if (rate != g_console_rate || interval < 0.0) {
     g_console_rate = rate;
     g_console_clock.Reset();
     return crackdown::FixedFrameStep(rate);
@@ -114,30 +115,26 @@ int64_t NowNs() {
       .count();
 }
 
-// Sleeps until shortly before the deadline, then yields until it, so a coarse timer cannot make the frame late.
 void WaitUntil(int64_t deadline_ns) {
-  constexpr int64_t kYieldNs = 500'000;
-  const int64_t remaining = deadline_ns - NowNs();
-  if (remaining > kYieldNs) {
+  crackdown::WaitUntilDeadline(
+      deadline_ns, NowNs,
+      [](int64_t sleep_ns) {
 #if defined(_WIN32)
-    thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                                       TIMER_ALL_ACCESS);
-    LARGE_INTEGER due;
-    due.QuadPart = -(remaining - kYieldNs) / 100;
-    if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
-      WaitForSingleObject(timer, INFINITE);
-    } else {
-      Sleep(DWORD((remaining - kYieldNs) / 1'000'000));
-    }
+        thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                           TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -sleep_ns / 100;
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+          WaitForSingleObject(timer, INFINITE);
+        } else {
+          Sleep(DWORD(std::max<int64_t>(1, sleep_ns / 1'000'000)));
+        }
 #else
-    std::this_thread::sleep_until(std::chrono::steady_clock::time_point(
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::nanoseconds(deadline_ns - kYieldNs))));
+        std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_ns));
 #endif
-  }
-  while (NowNs() < deadline_ns) {
-    std::this_thread::yield();
-  }
+      },
+      [] { std::this_thread::yield(); },
+      [] { return crackdown::GlobalLifecycle().startup_phase() == crackdown::StartupPhase::kShutdown; });
 }
 
 // The timing object can be replaced while the title runs, and every new one starts in fixed-step mode.

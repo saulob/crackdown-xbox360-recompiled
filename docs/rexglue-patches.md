@@ -134,6 +134,10 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0140 | linux | Vulkan half of 0101: `CopyUsedFloatConstants` copies contiguous runs of used float constants per `memcpy` |
 | 0141 | linux | Vulkan half of 0133: index buffer binding memoization with whole-buffer binding and `firstIndex` |
 | 0142 | linux | Linux half of 0098: builds `rexgpu-xenos` with ThinLTO (`-flto=thin`) in Release on Clang |
+| 0143 | all | guest texture mip layout fixes from Xenia Canary (packed level 0 tail at `base_address`, separate base page with `mip_base_map`, 2x1 horizontal packing, 4-slice 2D array mip alignment, volume per-level depth, real-level 1x1 Z packing) |
+| 0144 | windows | D3D12 scaled texture load and resolve destination guards for the 2 GB scratch buffer limit and `2^27` typed UAV/SRV element limit |
+| 0145 | windows | D3D12 resolution-scaled texture load footprints cover both mip-first and scale-first extents, and non-packed `CopyTextureRegion` clamps the source box to destination mip dimensions |
+| 0146 | windows | D3D12 `SetupContext` checks `fxaa_extreme_pipeline_` instead of `fxaa_pipeline_` after creating the extreme FXAA compute pipeline |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in
