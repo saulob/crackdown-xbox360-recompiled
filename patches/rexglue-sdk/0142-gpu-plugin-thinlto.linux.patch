@@ -1,0 +1,18 @@
+Linux half of 0098: builds the GPU plugin with ThinLTO in Release on Linux/Clang so the command processor's
+per-draw path can inline across its translation units.
+
+diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
+--- a/src/graphics/CMakeLists.txt
++++ b/src/graphics/CMakeLists.txt
+@@ -113,6 +113,11 @@ target_include_directories(rexgpu-xenos PRIVATE
+ 
+ target_compile_options(rexgpu-xenos PRIVATE -Wno-unused-variable)
+ 
++if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    target_compile_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++    target_link_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++endif()
++
+ rex_target_pch(rexgpu-xenos
+     <mutex>
+     <unordered_map>

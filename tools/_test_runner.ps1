@@ -376,6 +376,84 @@ function Write-RunReport([bool]$Finished) {
 }
 
 # Validates Windows and Linux ReXGlue patch series and ensures Lote 1 (0105-0112) and Lote 2 (0113-0118) patches are present.
+function Test-PatchSeriesApplication(
+    [string]$SourceRepo,
+    [string]$BaselineCommit,
+    [object[]]$Patches,
+    [string]$Platform,
+    [string]$TempRoot,
+    [string]$RepoRoot
+) {
+    $result = [pscustomobject]@{ Code = 0; Applied = 0; Total = $Patches.Count; Detail = '' }
+    if (-not (Test-Path -LiteralPath (Join-Path $SourceRepo '.git'))) {
+        $result.Code = 78
+        $result.Detail = "BLOCKED: SDK source repository missing at '$SourceRepo'; cannot verify sequential $Platform patch application"
+        return $result
+    }
+    $head = "$(& git -C $SourceRepo rev-parse HEAD 2>&1)".Trim()
+    if ($LASTEXITCODE -ne 0) {
+        $result.Code = 1
+        $result.Detail = "FAIL: git rev-parse HEAD failed in '$SourceRepo': $head"
+        return $result
+    }
+    if ($BaselineCommit -and $head -ne $BaselineCommit) {
+        $result.Code = 1
+        $result.Detail = "FAIL: '$SourceRepo' is at $head, expected pinned commit $BaselineCommit"
+        return $result
+    }
+
+    $stageId = "crackdown-patch-check-$Platform-$PID-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $stageDir = Assert-SafeIsolatedPath (Join-Path $TempRoot $stageId) $TempRoot $RepoRoot
+    $tarFile = Assert-SafeIsolatedPath (Join-Path $TempRoot "$stageId.tar") $TempRoot $RepoRoot
+    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    $oldCeiling = $env:GIT_CEILING_DIRECTORIES
+    $oldEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $archiveOut = & git -C $SourceRepo archive --format=tar --output $tarFile $head 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $result.Code = 1
+            $result.Detail = "FAIL: git archive failed for $Platform staging: $($archiveOut -join ' ')"
+            return $result
+        }
+        $tarOut = & tar -xf $tarFile -C $stageDir 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $result.Code = 1
+            $result.Detail = "FAIL: tar extract failed for $Platform staging: $($tarOut -join ' ')"
+            return $result
+        }
+        $env:GIT_CEILING_DIRECTORIES = (Resolve-Path -LiteralPath $TempRoot).Path
+        foreach ($p in $Patches) {
+            $checkOut = & git -C $stageDir apply --check $p.Path 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $result.Code = 1
+                $result.Detail = "FAIL: $Platform patch $($p.Name) failed git apply --check after $($result.Applied)/$($Patches.Count): $($checkOut -join ' ')"
+                return $result
+            }
+            $applyOut = & git -C $stageDir apply $p.Path 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $result.Code = 1
+                $result.Detail = "FAIL: $Platform patch $($p.Name) failed git apply: $($applyOut -join ' ')"
+                return $result
+            }
+            $result.Applied++
+        }
+        $result.Detail = "Sequential $Platform patch application: $($result.Applied)/$($Patches.Count) patches applied cleanly"
+        return $result
+    } finally {
+        $ErrorActionPreference = $oldEap
+        $env:GIT_CEILING_DIRECTORIES = $oldCeiling
+        if (Test-Path -LiteralPath $tarFile) {
+            $safeTar = Assert-SafeIsolatedPath $tarFile $TempRoot $RepoRoot
+            Remove-Item -LiteralPath $safeTar -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $stageDir) {
+            $safeDir = Assert-SafeIsolatedPath $stageDir $TempRoot $RepoRoot
+            Remove-Item -LiteralPath $safeDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Release') {
     $lines = New-Object System.Collections.Generic.List[string]
     $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk'
@@ -391,11 +469,15 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
         '0113-gpu-device-loss-monitor.patch',
         '0114-pipeline-storage-pending-flush.patch',
         '0117-vulkan-vram-fallback-and-device-fault.patch',
-        '0118-vulkan-device-lost-and-crash-guards.patch'
+        '0118-vulkan-device-lost-and-crash-guards.patch',
+        '0135-gpu-streamed-dynamic-pages.patch'
     )
     $requiredWindows = @(
         '0115-d3d12-device-lost-and-dred.windows.patch',
-        '0116-d3d12-vertex-fetch-and-3d-wrapper-safety.windows.patch'
+        '0116-d3d12-vertex-fetch-and-3d-wrapper-safety.windows.patch',
+        '0133-d3d12-index-buffer-view-memo.windows.patch',
+        '0134-d3d12-per-draw-vertex-buffer-residency.windows.patch',
+        '0136-d3d12-streamed-dynamic-pages.windows.patch'
     )
     $checks = 0
     $failures = 0
@@ -435,6 +517,24 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
             $lines.Add('FAIL: changing an SDK patch hash did not invalidate runtime fingerprint')
         } else {
             $lines.Add("Runtime fingerprint ($RuntimeConfig): $($fp1.Substring(0, 12)) (invalidation verified)")
+        }
+
+        $sdkSrc = Join-Path $RepoRoot 'out\rexglue-sdk-src'
+        $tempRoot = [IO.Path]::GetTempPath()
+        $blocked = $false
+        foreach ($pair in @(@('windows', $winPatches), @('linux', $linPatches))) {
+            $plat = $pair[0]
+            $plist = $pair[1]
+            $checks++
+            $app = Test-PatchSeriesApplication -SourceRepo $sdkSrc -BaselineCommit $layout.Baseline['SDK_COMMIT'] `
+                -Patches $plist -Platform $plat -TempRoot $tempRoot -RepoRoot $RepoRoot
+            $lines.Add($app.Detail)
+            if ($app.Code -eq 78) { $blocked = $true }
+            elseif ($app.Code -ne 0) { $failures++ }
+        }
+        if ($blocked -and $failures -eq 0) {
+            $lines.Add("rexglue-patch-series: $checks checks, 0 failed (BLOCKED: SDK source missing)")
+            return [pscustomobject]@{ Code = 78; Skip = ''; Lines = $lines.ToArray(); Hidden = @(); Shown = $lines.ToArray() }
         }
     } catch {
         $failures++

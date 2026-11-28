@@ -201,6 +201,50 @@ try {
     $patchCheck = Test-RexgluePatchSeries $repoRoot 'Release'
     Equal $patchCheck.Code 0 "ReXGlue patch series and fingerprint validation passes ($($patchCheck.Lines -join ' | '))"
 
+    # 7b. Sequential patch application regression tests (isolated synthetic git repo in $work)
+    $synRepo = Assert-SafeIsolatedPath (Join-Path $work 'syn-sdk-repo') $tempRoot $repoRoot
+    $synPatches = Assert-SafeIsolatedPath (Join-Path $work 'syn-patches') $tempRoot $repoRoot
+    New-Item -ItemType Directory -Force -Path $synRepo, $synPatches | Out-Null
+    $oldGitEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & git -C $synRepo init -q 2>&1
+    $null = & git -C $synRepo config core.autocrlf false 2>&1
+    $null = & git -C $synRepo config user.email "test@example.com" 2>&1
+    $null = & git -C $synRepo config user.name "Test" 2>&1
+    [IO.File]::WriteAllText((Join-Path $synRepo 'a.txt'), "line1`nline2`nline3`n", (New-Object Text.UTF8Encoding $false))
+    $null = & git -C $synRepo add a.txt 2>&1
+    $null = & git -C $synRepo commit -q -m "base" 2>&1
+    $synHead = "$(& git -C $synRepo rev-parse HEAD 2>&1)".Trim()
+    $ErrorActionPreference = $oldGitEap
+
+    $p1Path = Join-Path $synPatches '0001-base.patch'
+    $p2Path = Join-Path $synPatches '0002-dependent.patch'
+    $pBadCtxPath = Join-Path $synPatches '0003-bad-context.linux.patch'
+    [IO.File]::WriteAllText($p1Path, "diff --git a/a.txt b/a.txt`n--- a/a.txt`n+++ b/a.txt`n@@ -1,3 +1,3 @@`n line1`n-line2`n+line2-p1`n line3`n", (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($p2Path, "diff --git a/a.txt b/a.txt`n--- a/a.txt`n+++ b/a.txt`n@@ -1,3 +1,3 @@`n line1`n-line2-p1`n+line2-p2`n line3`n", (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($pBadCtxPath, "diff --git a/a.txt b/a.txt`n--- a/a.txt`n+++ b/a.txt`n@@ -1,3 +1,3 @@`n line1`n-nonexistent`n+broken`n line3`n", (New-Object Text.UTF8Encoding $false))
+
+    $p1Obj = [pscustomobject]@{ Name = '0001-base.patch'; Path = $p1Path }
+    $p2Obj = [pscustomobject]@{ Name = '0002-dependent.patch'; Path = $p2Path }
+    $pBadObj = [pscustomobject]@{ Name = '0003-bad-context.linux.patch'; Path = $pBadCtxPath }
+
+    $okApp = Test-PatchSeriesApplication $synRepo $synHead @($p1Obj, $p2Obj) 'windows' $tempRoot $repoRoot
+    Equal $okApp.Code 0 "valid sequential patch series applies cleanly ($($okApp.Detail))"
+    Equal $okApp.Applied 2 'valid sequential series applied both patches'
+
+    $badOrder = Test-PatchSeriesApplication $synRepo $synHead @($p2Obj, $p1Obj) 'windows' $tempRoot $repoRoot
+    Equal $badOrder.Code 1 'incorrect patch ordering fails sequential application'
+
+    $missingPrereq = Test-PatchSeriesApplication $synRepo $synHead @($p2Obj) 'windows' $tempRoot $repoRoot
+    Equal $missingPrereq.Code 1 'missing prerequisite patch fails sequential application'
+
+    $badLinux = Test-PatchSeriesApplication $synRepo $synHead @($p1Obj, $pBadObj) 'linux' $tempRoot $repoRoot
+    Equal $badLinux.Code 1 'failed Linux patch application reports failure (never false positive)'
+    Check ($badLinux.Detail.Contains('linux') -and $badLinux.Detail.Contains('0003-bad-context.linux.patch')) 'failed Linux patch detail names platform and patch'
+
+    $missingSrc = Test-PatchSeriesApplication (Join-Path $work 'does-not-exist') $synHead @($p1Obj) 'linux' $tempRoot $repoRoot
+    Equal $missingSrc.Code 78 'missing SDK source reports BLOCKED (exit code 78)'
+
     # 8. CLI integration checks via tools\test.ps1 (-ListGroups, invalid -Group, invalid -Filter)
     $listRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repoRoot 'tools\test.ps1'), '-ListGroups') $true $repoRoot
     Equal $listRun.Code 0 'tools\test.ps1 -ListGroups exits 0'

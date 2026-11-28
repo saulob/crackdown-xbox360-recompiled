@@ -124,6 +124,16 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0130 | all | codegen: `srad`/`sraw` sets `XER.ca` from the sign bit when shift count >= 64/32 shifts out every bit (upstream `02a002f8`) |
 | 0131 | all | codegen: `fctid`/`fctidz` saturates to `LLONG_MAX` at `>= 0x1p63` instead of `> double(LLONG_MAX)` (upstream `c9f19382`) |
 | 0132 | all | codegen (`pch_h.inja`): per-thread `thread_local` guest interrupt lock depth (`REX_CHECK_GLOBAL_LOCK` lock-free) and 20 us short-poll before blocking in `REX_ENTER_GLOBAL_LOCK`, preserving `global_critical_region::mutex()` exclusion and stock SDK ABI |
+| 0133 | windows | D3D12 index buffer view memoization: aligned guest DMA index draws bind the whole shared memory buffer and use `StartIndexLocation`, skipping redundant `IASetIndexBuffer` calls within a submission |
+| 0134 | windows | D3D12 per-draw vertex buffer residency: deduplicates vertex buffer `RequestRange` within one draw only, removing the cross-draw address/size cache so in-place CPU vertex rewrites always re-validate |
+| 0135 | all | `gpu_stream_dynamic_pages` (default false, opt-in) and `gpu_stream_skip_unchanged` (default true): streams vertex/index pages that fault in two consecutive frames without write-protecting them, with 64-upload/frame demotion, 600-frame periodic reset and CPU-side shadow comparison |
+| 0136 | windows | D3D12 half of 0135: uploads through `CopyPagesForUpload`, calls `OnGuestFrameEnd()` on swap and passes `allow_streamed = true` for vertex buffer fetches |
+| 0137 | linux | Vulkan half of 0134: per-draw vertex buffer residency deduplication |
+| 0138 | linux | Vulkan half of 0135: `CopyPagesForUpload`, `OnGuestFrameEnd()` on swap and streamed vertex buffer fetches |
+| 0139 | linux | Vulkan half of 0099: `gpu_skip_unchanged_constant_writes` (default true) with branchless `StoreSwappedRegisters` |
+| 0140 | linux | Vulkan half of 0101: `CopyUsedFloatConstants` copies contiguous runs of used float constants per `memcpy` |
+| 0141 | linux | Vulkan half of 0133: index buffer binding memoization with whole-buffer binding and `firstIndex` |
+| 0142 | linux | Linux half of 0098: builds `rexgpu-xenos` with ThinLTO (`-flto=thin`) in Release on Clang |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

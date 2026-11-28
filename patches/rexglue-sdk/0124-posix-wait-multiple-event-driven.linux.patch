@@ -57,7 +57,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
        size_t first_signaled = std::numeric_limits<size_t>::max();
        bool condition_met = false;
        bool all_locked = true;
-@@ -406,17 +437,21 @@ class PosixConditionBase {
+@@ -406,17 +437,20 @@ class PosixConditionBase {
  
        locks.clear();
  
@@ -83,7 +83,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
      }
    }
  
-@@ -449,7 +484,7 @@ class PosixCondition<Event> : public PosixConditionBase {
+@@ -449,7 +483,7 @@ class PosixCondition<Event> : public PosixConditionBase {
    bool Signal() override {
      auto lock = std::unique_lock<std::mutex>(mutex_);
      signal_ = true;
@@ -92,7 +92,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
      return true;
    }
  
-@@ -486,7 +521,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
+@@ -486,7 +520,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
        *out_previous_count = count_;
      }
      count_ += release_count;
@@ -101,7 +101,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
      return true;
    }
  
-@@ -518,7 +553,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
+@@ -518,7 +552,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
        --count_;
        // Free to be acquired by another thread
        if (count_ == 0) {
@@ -110,7 +110,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
        }
        return true;
      }
-@@ -550,7 +585,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
+@@ -550,7 +584,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
    bool Signal() override {
      std::lock_guard<std::mutex> lock(mutex_);
      signal_ = true;
@@ -119,7 +119,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
      return true;
    }
  
-@@ -978,7 +1013,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -978,7 +1012,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
  
        exit_code_ = exit_code;
        signaled_ = true;
@@ -128,7 +128,7 @@ diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
      }
      if (is_current_thread) {
        pthread_exit(reinterpret_cast<void*>(exit_code));
-@@ -1448,7 +1483,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+@@ -1448,7 +1482,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
      std::unique_lock<std::mutex> lock(thread->handle_.mutex_);
      thread->handle_.exit_code_ = 0;
      thread->handle_.signaled_ = true;
