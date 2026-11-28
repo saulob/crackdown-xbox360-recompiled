@@ -1,0 +1,54 @@
+diff --git a/src/system/mmio_handler.cpp b/src/system/mmio_handler.cpp
+--- a/src/system/mmio_handler.cpp
++++ b/src/system/mmio_handler.cpp
+@@ -401,21 +401,28 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
+     }
+   }
+   if (!range) {
++    // Write faults here are almost always write watches: the callback checks the watch bits under
++    // the lock, so the host page query only runs for writes it does not handle.
++    if (is_write && access_violation_callback_ &&
++        access_violation_callback_(global_critical_region_.Acquire(),
++                                   access_violation_callback_context_, fault_host_address, true)) {
++      return true;
++    }
+     // Recheck if the pages are still protected (race condition - another thread
+     // clears the watch we just hit).
+     // Do this under the lock so we don't introduce another race condition.
+     auto lock = global_critical_region_.Acquire();
+     memory::PageAccess cur_access;
+     size_t page_length = memory::page_size();
+     memory::QueryProtect(fault_host_address, page_length, cur_access);
+     if (cur_access != memory::PageAccess::kNoAccess &&
+         (!is_write || cur_access != memory::PageAccess::kReadOnly)) {
+       // Another thread has cleared this watch. Abort.
+       return true;
+     }
+     // The address is not found within any range, so either a write watch or an
+-    // actual access violation.
+-    if (access_violation_callback_) {
++    // actual access violation. Writes already went to the callback.
++    if (access_violation_callback_ && !is_write) {
+       return access_violation_callback_(std::move(lock), access_violation_callback_context_,
+                                         fault_host_address, is_write);
+     }
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -720,6 +720,16 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
+   // if guest metadata says the page is writable but host protection is still
+   // read-only / no-access, restore write access and resume execution.
+   if (is_write) {
++    // The MMIO handler calls this before querying the host page; another thread may have already
++    // cleared the watch.
++    rex::memory::PageAccess host_access;
++    size_t host_length = rex::memory::page_size();
++    if (rex::memory::QueryProtect(host_address, host_length, host_access) &&
++        host_access != rex::memory::PageAccess::kNoAccess &&
++        host_access != rex::memory::PageAccess::kReadOnly) {
++      return true;
++    }
++
+     constexpr uint32_t kWriteProtectMask =
+         memory::kMemoryProtectWrite | memory::kMemoryProtectWriteCombine;
+     uint32_t guest_protect = 0;

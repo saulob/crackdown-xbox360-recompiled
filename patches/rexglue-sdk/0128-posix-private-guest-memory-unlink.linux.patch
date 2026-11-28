@@ -1,0 +1,58 @@
+diff --git a/include/rex/memory/utils.h b/include/rex/memory/utils.h
+--- a/include/rex/memory/utils.h
++++ b/include/rex/memory/utils.h
+@@ -147,6 +147,10 @@ constexpr FileMappingHandle kFileMappingHandleInvalid = -1;
+ 
+ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
+                                           PageAccess access, bool commit);
++// On POSIX, unlink_name_after_open removes the shared-memory name once the mapping is open.
++FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
++                                          PageAccess access, bool commit,
++                                          bool unlink_name_after_open);
+ void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path);
+ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, PageAccess access,
+                   size_t file_offset);
+diff --git a/src/core/memory_posix.cpp b/src/core/memory_posix.cpp
+--- a/src/core/memory_posix.cpp
++++ b/src/core/memory_posix.cpp
+@@ -431,6 +431,12 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
+ 
+ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
+                                           PageAccess access, bool commit) {
++  return CreateFileMappingHandle(path, length, access, commit, false);
++}
++
++FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
++                                          PageAccess access, bool commit,
++                                          [[maybe_unused]] bool unlink_name_after_open) {
+ #if REX_PLATFORM_ANDROID
+   // TODO(Triang3l): Check if memfd can be used instead on API 30+.
+   if (android_ASharedMemory_create_) {
+@@ -483,6 +489,13 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
+     shm_unlink(full_path.c_str());
+     return kFileMappingHandleInvalid;
+   }
++  if (unlink_name_after_open) {
++    if (shm_unlink(full_path.c_str()) != 0) {
++      REXSYS_ERROR("Unable to unlink shared memory mapping {}: {}", full_path, strerror(errno));
++      close(ret);
++      return kFileMappingHandleInvalid;
++    }
++  }
+   return static_cast<FileMappingHandle>(ret);
+ #endif
+ }
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -152,8 +152,8 @@ bool Memory::Initialize() {
+   const size_t mapping_size =
+       rex::round_up(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
+                     static_cast<size_t>(system_allocation_granularity_));
+-  mapping_ = rex::memory::CreateFileMappingHandle(file_name_, mapping_size,
+-                                                  rex::memory::PageAccess::kReadWrite, false);
++  mapping_ = rex::memory::CreateFileMappingHandle(
++      file_name_, mapping_size, rex::memory::PageAccess::kReadWrite, false, true);
+   if (mapping_ == rex::memory::kFileMappingHandleInvalid) {
+     REXSYS_ERROR("Unable to reserve the 4gb guest address space.");
+     assert_always();

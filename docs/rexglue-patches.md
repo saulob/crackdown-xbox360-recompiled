@@ -115,6 +115,15 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0121 | all | `RaiseAudioThreadPriority` raises the audio callback worker and XMA decoder threads to time-critical priority on Windows, and `XThread::SetPriority` raises guest audio mix threads (priority 15/16) to `kHighest` |
 | 0122 | all | `CallbackPacer` per-client monotonic pacing, `UnregisterClient` bounded wait for active callbacks, safe `RegisterClient`/`SubmitFrame`/`Shutdown` teardown outside locks, and `SDLAudioSystem::~SDLAudioSystem` shutdown |
 | 0123 | all | XMA stream packet continuity: split-header frame counting in `GetPacketInfo`, cross-buffer interleaved packet resolution (`LocateStreamPacket`/`AdvanceStream`), carried `pending_packet_`, and waiting for unrefilled continuation buffers |
+| 0124 | linux | POSIX `PosixConditionBase::WaitMultiple` event-driven wait on shared epoch and condition variable (notified by `Event`, `Semaphore`, `Mutant`, `Timer`, and `Thread`), replacing 1 ms polling with a 20 ms fallback cap |
+| 0125 | all | `MMIOHandler::ExceptionCallback` dispatches non-MMIO write faults to `access_violation_callback_` before `QueryProtect`, and `Memory::AccessViolationCallback` checks host page access before stale-write recovery |
+| 0126 | all | `AcquireGlobalCriticalRegionPolling` polls `global_critical_region::mutex()` for up to 20 us before blocking on write-watch faults in `MMIOHandler::ExceptionCallback` |
+| 0127 | all | `CommandProcessor::Shutdown` signals `guest_progress_event_` and `ExecutePacketType3_WAIT_REG_MEM` checks `worker_running_` in the short-wait (`wait < 0x100`) branch |
+| 0128 | linux | `CreateFileMappingHandle` 5-argument overload unlinks the POSIX `/dev/shm` name immediately after opening in `Memory::Initialize`, preventing leaked guest-memory objects after crashes |
+| 0129 | all | codegen: `vcmpbfp`/`vcmpbfp.` sets both bounds bits (`0xC0000000`) on NaN via `andnot(cmple/cmpge)` and clears `CR6.lt` (upstream `ab61f2e6`) |
+| 0130 | all | codegen: `srad`/`sraw` sets `XER.ca` from the sign bit when shift count >= 64/32 shifts out every bit (upstream `02a002f8`) |
+| 0131 | all | codegen: `fctid`/`fctidz` saturates to `LLONG_MAX` at `>= 0x1p63` instead of `> double(LLONG_MAX)` (upstream `c9f19382`) |
+| 0132 | all | codegen (`pch_h.inja`): per-thread `thread_local` guest interrupt lock depth (`REX_CHECK_GLOBAL_LOCK` lock-free) and 20 us short-poll before blocking in `REX_ENTER_GLOBAL_LOCK`, preserving `global_critical_region::mutex()` exclusion and stock SDK ABI |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

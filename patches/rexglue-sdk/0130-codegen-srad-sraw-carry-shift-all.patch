@@ -1,0 +1,21 @@
+diff --git a/src/codegen/builders/logical.cpp b/src/codegen/builders/logical.cpp
+--- a/src/codegen/builders/logical.cpp
++++ b/src/codegen/builders/logical.cpp
+@@ -351,6 +351,8 @@ bool build_srad(BuilderContext& ctx) {
+   ctx.println("\t{}.ca = ({}.s64 < 0) & ((({}.s64 >> {}.u64) << {}.u64) != {}.s64);", ctx.xer(),
+               ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
+               ctx.r(ctx.insn.operands[1]));
++  ctx.println("\tif ({}.u8 & 0x40) {}.ca = {}.s64 < 0;", ctx.r(ctx.insn.operands[2]), ctx.xer(),
++              ctx.r(ctx.insn.operands[1]));
+   ctx.println("\t{}.s64 = {}.s64 >> {}.u64;", ctx.r(ctx.insn.operands[0]),
+               ctx.r(ctx.insn.operands[1]), ctx.temp());
+   emitRecordFormCompare(ctx);
+@@ -378,6 +380,8 @@ bool build_sraw(BuilderContext& ctx) {
+   ctx.println("\t{}.ca = ({}.s32 < 0) & ((({}.s32 >> {}.u32) << {}.u32) != {}.s32);", ctx.xer(),
+               ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
+               ctx.r(ctx.insn.operands[1]));
++  ctx.println("\tif ({}.u8 & 0x20) {}.ca = {}.s32 < 0;", ctx.r(ctx.insn.operands[2]), ctx.xer(),
++              ctx.r(ctx.insn.operands[1]));
+   ctx.println("\t{}.s64 = {}.s32 >> {}.u32;", ctx.r(ctx.insn.operands[0]),
+               ctx.r(ctx.insn.operands[1]), ctx.temp());
+   emitRecordFormCompare(ctx);

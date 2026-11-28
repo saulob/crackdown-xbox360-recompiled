@@ -59,6 +59,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
     crackdown_add_headless_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
     target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
+    crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
 
     add_executable(crackdown_active_log_tests active_log_tests.cpp ../src/active_log.cpp ../src/log_filter.cpp)
     target_include_directories(crackdown_active_log_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -1,0 +1,96 @@
+diff --git a/include/rex/thread/global_critical_region_polling.h b/include/rex/thread/global_critical_region_polling.h
+new file mode 100644
+--- /dev/null
++++ b/include/rex/thread/global_critical_region_polling.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include <mutex>
++
++namespace rex::thread {
++
++// Polls the global critical region briefly before blocking, for short contended holds.
++std::unique_lock<std::recursive_mutex> AcquireGlobalCriticalRegionPolling();
++
++}  // namespace rex::thread
+diff --git a/src/core/mutex.cpp b/src/core/mutex.cpp
+--- a/src/core/mutex.cpp
++++ b/src/core/mutex.cpp
+@@ -9,13 +9,57 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <chrono>
++
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#endif
++
++#include <rex/thread/global_critical_region_polling.h>
+ #include <rex/thread/mutex.h>
+ 
+ namespace rex::thread {
+ 
++namespace {
++
++constexpr auto kGlobalLockPollTime = std::chrono::microseconds(20);
++constexpr int kGlobalLockPausesPerPoll = 4;
++
++void SpinPause() {
++#if defined(__x86_64__) || defined(_M_X64)
++  _mm_pause();
++#elif defined(__aarch64__)
++  __builtin_arm_yield();
++#endif
++}
++
++void LockWithShortPoll(std::recursive_mutex& mutex) {
++  if (mutex.try_lock()) {
++    return;
++  }
++  const auto give_up = std::chrono::steady_clock::now() + kGlobalLockPollTime;
++  do {
++    for (int i = 0; i < kGlobalLockPausesPerPoll; ++i) {
++      SpinPause();
++    }
++    if (mutex.try_lock()) {
++      return;
++    }
++  } while (std::chrono::steady_clock::now() < give_up);
++  mutex.lock();
++}
++
++}  // namespace
++
+ std::recursive_mutex& global_critical_region::mutex() {
+   static std::recursive_mutex global_mutex;
+   return global_mutex;
+ }
+ 
++std::unique_lock<std::recursive_mutex> AcquireGlobalCriticalRegionPolling() {
++  std::recursive_mutex& mutex = global_critical_region::mutex();
++  LockWithShortPoll(mutex);
++  return std::unique_lock<std::recursive_mutex>(mutex, std::adopt_lock);
++}
++
+ }  // namespace rex::thread
+diff --git a/src/system/mmio_handler.cpp b/src/system/mmio_handler.cpp
+--- a/src/system/mmio_handler.cpp
++++ b/src/system/mmio_handler.cpp
+@@ -19,6 +19,7 @@
+ #include <rex/memory.h>
+ #include <rex/platform.h>
+ #include <rex/system/mmio_handler.h>
++#include <rex/thread/global_critical_region_polling.h>
+ #include <rex/types.h>
+ 
+ using namespace rex::arch;
+@@ -404,7 +405,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
+     // Write faults here are almost always write watches: the callback checks the watch bits under
+     // the lock, so the host page query only runs for writes it does not handle.
+     if (is_write && access_violation_callback_ &&
+-        access_violation_callback_(global_critical_region_.Acquire(),
++        access_violation_callback_(rex::thread::AcquireGlobalCriticalRegionPolling(),
+                                    access_violation_callback_context_, fault_host_address, true)) {
+       return true;
+     }
