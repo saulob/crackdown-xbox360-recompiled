@@ -1,21 +1,32 @@
-# Launcher header art
+# Launcher header art and icons
 
-`header-art.svg` is the source of truth. Edit it first; the palette lives in the `<style>` block at the
-top in a few CSS classes (`.deep` `#071425`, `.blue` `#1E5C9E`, `.accent` `#40A6F2`, `.cyan` `#7FE0FF`,
-`.highlight` `#C8F3FF`). `.accent` is the launcher's HUD blue; change a class there to restyle the art.
+`header-art.png` is the active runtime header artwork (2272x464, 32-bit RGBA PNG, aspect ratio 4.8966:1).
+It depicts the futuristic Pacific City skyline with blue and cyan illumination and a dark left-side gradient
+that keeps the launcher title, version, and author text legible at all supported window sizes and DPI scales.
 
-`header-art.png` is the runtime asset, generated from the SVG at 3840x432 (1600x180 viewBox at 2.4x)
-with a transparent background. Do not edit it by hand; regenerate it after every SVG change.
+## Preparation workflow
 
-From the repository root on Windows, with Edge installed:
+`header-art.png` is prepared directly from the custom source artwork (`Gemini_Generated_Image_fnalatfnalatfnal.png`)
+at its native 2272x464 resolution without stretching or cropping, converted to 32-bit RGBA PNG with lossless
+compression and smoothstep alpha feathering along the already-dark left edge (0%..16%) and bottom edge (90%..100%)
+so it blends seamlessly into the header background gradient and panel gap:
 
 ```powershell
-$svg = (Resolve-Path assets/launcher/header-art.svg).Path
-$png = Join-Path (Resolve-Path assets/launcher).Path 'header-art.png'
-& 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' `
-  --headless=new --disable-gpu --hide-scrollbars --default-background-color=00000000 `
-  --window-size=3840,432 "--screenshot=$png" "file:///$($svg -replace '\\','/')"
+$src = (Resolve-Path 'Gemini_Generated_Image_fnalatfnalatfnal.png').Path
+$dst = Join-Path (Resolve-Path 'assets\launcher').Path 'header-art.png'
+$vf = "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*(min(X/(0.16*W),1)*min(X/(0.16*W),1)*(3-2*min(X/(0.16*W),1)))*(min((H-1-Y)/(0.10*H),1)*min((H-1-Y)/(0.10*H),1)*(3-2*min((H-1-Y)/(0.10*H),1)))'"
+ffmpeg -y -i $src -vf $vf -compression_level 9 -pred none -frames:v 1 $dst
 ```
 
-The launcher draws the PNG over its header gradient, anchored to the header's top-right corner at the
-full header height; the SVG's empty left side is what keeps the title readable.
+At runtime, the launcher loads `assets/launcher/header-art.png` relative to the executable folder, anchors it
+to the right edge of the header using an aspect-preserving crop (`src/launcher_header_art.h`), and clips it
+strictly to the header region.
+
+`header-art.svg` is retained in git history as the legacy minimalist artwork and is not used by CMake, builds,
+or packaging scripts to regenerate `header-art.png`.
+
+## Other launcher assets
+
+- `sponsor-heart.png`: 64x64 RGBA PNG used by the footer Sponsor button and About page Sponsor card.
+- `icons/*.svg`: monochrome sidebar page icons embedded at build time via `src/embed_files.cmake` and
+  rasterized at exact physical pixel sizes with NanoSVG (`src/page_icons.cpp`).

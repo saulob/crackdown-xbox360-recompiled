@@ -1,0 +1,41 @@
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index 29465a2..11d1e05 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -1432,14 +1432,17 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+   const float right = origin.x + w;
+   const float quit_x = right - play_w - bw * 2 - gap * 2;
+   float left_end = quit_x;
++  bool show_note = true;
+   const SponsorLink& sponsor = config_.sponsor;
+   if (!sponsor.url.empty()) {
+     ImFont* font = config_.fonts.semibold;
+     const float font_size = ImGui::GetFontSize();
+     const ImVec2 size(SponsorButtonWidth(sponsor, font, font_size, s_), bh);
+     const float x = layout::SnapDown(quit_x - gap - size.x, pixel_scale);
+-    if (x >= help_x + note_w + gap) {
++    const bool fits_note = x >= help_x + note_w + gap;
++    if (fits_note || x >= origin.x + hints_w + gap) {
+       left_end = x;
++      show_note = fits_note;
+       if (SponsorButton("##sponsor_footer", sponsor,
+                         ImVec2(x, layout::SnapNearest(cy - size.y * 0.5f, pixel_scale)), size, font, font_size, s_)) {
+         OpenUrl(sponsor.url);
+@@ -1453,7 +1456,7 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+   const bool status_only = show_status && help_x + status_w + gap > left_end;
+   if (!status_only) {
+     DrawKeyHints(dl, hints, fonts, t, ImVec2(origin.x, cy), s_, render_scale_);
+-    if (!hints.empty()) {
++    if (!hints.empty() && (show_note || show_status)) {
+       const float x = layout::SnapDown(origin.x + hints_w + separator_gap, pixel_scale),
+                   half = layout::kFooterSeparator * s_ * 0.5f;
+       dl->AddLine(ImVec2(x, layout::SnapNearest(cy - half, pixel_scale)),
+@@ -1466,7 +1469,7 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+                 ImVec2(status_only ? layout::SnapDown(origin.x, pixel_scale) : help_x,
+                        layout::CenteredTop(cy, CapCenter(fonts.semibold, help_size), pixel_scale)),
+                 Col(t.accent), status_.c_str());
+-  } else {
++  } else if (show_note) {
+     const float cap_center = CapCenter(fonts.regular, help_size);
+     const float step = layout::kFooterHelpLine * s_;
+     float line_y = cy - step * 0.5f * float(note.size() - 1);

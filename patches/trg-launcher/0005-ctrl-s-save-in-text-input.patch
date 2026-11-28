@@ -1,7 +1,7 @@
 diff --git a/src/launcher.cpp b/src/launcher.cpp
 --- a/src/launcher.cpp
 +++ b/src/launcher.cpp
-@@ -1061,7 +1061,13 @@ void Launcher::DrawPlayButton(ImVec2 size, bool can_play) {
+@@ -1007,15 +1007,19 @@ void Launcher::DrawPlayButton(ImVec2 size, bool can_play) {
  
  void Launcher::HandleHotkeys() {
    const ImGuiIO& io = ImGui::GetIO();
@@ -16,7 +16,7 @@ diff --git a/src/launcher.cpp b/src/launcher.cpp
    if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) {
      want_play_ = true;
    } else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
-@@ -1069,8 +1075,6 @@ void Launcher::DrawPlayButton(ImVec2 size, bool can_play) {
+     // Enter activates the focused control while navigating with the keyboard.
      if (!io.NavVisible && !ImGui::IsAnyItemActive()) want_play_ = true;
    } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
      want_quit_ = true;

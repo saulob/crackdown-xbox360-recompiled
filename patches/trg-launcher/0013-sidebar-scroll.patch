@@ -1,0 +1,266 @@
+diff --git a/include/trg/launcher.h b/include/trg/launcher.h
+index a4f06fe..b2e13e1 100644
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -121,16 +121,16 @@ struct HeaderContext {
+ };
+ using HeaderPainter = std::function<void(const HeaderContext&)>;
+ 
+-// A piece of the branding subtitle. A segment with a url is a hyperlink.
+-struct SubtitleSegment {
+-  std::string text;
+-  std::string url;
+-};
+-
++// A piece of the branding subtitle. A segment with a url is a hyperlink.
++struct SubtitleSegment {
++  std::string text;
++  std::string url;
++};
++
+ struct Branding {
+   std::string title;                                     // "OUTPOST KALOKI X"
+   std::string subtitle = "PC PORT   \xC2\xB7   LAUNCHER";
+-  std::vector<SubtitleSegment> subtitle_segments;        // when set, drawn instead of `subtitle`
++  std::vector<SubtitleSegment> subtitle_segments;        // when set, drawn instead of `subtitle`
+   ImTextureID icon{};                                    // optional square icon left of the title
+   HeaderPainter background;                              // see headers.h; default: a theme gradient
+   bool shade_title_side = true;                          // darken behind the title for contrast
+@@ -383,6 +383,9 @@ class Launcher {
+   float s_ = 1.0f;
+   float render_scale_ = 1.0f;
+   PageNavigation navigation_;
++  float sidebar_scroll_ = 0.0f;  // logical pixels
++  int sidebar_shown_ = -1;
++  float sidebar_shown_height_ = 0.0f;
+   bool want_play_ = false, want_quit_ = false;
+   std::string status_;
+   double status_until_ = 0.0;
+diff --git a/include/trg/layout.h b/include/trg/layout.h
+index 71b071b..fbce55e 100644
+--- a/include/trg/layout.h
++++ b/include/trg/layout.h
+@@ -83,6 +83,25 @@ inline float SidebarRowFor(int pages, float body_height) {
+   return std::clamp(std::floor(rows / float(pages)), kSidebarRowMin, kSidebarRow);
+ }
+ 
++// A scrollbar takes the place of the right padding.
++inline float SidebarRowWidth(float sidebar_width, float scrollbar) {
++  return sidebar_width - kSidebarPadding - std::max(kSidebarPadding, scrollbar);
++}
++
++inline float SidebarRowTop(int index, float row) { return kSidebarPadding + float(index) * (row + kSidebarGap); }
++
++inline float SidebarScrollMax(int pages, float row, float body_height) {
++  return std::max(0.0f, SidebarHeight(pages, row) - body_height);
++}
++
++// The scroll nearest to `scroll` that shows the row and its padding whole.
++inline float SidebarScrollToShow(int index, int pages, float row, float body_height, float scroll) {
++  const float top = SidebarRowTop(index, row) - kSidebarPadding, bottom = top + row + kSidebarPadding * 2.0f;
++  if (bottom - scroll > body_height) scroll = bottom - body_height;
++  if (top < scroll) scroll = top;
++  return std::clamp(scroll, 0.0f, SidebarScrollMax(pages, row, body_height));
++}
++
+ inline float ControlColumnWidth(float row_width, float scale) {
+   return std::clamp(row_width * 0.34f, 280.0f * scale, 360.0f * scale);
+ }
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index afb56eb..29465a2 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -5,7 +5,7 @@
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+-#include <cstring>
++#include <cstring>
+ #include <string>
+ 
+ #include "trg/platform.h"
+@@ -92,34 +92,34 @@ ImFont* LoadFirstFont(std::initializer_list<std::string> paths, float size) {
+   return nullptr;
+ }
+ 
+-// Draws `text` at `pos` and returns its advance. A non-empty url makes it a
++// Draws `text` at `pos` and returns its advance. A non-empty url makes it a
+ // hyperlink: always underlined except while hovered, then the hand cursor and a
+ // click that opens it.
+-float LinkText(ImDrawList* dl, const char* id, ImVec2 pos, ImFont* font, float size, ImU32 color,
+-               const char* text, const std::string& url) {
+-  const char* end = text + std::strlen(text);
+-  const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text, end);
+-  bool hovered = false;
+-  if (!url.empty()) {
+-    ImGui::PushID(id);
+-    ImGui::SetCursorScreenPos(pos);
+-    if (ImGui::InvisibleButton("##link", extent)) OpenUrl(url);
+-    hovered = ImGui::IsItemHovered();
+-    if (hovered) {
+-      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
++float LinkText(ImDrawList* dl, const char* id, ImVec2 pos, ImFont* font, float size, ImU32 color,
++               const char* text, const std::string& url) {
++  const char* end = text + std::strlen(text);
++  const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text, end);
++  bool hovered = false;
++  if (!url.empty()) {
++    ImGui::PushID(id);
++    ImGui::SetCursorScreenPos(pos);
++    if (ImGui::InvisibleButton("##link", extent)) OpenUrl(url);
++    hovered = ImGui::IsItemHovered();
++    if (hovered) {
++      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+       ImGui::SetItemTooltip("%s", url.c_str());
+-    }
+-    ImGui::PopID();
+-  }
+-  dl->AddText(font, size, pos, color, text, end);
+-  if (!url.empty() && !hovered) {
+-    const float thickness = std::max(extent.y * 0.06f, 1.0f);
+-    const float y = pos.y + extent.y - thickness;
+-    dl->AddLine(ImVec2(pos.x, y), ImVec2(pos.x + extent.x, y), color, thickness);
+-  }
+-  return extent.x;
+-}
+-
++    }
++    ImGui::PopID();
++  }
++  dl->AddText(font, size, pos, color, text, end);
++  if (!url.empty() && !hovered) {
++    const float thickness = std::max(extent.y * 0.06f, 1.0f);
++    const float y = pos.y + extent.y - thickness;
++    dl->AddLine(ImVec2(pos.x, y), ImVec2(pos.x + extent.x, y), color, thickness);
++  }
++  return extent.x;
++}
++
+ const ImVec4 kSponsorPink(0.79f, 0.18f, 0.50f, 1.0f);
+ const ImVec4 kSponsorPinkHot(0.88f, 0.27f, 0.59f, 1.0f);
+ const ImVec4 kSponsorPinkActive(0.68f, 0.14f, 0.43f, 1.0f);
+@@ -823,15 +823,15 @@ void Ui::Help(const char* text) {
+   ImGui::PopStyleColor();
+ }
+ 
+-void Ui::Link(const char* text, const std::string& url) {
++void Ui::Link(const char* text, const std::string& url) {
+   ImGui::PushStyleColor(ImGuiCol_Text, theme().link);
+   ImGui::PushFont(nullptr, layout::kTextHelp);
+-  LinkText(ImGui::GetWindowDrawList(), text, ImGui::GetCursorScreenPos(), ImGui::GetFont(), ImGui::GetFontSize(),
+-           ImGui::GetColorU32(ImGuiCol_Text), text, url);
+-  ImGui::PopFont();
+-  ImGui::PopStyleColor();
+-}
+-
++  LinkText(ImGui::GetWindowDrawList(), text, ImGui::GetCursorScreenPos(), ImGui::GetFont(), ImGui::GetFontSize(),
++           ImGui::GetColorU32(ImGuiCol_Text), text, url);
++  ImGui::PopFont();
++  ImGui::PopStyleColor();
++}
++
+ void Ui::SponsorCard(const char* message, const char* note) {
+   LeaveRows();
+   message = T(message);
+@@ -1244,48 +1244,60 @@ void Launcher::DrawHeader(ImVec2 origin, float w, float h) {
+   dl->AddText(config_.fonts.bold, title_size, ImVec2(x + 2 * s_, title_y + 3 * s_), b.title_shadow, title);
+   dl->AddText(config_.fonts.bold, title_size, ImVec2(x, title_y), IM_COL32_WHITE, title);
+   const float subtitle_size = 15 * s_;
+-  const ImU32 subtitle_color = Col(b.subtitle_color.value_or(t.accent));
+-  const float subtitle_x = x + 2 * s_;
+-  const float subtitle_y = title_y + title_size * 1.15f;
+-  if (!b.subtitle_segments.empty()) {
+-    float sx = subtitle_x;
+-    ImGui::PushID("##subtitle");
+-    for (size_t i = 0; i < b.subtitle_segments.size(); ++i) {
+-      const SubtitleSegment& segment = b.subtitle_segments[i];
+-      ImGui::PushID(int(i));
++  const ImU32 subtitle_color = Col(b.subtitle_color.value_or(t.accent));
++  const float subtitle_x = x + 2 * s_;
++  const float subtitle_y = title_y + title_size * 1.15f;
++  if (!b.subtitle_segments.empty()) {
++    float sx = subtitle_x;
++    ImGui::PushID("##subtitle");
++    for (size_t i = 0; i < b.subtitle_segments.size(); ++i) {
++      const SubtitleSegment& segment = b.subtitle_segments[i];
++      ImGui::PushID(int(i));
+     sx += LinkText(dl, "##segment", ImVec2(sx, subtitle_y), config_.fonts.semibold, subtitle_size,
+                    segment.url.empty() ? subtitle_color : Col(t.link), T(segment.text.c_str()), segment.url);
+-      ImGui::PopID();
+-    }
+-    ImGui::PopID();
+-  } else if (!b.subtitle.empty()) {
+-    dl->AddText(config_.fonts.semibold, subtitle_size, ImVec2(subtitle_x, subtitle_y), subtitle_color,
++      ImGui::PopID();
++    }
++    ImGui::PopID();
++  } else if (!b.subtitle.empty()) {
++    dl->AddText(config_.fonts.semibold, subtitle_size, ImVec2(subtitle_x, subtitle_y), subtitle_color,
+                 T(b.subtitle.c_str()));
+-  }
++  }
+   dl->PopClipRect();
+ }
+ 
+ void Launcher::DrawSidebar(ImVec2 size) {
+   const Theme& t = config_.theme;
+   OutlinePanel(size);
+-  ImGui::BeginChild("##sidebar", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
++  const int pages = int(config_.pages.size());
++  const float body_h = size.y / s_;
++  const float row = layout::SidebarRowFor(pages, body_h);
++  if (navigation_.current() != sidebar_shown_ || body_h != sidebar_shown_height_) {
++    sidebar_shown_ = navigation_.current();
++    sidebar_shown_height_ = body_h;
++    const float scroll = layout::SidebarScrollToShow(sidebar_shown_, pages, row, body_h, sidebar_scroll_);
++    ImGui::SetNextWindowScroll(ImVec2(-1.0f, scroll * s_));
++  }
++  ImGui::SetNextWindowContentSize(ImVec2(0.0f, layout::SidebarHeight(pages, row) * s_));
++  ImGui::BeginChild("##sidebar", size, ImGuiChildFlags_None);
+   const float pad = layout::kSidebarPadding * s_;
+-  const float item_h = layout::SidebarRowFor(int(config_.pages.size()), size.y / s_) * s_;
++  const float item_h = row * s_;
+   const float framebuffer = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
+   const float pixel_scale = framebuffer * render_scale_;
+   const int icon_pixels = int(layout::kSidebarIcon * s_ * pixel_scale + 0.5f);
+   const float icon_size = float(icon_pixels) / pixel_scale;
+   ImGui::SetCursorPos(ImVec2(pad, pad));
++  const float scrollbar = layout::SidebarScrollMax(pages, row, body_h) > 0.0f ? ImGui::GetStyle().ScrollbarSize : 0.0f;
++  const float item_w = layout::SidebarRowWidth(size.x / s_, scrollbar / s_) * s_;
+   ImGui::PushFont(config_.fonts.semibold, layout::kTextSidebar);
+   const float cap_center = CapCenter(config_.fonts.semibold, ImGui::GetFontSize());
+-  for (int i = 0; i < int(config_.pages.size()); ++i) {
++  for (int i = 0; i < pages; ++i) {
+     const Page& page = config_.pages[size_t(i)];
+     const bool selected = navigation_.current() == i;
+     ImGui::SetCursorPosX(pad);
+     ImGui::PushID(i);
+     const ImVec2 pos = ImGui::GetCursorScreenPos();
+-    const ImVec2 item(size.x - pad * 2, item_h);
+-    if (ImGui::InvisibleButton("##page", item)) GoToPage(i);
++    const ImVec2 item(item_w, item_h);
++    if (ImGui::InvisibleButton("##page", item, ImGuiButtonFlags_EnableNav)) GoToPage(i);
+     const bool hot = ImGui::IsItemHovered();
+     const float center_y = layout::SnapDown(pos.y + item_h * 0.5f, pixel_scale);
+     const ImVec2 row_min(layout::SnapDown(pos.x, pixel_scale), layout::SnapDown(pos.y, pixel_scale));
+@@ -1330,6 +1342,7 @@ void Launcher::DrawSidebar(ImVec2 size) {
+   }
+   ImGui::Dummy(ImVec2(0, 0));
+   ImGui::PopFont();
++  sidebar_scroll_ = ImGui::GetScrollY() / s_;
+   ImGui::EndChild();
+ }
+ 
+@@ -1522,9 +1535,9 @@ void Launcher::HandleHotkeys() {
+   // ReXGlue sends left/right Ctrl key events, not ImGuiMod_Ctrl, so io.KeyCtrl stays false.
+   const bool ctrl = ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
+   if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+-    Save();
+-    return;
+-  }
++    Save();
++    return;
++  }
+   if (io.WantTextInput) return;
+   if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) {
+     want_play_ = true;

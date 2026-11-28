@@ -27,6 +27,7 @@
 #include <rex/version.h>
 
 #include "trg/launcher.h"
+#include "trg/layout.h"
 #include "trg/platform.h"
 
 #include "agency_accent.h"
@@ -47,10 +48,14 @@
 #include "launcher_achievements.h"
 #include "launcher_achievements_page.h"
 #include "launcher_assets.h"
+#include "launcher_bug_report.h"
 #include "launcher_content_page.h"
+#include "launcher_header_art.h"
+#include "launcher_l10n.h"
 #include "launcher_pages.h"
 #include "launcher_quit.h"
 #include "lifecycle.h"
+#include "page_icons.h"
 #include "session_log.h"
 #include "log_filter.h"
 #include "mouse_look.h"
@@ -75,55 +80,82 @@ constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGu
 
 // The Agency's HUD blue, over the Midnight background.
 const ImVec4 kAccent = ImVec4(kAccentRed, kAccentGreen, kAccentBlue, 1.0f);
+const ImVec4 kAction = ImVec4(0.11f, 0.45f, 0.84f, 1.0f);
+const ImVec4 kActionLink = ImVec4(0.36f, 0.72f, 1.0f, 1.0f);
 const ImVec4 kDeepBlue = ImVec4(0.07f, 0.18f, 0.35f, 1.0f);
 
 constexpr const char* kAuthorUrl = "https://github.com/saulob";
 constexpr const char* kRepositoryUrl = "https://github.com/saulob/crackdown-xbox360-recompiled";
+constexpr const char* kIssuesUrl = "https://github.com/saulob/crackdown-xbox360-recompiled/issues/new";
+constexpr const char* kSponsorUrl = "https://github.com/sponsors/saulob";
+
+const char* TranslateLauncherText(const char* english) { return Tr(english); }
 
 trg::Theme LauncherTheme() {
-  trg::Theme theme = trg::Theme::Midnight().WithAccent(kAccent);
+  trg::Theme theme = trg::Theme::Midnight().WithAccent(kAccent).WithAction(kAction, kAccent, kActionLink);
   theme.good = kDeepBlue;
   theme.good_dot = kAccent;
   return theme;
 }
 
-constexpr float kHeaderArtAspect = 1600.0f / 180.0f;
-
 trg::HeaderPainter LauncherHeader(ImTextureID art, float art_aspect) {
   return [art, art_aspect](const trg::HeaderContext& c) {
-    c.draw->AddRectFilledMultiColor(c.min, c.max, IM_COL32(14, 18, 30, 255), IM_COL32(12, 42, 68, 255),
-                                    IM_COL32(8, 24, 40, 255), IM_COL32(8, 10, 18, 255));
+    c.draw->AddRectFilledMultiColor(c.min, c.max, IM_COL32(6, 15, 36, 255), IM_COL32(10, 34, 62, 255),
+                                    IM_COL32(8, 20, 38, 255), IM_COL32(6, 11, 22, 255));
+    const ImU32 clear = trg::Col(c.theme.bg, 0.0f);
+    const ImU32 solid = trg::Col(c.theme.bg);
+    c.draw->AddRectFilledMultiColor(ImVec2(c.min.x, c.max.y - (c.max.y - c.min.y) * kHeaderFade), c.max, clear, clear,
+                                    solid, solid);
     if (art == ImTextureID{}) {
       return;
     }
-    const float height = c.max.y - c.min.y;
-    const float width = height * art_aspect;
-    const ImVec2 top_left(c.max.x - width, c.min.y);
-    c.draw->AddImage(ImTextureRef(art), top_left, c.max);
+    const float bottom = c.max.y + trg::layout::kBodyGap * c.scale;
+    const HeaderArtDrawPlan plan = ComputeHeaderArtDrawPlan(
+        c.min.x, c.min.y, c.max.x, bottom, ImGui::GetMainViewport()->Size.y, c.scale, art_aspect);
+    if (plan.draw_max_x <= plan.draw_min_x || plan.draw_max_y <= plan.draw_min_y) {
+      return;
+    }
+    c.draw->PushClipRect(c.min, ImVec2(c.max.x, bottom), false);
+    c.draw->AddImage(ImTextureRef(art), ImVec2(plan.draw_min_x, plan.draw_min_y),
+                     ImVec2(plan.draw_max_x, plan.draw_max_y), ImVec2(plan.uv_min_x, plan.uv_min_y),
+                     ImVec2(plan.uv_max_x, plan.uv_max_y));
+    c.draw->PopClipRect();
   };
 }
 
-std::unique_ptr<rex::ui::ImmediateTexture> LoadHeaderArt(rex::ui::ImmediateDrawer* drawer) {
-  const std::filesystem::path path = LauncherHeaderArtPath(rex::filesystem::GetExecutableFolder());
+std::unique_ptr<rex::ui::ImmediateTexture> LoadLauncherImage(rex::ui::ImmediateDrawer* drawer, const char* file,
+                                                             bool whiten_transparent = false) {
+  const std::filesystem::path path = LauncherImagePath(rex::filesystem::GetExecutableFolder(), file);
   if (!drawer) {
-    REXLOG_WARN("Launcher header art unavailable without an immediate drawer: {}", Utf8(path));
+    REXLOG_WARN("Launcher image unavailable without an immediate drawer: {}", Utf8(path));
     return nullptr;
   }
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    REXLOG_WARN("Launcher header art not found: {}", Utf8(path));
+    REXLOG_WARN("Launcher image not found: {}", Utf8(path));
     return nullptr;
   }
   const std::vector<uint8_t> encoded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   int width = 0;
   int height = 0;
-  const std::vector<uint8_t> pixels = rex::ui::DecodeImageRGBA(encoded.data(), encoded.size(), width, height);
+  std::vector<uint8_t> pixels = rex::ui::DecodeImageRGBA(encoded.data(), encoded.size(), width, height);
   if (pixels.empty() || width <= 0 || height <= 0) {
-    REXLOG_WARN("Launcher header art could not be decoded: {}", Utf8(path));
+    REXLOG_WARN("Launcher image could not be decoded: {}", Utf8(path));
     return nullptr;
+  }
+  if (whiten_transparent) {
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+      if (pixels[i + 3] == 0) {
+        pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
+      }
+    }
   }
   return drawer->CreateTexture(uint32_t(width), uint32_t(height), rex::ui::ImmediateTextureFilter::kLinear, false,
                                pixels.data());
+}
+
+std::unique_ptr<rex::ui::ImmediateTexture> LoadHeaderArt(rex::ui::ImmediateDrawer* drawer) {
+  return LoadLauncherImage(drawer, "header-art.png", false);
 }
 
 trg::Fonts g_fonts;
@@ -210,6 +242,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       SelectWindowSizeForAspect();
     }
     header_art_ = LoadHeaderArt(game_.immediate_drawer);
+    sponsor_icon_ = LoadLauncherImage(game_.immediate_drawer, "sponsor-heart.png", true);
+    SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
+    trg::SetTranslator(&TranslateLauncherText);
+    RefreshBugReportLogs();
     content_ = std::make_unique<ContentPage>(
         paths_.user_dir, paths_.game_dir,
         FindGuestImage(content::GuestBuild::kTitleUpdate6) != nullptr, paths_.save_error,
@@ -272,6 +308,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       io.ClearInputMouse();
     }
     ImGui::BeginDisabled(starting_);
+    launcher_->SetRenderScale(g_font_density);
+    SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
     const trg::Result result = launcher_->Frame();
     ImGui::EndDisabled();
     if (result == trg::Result::kNone && !starting_) {
@@ -339,13 +377,13 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   // Drawn outside the disabled frame so the message keeps full brightness.
   void DrawStartingMessage() {
-    constexpr const char* kText = "Settings saved. Starting game...";
+    const char* text = Tr("Settings saved. Starting game...");
     ImFont* font = g_fonts.semibold ? g_fonts.semibold : ImGui::GetFont();
     const float size = g_fonts.size * 1.25f;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImVec2 text_size = font->CalcTextSizeA(size, FLT_MAX, 0.0f, kText);
+    const ImVec2 text_size = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
     const ImVec2 pos(vp->Pos.x + (vp->Size.x - text_size.x) * 0.5f, vp->Pos.y + (vp->Size.y - text_size.y) * 0.5f);
-    ImGui::GetForegroundDrawList()->AddText(font, size, pos, ImGui::GetColorU32(kAccent), kText);
+    ImGui::GetForegroundDrawList()->AddText(font, size, pos, ImGui::GetColorU32(kAccent), text);
   }
 
   // Runs inside the last frame; the in-game overlays share this ImGui context.
@@ -482,6 +520,43 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
+  trg::Page MakePage(LauncherPage page, std::string name, std::string subtitle, std::function<void(trg::Ui&)> draw,
+                     std::function<bool()> needs_attention = nullptr) {
+    trg::Page p;
+    p.name = std::move(name);
+    p.blurb = std::move(subtitle);
+    p.draw = std::move(draw);
+    p.needs_attention = std::move(needs_attention);
+    p.icon = [this, page](int pixels) { return PageIconTexture(page, pixels); };
+    return p;
+  }
+
+  struct PageIconSlot {
+    int pixels = 0;
+    std::unique_ptr<rex::ui::ImmediateTexture> texture;
+  };
+
+  ImTextureID PageIconTexture(LauncherPage page, int physical_pixels) {
+    if (!game_.immediate_drawer || physical_pixels <= 0) {
+      return ImTextureID{};
+    }
+    PageIconSlot& slot = page_icons_[static_cast<size_t>(page)];
+    if (slot.pixels != physical_pixels) {
+      slot.pixels = physical_pixels;
+      slot.texture.reset();
+      const std::vector<uint8_t> rgba = RenderPageIcon(page, physical_pixels);
+      if (!rgba.empty()) {
+        slot.texture = game_.immediate_drawer->CreateTexture(
+            uint32_t(physical_pixels), uint32_t(physical_pixels), rex::ui::ImmediateTextureFilter::kLinear, false,
+            rgba.data());
+      }
+      if (!slot.texture) {
+        REXLOG_WARN("Launcher sidebar icon unavailable: page {} at {} px", static_cast<int>(page), physical_pixels);
+      }
+    }
+    return slot.texture ? reinterpret_cast<ImTextureID>(slot.texture.get()) : ImTextureID{};
+  }
+
   trg::LauncherConfig MakeConfig() {
     trg::LauncherConfig c;
     c.settings = &settings_;
@@ -491,7 +566,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     c.note = "Play applies the changes. Save keeps them without starting.";
     c.hints = "Enter  Play     Alt+F4  Quit     Ctrl+S  Save";
     c.fonts = g_fonts;
+    c.render_scale = g_font_density;
     c.branding.title = "CRACKDOWN";
+    c.branding.fade_into_page = false;
     c.branding.subtitle_segments = {
         {"PC PORT   \xC2\xB7   ", ""},
         {"v" CRACKDOWN_PORT_VERSION "   \xC2\xB7   ", ""},
@@ -502,6 +579,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     c.branding.background = LauncherHeader(header_art_ ? reinterpret_cast<ImTextureID>(header_art_.get())
                                                        : ImTextureID{},
                                            art_aspect);
+    c.sponsor = {"Sponsor on GitHub", kSponsorUrl,
+                 sponsor_icon_ ? reinterpret_cast<ImTextureID>(sponsor_icon_.get()) : ImTextureID{}};
     for (const LauncherPage page : kLauncherPageOrder) {
       c.pages.push_back(PageFor(page));
     }
@@ -533,30 +612,34 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   trg::Page PageFor(LauncherPage page) {
     switch (page) {
       case LauncherPage::kPlay:
-        return {"Play", "Check the game files and start playing.", [this](trg::Ui& ui) { PagePlay(ui); },
-                [this] { return game_files_ != GameFiles::kReady; }};
+        return MakePage(page, "Play", "Check the game files and start playing.",
+                        [this](trg::Ui& ui) { PagePlay(ui); }, [this] { return game_files_ != GameFiles::kReady; });
       case LauncherPage::kDlc:
-        return {"DLC", "Optional downloadable content and Title Update 6.", [this](trg::Ui& ui) { content_->Draw(ui); },
-                [this] { return content_->NeedsAttention(); }};
+        return MakePage(page, "DLC", "Optional downloadable content and Title Update 6.",
+                        [this](trg::Ui& ui) { content_->Draw(ui); }, [this] { return content_->NeedsAttention(); });
       case LauncherPage::kDisplay:
-        return {"Display", "Window, monitor and how the picture fits your screen.",
-                [this](trg::Ui& ui) { PageDisplay(ui); }, nullptr};
+        return MakePage(page, "Display", "Window, monitor and how the picture fits your screen.",
+                        [this](trg::Ui& ui) { PageDisplay(ui); });
       case LauncherPage::kGraphics:
-        return {"Graphics", "Graphics card, render resolution, anti-aliasing and texture filtering.",
-                [this](trg::Ui& ui) { PageGraphics(ui); }, nullptr};
+        return MakePage(page, "Graphics", "Graphics card, render resolution, anti-aliasing and texture filtering.",
+                        [this](trg::Ui& ui) { PageGraphics(ui); });
       case LauncherPage::kGameplay:
-        return {"Gameplay", "Frame rate, and what the window shows while you play.",
-                [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr};
+        return MakePage(page, "Gameplay", "Language, frame rate, and what the window shows while you play.",
+                        [this](trg::Ui& ui) { PageGameplay(ui); });
       case LauncherPage::kCheats:
-        return {"Cheats", "Optional gameplay modifiers", [this](trg::Ui& ui) { PageCheats(ui); }, nullptr};
+        return MakePage(page, "Cheats", "Optional gameplay modifiers", [this](trg::Ui& ui) { PageCheats(ui); });
       case LauncherPage::kControls:
-        return {"Controls", "Controller, keyboard and mouse.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr};
+        return MakePage(page, "Controls", "Controller, keyboard and mouse.",
+                        [this](trg::Ui& ui) { PageControls(ui); });
       case LauncherPage::kAchievements:
-        return {"Achievements", "Your achievements on this PC.", [this](trg::Ui& ui) { PageAchievements(ui); },
-                nullptr};
+        return MakePage(page, "Achievements", "Your achievements on this PC.",
+                        [this](trg::Ui& ui) { PageAchievements(ui); });
+      case LauncherPage::kBugReport:
+        return MakePage(page, "Bug Report", "Collect diagnostics and report a problem.",
+                        [this](trg::Ui& ui) { PageBugReport(ui); });
       case LauncherPage::kAbout:
-        return {"About", "About this port, and where your files and settings live.",
-                [this](trg::Ui& ui) { PageAbout(ui); }, nullptr};
+        return MakePage(page, "About", "About this port, and where your files and settings live.",
+                        [this](trg::Ui& ui) { PageAbout(ui); });
     }
     return {};
   }
@@ -913,12 +996,20 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageGameplay(trg::Ui& ui) {
-    ui.Toggle("Skip intro", "Start directly at the title screen", "crackdown_skip_intro", false, "Off", "On");
+    std::vector<trg::Option> launcher_languages;
+    for (const LauncherLanguageOption& opt : kLauncherLanguages) {
+      launcher_languages.push_back({opt.key, opt.label});
+    }
+    if (ui.Combo("Launcher language", "Language used by the launcher interface. Changes apply immediately.",
+                 kLauncherLanguageSetting, kDefaultLauncherLanguage, launcher_languages)) {
+      SetLauncherLanguage(settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage));
+    }
     std::vector<trg::Option> languages;
     for (const GameLanguage& language : kGameLanguages) {
       languages.push_back({language.key, language.label});
     }
-    ui.Combo(kLanguageLabel, kLanguageHelp, kLanguageSetting, kDefaultLanguage, languages);
+    ui.Combo("Game language", kLanguageHelp, kLanguageSetting, kDefaultLanguage, languages);
+    ui.Toggle("Skip intro", "Start directly at the title screen", "crackdown_skip_intro", false, "Off", "On");
     std::vector<trg::Option> frame_rates;
     for (const auto& [value, label] : FrameRateOptions()) {
       frame_rates.push_back({value, label});
@@ -1029,7 +1120,110 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
+  std::vector<std::filesystem::path> LocalSanitizeRoots() const {
+    return {PortFolder(), paths_.game_dir, paths_.user_dir, paths_.logs_dir};
+  }
+
+  BugReportFacts CurrentBugReportFacts() const {
+    BugReportFacts facts;
+    facts.port_version = CRACKDOWN_PORT_VERSION;
+    facts.build_config = CRACKDOWN_BUILD_CONFIG;
+    facts.game_build = RunningBuild() == content::GuestBuild::kTitleUpdate6
+                           ? "Xbox 360 (4D5307DC) - Title Update 6"
+                           : "Xbox 360 (4D5307DC) - Original (TU0)";
+#if defined(_WIN32)
+    facts.platform = "Windows";
+#else
+    facts.platform = "Linux";
+#endif
+    facts.libraries = "ReXGlue SDK " REXGLUE_VERSION_STRING " / TRG Launcher " CRACKDOWN_TRG_VERSION;
+    return facts;
+  }
+
+  void RefreshBugReportLogs() {
+    bug_logs_ = DiscoverBugReportLogs(paths_.logs_dir);
+    if (bug_logs_.empty()) {
+      selected_bug_log_ = -1;
+      bug_log_preview_.clear();
+      return;
+    }
+    if (selected_bug_log_ < 0 || selected_bug_log_ >= int(bug_logs_.size())) {
+      selected_bug_log_ = 0;
+    }
+    bug_log_preview_ = ReadSanitizedLogTail(bug_logs_[size_t(selected_bug_log_)].path, LocalSanitizeRoots());
+  }
+
+  void PageBugReport(trg::Ui& ui) {
+    const BugReportFacts facts = CurrentBugReportFacts();
+    ui.Heading("Environment");
+    ui.Info("Port version", (facts.port_version + " (" + facts.build_config + ")").c_str());
+    ui.Info("Game", facts.game_build.c_str());
+    ui.Info("Libraries", facts.libraries.c_str());
+
+    ui.Row("Log file", "Choose a session or crash log to summarize. Local paths are sanitized before copying.");
+    if (bug_logs_.empty()) {
+      ImGui::TextDisabled("%s", Tr("No logs found yet."));
+    } else {
+      const std::string& current_name = bug_logs_[size_t(selected_bug_log_)].name;
+      if (ImGui::BeginCombo("##bug_log", current_name.c_str())) {
+        for (int i = 0; i < int(bug_logs_.size()); ++i) {
+          const bool selected = i == selected_bug_log_;
+          if (ImGui::Selectable(bug_logs_[size_t(i)].name.c_str(), selected) && !selected) {
+            selected_bug_log_ = i;
+            bug_log_preview_ = ReadSanitizedLogTail(bug_logs_[size_t(i)].path, LocalSanitizeRoots());
+          }
+        }
+        ImGui::EndCombo();
+      }
+    }
+    if (ImGui::Button(Tr("Refresh logs"), ImVec2(-FLT_MIN, 0))) {
+      RefreshBugReportLogs();
+    }
+    if (ui.AccentButton(Tr("Copy bug report summary"))) {
+      const std::string log_name =
+          selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size()) ? bug_logs_[size_t(selected_bug_log_)].name
+                                                                             : std::string();
+      const std::string md = FormatBugReportMarkdown(facts, log_name, bug_log_preview_);
+      ImGui::SetClipboardText(md.c_str());
+      ui.SetStatus(Tr("Bug report summary copied to clipboard."));
+    }
+    if (ui.ButtonRow("Logs folder", "Open the folder containing session and crash logs", "Open logs folder")) {
+      OpenLogsFolder();
+    }
+    if (ui.ButtonRow("Open GitHub Issues",
+                     "Create a new issue on GitHub and paste the copied summary along with your log file.",
+                     "Open GitHub Issues")) {
+      trg::OpenUrl(kIssuesUrl);
+    }
+    if (!bug_log_preview_.empty()) {
+      ui.Heading("Sanitized log preview");
+      ui.Help("Personal folders and user paths are masked automatically in the summary below.");
+      ImGui::InputTextMultiline("##bug_preview", bug_log_preview_.data(), bug_log_preview_.size() + 1,
+                                ImVec2(-FLT_MIN, 180.0f * ui.scale()), ImGuiInputTextFlags_ReadOnly);
+    }
+  }
+
+  std::filesystem::path FindLicensesFile() const {
+    std::error_code ec;
+    const std::filesystem::path exe_dir = rex::filesystem::GetExecutableFolder();
+    const std::filesystem::path candidates[] = {
+        exe_dir / "THIRD-PARTY-LICENSES.txt",
+        exe_dir / "licenses" / "THIRD-PARTY-LICENSES.txt",
+        exe_dir.parent_path() / "packaging" / "licenses" / "THIRD-PARTY-LICENSES.txt",
+    };
+    for (const std::filesystem::path& candidate : candidates) {
+      if (std::filesystem::is_regular_file(candidate, ec)) {
+        return candidate;
+      }
+    }
+    return {};
+  }
+
   void PageAbout(trg::Ui& ui) {
+    ui.SponsorCard(
+        "This open source PC port is maintained and developed in my free time. If you enjoy the project and would "
+        "like to support its continued development, you can sponsor my work on GitHub.",
+        "Support is completely optional and helps support ongoing improvements and future projects.");
     ui.Paragraph(
         "Crackdown for Xbox 360, statically recompiled to run natively on PC with the ReXGlue SDK. No game code or "
         "assets are included: the game runs from your own game files.");
@@ -1041,7 +1235,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                  paths_.user_data_outcome == UserDataOutcome::kExplicit
                      ? "A folder given with --user_data_root."
                      : "Saves, settings and caches live next to the program. Copy this folder to move them.",
-                 "Open data folder", Utf8(paths_.user_dir));
+                 "Open user folder", Utf8(paths_.user_dir));
     if (ui.ButtonRow("Settings file", "Your launcher choices, as plain text. Loaded after crackdown.toml.",
                      "Show settings file") &&
         launcher_->Save()) {
@@ -1060,10 +1254,19 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       OpenLogsFolder();
     }
     ui.Info("Port version", CRACKDOWN_PORT_VERSION);
-    ui.Info("Libraries", "ReXGlue SDK " REXGLUE_VERSION_STRING "   \xC2\xB7   TRG Launcher " CRACKDOWN_TRG_VERSION);
-    ui.Info("Game", RunningBuild() == content::GuestBuild::kTitleUpdate6
-                        ? "Xbox 360 disc, title 4D5307DC, game version Title Update 6"
-                        : "Xbox 360 disc, title 4D5307DC, game version TU0");
+    ui.Info("Runtime",
+            RunningBuild() == content::GuestBuild::kTitleUpdate6
+                ? "ReXGlue (" CRACKDOWN_BUILD_CONFIG ")   \xC2\xB7   Xbox 360 4D5307DC (Title Update 6)"
+                : "ReXGlue (" CRACKDOWN_BUILD_CONFIG ")   \xC2\xB7   Xbox 360 4D5307DC (TU0)");
+    ui.Info("Libraries",
+            "ReXGlue SDK " REXGLUE_VERSION_STRING "   \xC2\xB7   TRG Launcher " CRACKDOWN_TRG_VERSION
+            "   \xC2\xB7   Dear ImGui   \xC2\xB7   SDL3   \xC2\xB7   NanoSVG");
+    ui.Info("Credits", "SauloB   \xC2\xB7   ReXGlue SDK   \xC2\xB7   TRG Launcher   \xC2\xB7   Dear ImGui   \xC2\xB7   SDL3");
+    if (const std::filesystem::path licenses = FindLicensesFile(); !licenses.empty()) {
+      if (ui.ButtonRow("Licenses", "Third-party open-source licenses bundled with this port.", "Open licenses")) {
+        trg::OpenInFileManager(Utf8(licenses));
+      }
+    }
     ui.Link(DisplayUrl(kRepositoryUrl).c_str(), kRepositoryUrl);
   }
 
@@ -1088,6 +1291,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::vector<MonitorInfo> monitors_;
   std::vector<GraphicsAdapter> graphics_adapters_;
   std::unique_ptr<rex::ui::ImmediateTexture> header_art_;
+  std::unique_ptr<rex::ui::ImmediateTexture> sponsor_icon_;
+  std::array<PageIconSlot, kLauncherPageOrder.size()> page_icons_;
+  std::vector<BugReportLogEntry> bug_logs_;
+  int selected_bug_log_ = -1;
+  std::string bug_log_preview_;
   std::unique_ptr<ContentPage> content_;
   std::unique_ptr<trg::Launcher> launcher_;
   ImGuiGamepad gamepad_;

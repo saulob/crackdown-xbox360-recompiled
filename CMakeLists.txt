@@ -224,7 +224,9 @@ set(CRACKDOWN_SOURCES
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_achievements_page.cpp
+    src/launcher_bug_report.cpp
     src/launcher_content_page.cpp
+    src/launcher_l10n.cpp
     src/lifecycle.cpp
     src/log_filter.cpp
     src/log_path.cpp
@@ -234,6 +236,7 @@ set(CRACKDOWN_SOURCES
     src/mouse_look.cpp
     src/nan_guards.cpp
     src/orb_map.cpp
+    src/page_icons.cpp
     src/platform.cpp
     src/privacy.cpp
     src/save_compat.cpp
@@ -266,6 +269,35 @@ set(CRACKDOWN_SOURCES
     src/xdvdfs.cpp
     src/skip_intro.cpp
 )
+
+set(CRACKDOWN_PAGE_ICON_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/play.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/dlc.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/display.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/graphics.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/gameplay.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/cheats.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/controls.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/achievements.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/bug-report.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/about.svg"
+)
+set(CRACKDOWN_PAGE_ICONS_LIST "${CMAKE_CURRENT_BINARY_DIR}/generated/page_icons.txt")
+set(CRACKDOWN_PAGE_ICONS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/page_icons_data.cpp")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${CRACKDOWN_PAGE_ICONS_LIST}" "${CRACKDOWN_PAGE_ICON_FILES}")
+add_custom_command(
+    OUTPUT "${CRACKDOWN_PAGE_ICONS_CPP}"
+    COMMAND ${CMAKE_COMMAND}
+        "-DINPUT_LIST=${CRACKDOWN_PAGE_ICONS_LIST}"
+        "-DOUTPUT=${CRACKDOWN_PAGE_ICONS_CPP}"
+        "-DSYMBOL=kPageIconFiles"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
+    DEPENDS ${CRACKDOWN_PAGE_ICON_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
+    COMMENT "Embedding launcher sidebar icons"
+    VERBATIM
+)
+list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PAGE_ICONS_CPP}")
 set_source_files_properties(src/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
 # Stricter checks for the project's own C++ only: not the generated code, the SDK headers (system includes) or the SDK
 # sources rexglue_configure_target adds to this target.
@@ -360,12 +392,36 @@ add_custom_target(crackdown_rexglue_staging ALL
 )
 add_dependencies(crackdown_rexglue_staging crackdown)
 
+set(CRACKDOWN_LAUNCHER_STAGED_DIR "$<TARGET_FILE_DIR:crackdown>/assets/launcher")
+set(CRACKDOWN_LAUNCHER_ASSETS
+    header-art.png
+    sponsor-heart.png
+)
+set(CRACKDOWN_STAGED_LAUNCHER_ASSETS "")
+foreach(_asset IN LISTS CRACKDOWN_LAUNCHER_ASSETS)
+    set(_src_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/${_asset}")
+    set(_dst_asset "${CMAKE_CURRENT_BINARY_DIR}/assets/launcher/${_asset}")
+    add_custom_command(
+        OUTPUT "${_dst_asset}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/assets/launcher"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_src_asset}" "${_dst_asset}"
+        DEPENDS "${_src_asset}"
+        COMMENT "Staging launcher asset ${_asset}"
+        VERBATIM
+    )
+    list(APPEND CRACKDOWN_STAGED_LAUNCHER_ASSETS "${_dst_asset}")
+endforeach()
+add_custom_target(crackdown_launcher_assets ALL DEPENDS ${CRACKDOWN_STAGED_LAUNCHER_ASSETS})
+add_dependencies(crackdown crackdown_launcher_assets)
+
 add_custom_command(TARGET crackdown POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:crackdown>/assets/launcher"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CRACKDOWN_LAUNCHER_STAGED_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/header-art.png"
-        "$<TARGET_FILE_DIR:crackdown>/assets/launcher/header-art.png"
+        "${CRACKDOWN_LAUNCHER_STAGED_DIR}/header-art.png"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/sponsor-heart.png"
+        "${CRACKDOWN_LAUNCHER_STAGED_DIR}/sponsor-heart.png"
     VERBATIM
 )
 

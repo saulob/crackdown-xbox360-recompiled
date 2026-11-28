@@ -38,7 +38,8 @@ try {
             (Join-Path $stage 'assets\launcher') | Out-Null
         foreach ($leaf in 'crackdown.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml',
             'README.txt', 'LICENSE', 'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt',
-            'glyphs\button_glyphs.dds', 'glyphs\button_glyphs.toml', 'assets\launcher\header-art.png') {
+            'glyphs\button_glyphs.dds', 'glyphs\button_glyphs.toml', 'assets\launcher\header-art.png',
+            'assets\launcher\sponsor-heart.png') {
             Set-Content -LiteralPath (Join-Path $stage $leaf) -Value 'placeholder'
         }
         $extra = $Cases[$case]

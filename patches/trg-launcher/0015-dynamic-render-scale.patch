@@ -1,0 +1,12 @@
+diff --git a/include/trg/launcher.h b/include/trg/launcher.h
+index b2e13e1..dc40352 100644
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -351,6 +351,7 @@ class Launcher {
+   void SetStatus(std::string text, double seconds = 4.0);
+   // Applied when the next frame starts, so that a frame never mixes two pages.
+   void GoToPage(int index);
++  void SetRenderScale(float scale) { config_.render_scale = scale > 0.0f ? scale : 1.0f; }
+   int FindPage(std::string_view name) const;
+   int page() const { return navigation_.current(); }
+   void RequestPlay() { want_play_ = true; }
