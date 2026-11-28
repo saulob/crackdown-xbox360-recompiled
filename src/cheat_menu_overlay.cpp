@@ -11,6 +11,7 @@
 #include "cheat_hooks.h"
 #include "cheat_menu_input.h"
 #include "cheats.h"
+#include "controller_glyphs.h"
 #include "frame_counter.h"
 #include "settings.h"
 
@@ -150,7 +151,9 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
       row += entry.heading ? 0 : 1;
     }
     ImGui::Separator();
-    ImGui::TextColored(dim, "%s", cheats::kMenuCloseHint);
+    ImGui::TextColored(dim, "%s  ·  %s Toggle  ·  %s Back", cheats::kMenuCloseHint,
+                       PromptButtonLabel(PromptButton::kA, CurrentButtonPromptStyle()),
+                       PromptButtonLabel(PromptButton::kB, CurrentButtonPromptStyle()));
     ImGui::TextColored(dim, "%s", cheats::kMenuNote);
     ImGui::PopFont();
   }

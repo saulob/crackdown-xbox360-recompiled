@@ -299,6 +299,33 @@ inline void ResetKeyboardAndMouseDefaults(trg::SettingsStore& settings) {
   settings.Set("mnk_sensitivity", std::to_string(mouse_look::kDefaultSensitivity));
 }
 
+// Returns the label of another action that already uses `candidate_binding`, or nullptr if none.
+inline const char* FindConflictingKeyboardAction(const trg::SettingsStore& settings, std::string_view target_key,
+                                                 std::string_view candidate_binding) {
+  if (candidate_binding.empty()) {
+    return nullptr;
+  }
+  for (const KeyboardAction& other : kKeyboardActions) {
+    if (target_key == other.key) {
+      continue;
+    }
+    const std::string saved = SavedKeyboardBinding(settings, other);
+    std::string_view rest = saved;
+    while (!rest.empty()) {
+      const std::size_t comma = rest.find(',');
+      const std::string_view token = keybind_detail::Trim(rest.substr(0, comma));
+      if (token == candidate_binding) {
+        return other.label;
+      }
+      if (comma == std::string_view::npos) {
+        break;
+      }
+      rest.remove_prefix(comma + 1);
+    }
+  }
+  return nullptr;
+}
+
 struct KeyModifiers {
   bool shift = false;
   bool ctrl = false;

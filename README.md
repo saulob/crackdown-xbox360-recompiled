@@ -160,6 +160,13 @@ Optional gameplay modifiers, all off by default. They start with the values save
 - **Direct mouse look**: the mouse turns the camera directly, not by emulating the right stick, so there is no stick deadzone or speed curve. A click in gameplay captures the mouse. **Esc** always releases it, and so do the keys bound to Start and Back, so rebinding those also changes which keys release it.
 - **Mouse sensitivity**: 0.10x to 10.00x (default 1.00x).
 - **Remappable keyboard controls**: every keyboard control, including Start and Back, can be rebound on the Controls page: click a control, then press the new key (**Esc** cancels). **Reset to defaults** restores the default keys and sensitivity. By default, plain arrow keys also turn the camera, and menus use **W A S D** or **Shift + arrow** keys.
+- **Button prompts**: choose **Auto**, **Xbox**, or **PlayStation** for runtime overlay prompts (Auto follows the active SDL controller; in-game HUD font prompts use Xbox and keyboard/mouse glyphs).
+
+## Controllers
+
+Xbox, PlayStation (DualShock / DualSense), generic USB/Bluetooth gamepads, and Steam Input controllers recognized by SDL3 work without setup in both the launcher and gameplay. Multiple connected controllers all feed Player 1, and unfocused instances ignore controller input so one controller never drives two windows at once.
+
+If a controller is not recognized automatically, check the latest log in `logs/` for `Controller: unmapped joystick:` — the line includes the device's name, GUID, and VID:PID. Add a standard [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) mapping line for that GUID to `user_data/gamecontrollerdb.txt` (or `gamecontrollerdb.txt` next to the executable / AppImage; `user_data/gamecontrollerdb.txt` takes precedence, and `SDL_GAMECONTROLLERCONFIG` keeps SDL's environment priority) and restart the game. The file is optional and never overwritten by updates.
 
 ### Achievements
 - Every achievement with its icon, description, Gamerscore and unlock status. It shows the same progress as the in-game **F7** list.

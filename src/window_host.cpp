@@ -21,6 +21,7 @@
 
 #include "cursor_hider.h"
 #include "input_activity.h"
+#include "input_focus.h"
 #include "keybinds.h"
 #include "mouse_look.h"
 
@@ -32,6 +33,10 @@ namespace {
 
 // Above ReXApp's input listener (z-order 0), so F11 is consumed before the guest sees it.
 constexpr size_t kWindowHostZOrder = 1000;
+// Above ImGui drawer (64) and WindowHost so unfocused mouse events do not reach UI.
+constexpr size_t kMouseFocusGateZOrder = 2000;
+
+crackdown::InputFocus g_input_focus;
 
 // SDL's repeat flag follows its own key bookkeeping, which a fullscreen change can reset.
 bool IsF11PhysicallyDown() {
@@ -152,8 +157,26 @@ class WindowHost final : public rex::ui::WindowInputListener, public rex::ui::Wi
     if (!active_.load(std::memory_order_relaxed)) {
       return;
     }
-    crackdown::mouse_look::SetBlocked(open);
     cursor_.SetOverlayOpen(open);
+    crackdown::mouse_look::SetBlocked(cursor_.overlay_open());
+    UpdateCursor();
+  }
+
+  void PushOverlay() {
+    if (!active_.load(std::memory_order_relaxed)) {
+      return;
+    }
+    cursor_.PushOverlay();
+    crackdown::mouse_look::SetBlocked(cursor_.overlay_open());
+    UpdateCursor();
+  }
+
+  void PopOverlay() {
+    if (!active_.load(std::memory_order_relaxed)) {
+      return;
+    }
+    cursor_.PopOverlay();
+    crackdown::mouse_look::SetBlocked(cursor_.overlay_open());
     UpdateCursor();
   }
 
@@ -217,7 +240,7 @@ class WindowHost final : public rex::ui::WindowInputListener, public rex::ui::Wi
 
   void HandleControllerActivity(rex::input::DeviceId device, bool synthetic,
                                 const rex::input::X_INPUT_GAMEPAD& gamepad) {
-    if (!active_.load(std::memory_order_relaxed) || synthetic) {
+    if (!active_.load(std::memory_order_relaxed) || synthetic || !g_input_focus.accepted()) {
       return;
     }
     bool started = false;
@@ -353,6 +376,34 @@ void OnControllerActivity(rex::input::DeviceId device, bool synthetic,
   window_host.HandleControllerActivity(device, synthetic, gamepad);
 }
 
+class MouseFocusGate final : public rex::ui::WindowInputListener {
+ public:
+  void OnMouseMove(rex::ui::MouseEvent& e) override { Gate(e, crackdown::MouseAction::kMove); }
+  void OnMouseDown(rex::ui::MouseEvent& e) override { Gate(e, crackdown::MouseAction::kDown); }
+  void OnMouseUp(rex::ui::MouseEvent& e) override { Gate(e, crackdown::MouseAction::kUp); }
+  void OnMouseWheel(rex::ui::MouseEvent& e) override { Gate(e, crackdown::MouseAction::kWheel); }
+
+ private:
+  static void Gate(rex::ui::MouseEvent& e, crackdown::MouseAction action) {
+    if (!crackdown::MouseReachesUi(g_input_focus.accepted(), action)) {
+      e.set_handled(true);
+    }
+  }
+};
+
+MouseFocusGate mouse_focus_gate;
+
+void ReleaseImGuiMouse(rex::ui::Window* window, rex::ui::ImGuiDrawer* drawer) {
+  if (!window || !drawer) {
+    return;
+  }
+  rex::ui::WindowInputListener& listener = *drawer;
+  for (const auto button : {rex::ui::MouseEvent::Button::kLeft, rex::ui::MouseEvent::Button::kRight}) {
+    rex::ui::MouseEvent release(window, button, -1, -1);
+    listener.OnMouseUp(release);
+  }
+}
+
 class CursorSync final : public rex::ui::ImGuiDialog {
  public:
   explicit CursorSync(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
@@ -371,6 +422,29 @@ void AttachWindowHost(rex::ui::Window* window, rex::ui::WindowedAppContext& cont
 void DetachWindowHost() { window_host.Detach(); }
 
 void SetCursorOverlayOpen(bool open) { window_host.SetOverlayOpen(open); }
+
+void PushCursorOverlay() { window_host.PushOverlay(); }
+
+void PopCursorOverlay() { window_host.PopOverlay(); }
+
+bool LocalInputAccepted() { return g_input_focus.accepted(); }
+
+void OnWindowFocus(bool focused, rex::ui::Window* window, rex::ui::ImGuiDrawer* drawer) {
+  if (!g_input_focus.Update(focused)) {
+    return;
+  }
+  if (!focused) {
+    crackdown::mouse_look::ReleaseCapture();
+    ReleaseImGuiMouse(window, drawer);
+  }
+}
+
+void AttachMouseFocusGate(rex::ui::Window* window) {
+  if (window) {
+    g_input_focus.Update(window->HasFocus());
+    window->AddInputListener(&mouse_focus_gate, kMouseFocusGateZOrder);
+  }
+}
 
 void CreateCursorSync(rex::ui::ImGuiDrawer* drawer) {
   new CursorSync(drawer);  // retained by the drawer for the session

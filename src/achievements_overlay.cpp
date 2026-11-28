@@ -11,6 +11,7 @@
 #include <rex/ui/style.h>
 
 #include "achievements_overlay_rules.h"
+#include "controller_glyphs.h"
 
 namespace crackdown {
 namespace {
@@ -166,7 +167,8 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
 
     ImGui::Dummy(ImVec2(0.0f, kHintPadding * 0.5f));
     ImGui::PushFont(nullptr, hint_size);
-    ImGui::TextColored(style.header_text, "B  Back");
+    ImGui::TextColored(style.header_text, "%s  Back",
+                       PromptButtonLabel(PromptButton::kB, CurrentButtonPromptStyle()));
     ImGui::PopFont();
   }
   ImGui::End();

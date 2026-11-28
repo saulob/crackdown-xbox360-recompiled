@@ -81,20 +81,63 @@ void TestCursorHider() {
 void TestOverlay() {
   CursorHider hider;
   CHECK(hider.ControllerInput() == kHide);
-  CHECK(hider.SetOverlayOpen(true) == std::nullopt);
+  // Opening an overlay forces the cursor visible and saves the gameplay device.
+  CHECK(hider.SetOverlayOpen(true) == kShow);
   CHECK(hider.overlay_open());
-  CHECK(hider.MouseMoved() == kShow);
+  CHECK(hider.visible());
+  CHECK(hider.MouseMoved() == std::nullopt);
   CHECK(hider.MouseButtonPressed() == std::nullopt);
   CHECK(hider.MouseWheelMoved() == std::nullopt);
-  CHECK(hider.KeyboardInput() == kHide);
+  CHECK(hider.KeyboardInput() == std::nullopt);
   CHECK(hider.ControllerInput() == std::nullopt);
+  // Closing the overlay restores the prior gameplay device (controller -> hidden).
+  CHECK(hider.SetOverlayOpen(false) == kHide);
+  CHECK(!hider.overlay_open());
+  CHECK(!hider.visible());
   CHECK(hider.last_device() == CursorInputDevice::kController);
-  CHECK(hider.SetOverlayOpen(false) == std::nullopt);
+
+  // Nested overlays: closing one keeps the cursor visible until all overlays close.
+  CHECK(hider.PushOverlay() == kShow);
+  CHECK(hider.overlay_depth() == 1);
+  CHECK(hider.PushOverlay() == std::nullopt);
+  CHECK(hider.overlay_depth() == 2);
+  CHECK(hider.PopOverlay() == std::nullopt);
+  CHECK(hider.overlay_open());
+  CHECK(hider.visible());
+  CHECK(hider.PopOverlay() == kHide);
+  CHECK(!hider.overlay_open());
+  CHECK(!hider.visible());
 
   CHECK(hider.MouseMoved() == kShow);
   CHECK(hider.SetOverlayOpen(true) == std::nullopt);
   CHECK(hider.SetOverlayOpen(false) == std::nullopt);
   CHECK(hider.visible());
+}
+
+void TestControllerHysteresis() {
+  using namespace rex::input;
+  ControllerActivityFilter filter;
+  // Crosses deadzone once -> fires.
+  CHECK(filter.Update(Pad(0, kThumbDeadzone, 0, 0, 0)));
+  // Drift hovering just below/above deadzone stays latched above release threshold -> no repeated fire.
+  for (int i = 0; i < 10; ++i) {
+    CHECK(!filter.Update(Pad(0, kThumbDeadzone - 1, 0, 0, 0)));
+    CHECK(!filter.Update(Pad(0, kThumbReleaseDeadzone, 0, 0, 0)));
+    CHECK(!filter.Update(Pad(0, kThumbDeadzone + 10, 0, 0, 0)));
+  }
+  // Drops cleanly below release threshold -> disarms, then re-crossing fires once.
+  CHECK(!filter.Update(Pad(0, kThumbReleaseDeadzone - 1, 0, 0, 0)));
+  CHECK(filter.Update(Pad(0, kThumbDeadzone, 0, 0, 0)));
+
+  // Same hysteresis for triggers.
+  CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
+  for (int i = 0; i < 10; ++i) {
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold - 1, 0)));
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerReleaseThreshold, 0)));
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold + 2, 0)));
+  }
+  CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerReleaseThreshold - 1, 0)));
+  CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
 }
 
 void TestMouseMotion() {
@@ -306,6 +349,7 @@ int main() {
   TestControllerSticks();
   TestControllerTriggers();
   TestControllerDrift();
+  TestControllerHysteresis();
   TestCaptureNoise();
   TestControllerDevicesAreIndependent();
   TestMouseLookPolicy();

@@ -30,6 +30,7 @@ param(
     [switch]$Lote5,
     [switch]$Lote6,
     [switch]$Lote7,
+    [switch]$Lote8,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -51,17 +52,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -73,6 +74,7 @@ if (-not $requestedGroup) {
     elseif ($Lote5) { $requestedGroup = 'lote5' }
     elseif ($Lote6) { $requestedGroup = 'lote6' }
     elseif ($Lote7) { $requestedGroup = 'lote7' }
+    elseif ($Lote8) { $requestedGroup = 'lote8' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -80,15 +82,15 @@ if (-not $requestedGroup) {
 # Pure-logic test catalog mapped to logical groups.
 $pureGroupMap = @{
     launcher_achievements_tests      = @('pure', 'launcher', 'lote1')
-    launcher_pages_tests             = @('pure', 'launcher')
-    achievements_overlay_rules_tests = @('pure', 'launcher', 'lote1')
+    launcher_pages_tests             = @('pure', 'launcher', 'lote8')
+    achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8')
     aspect_ratio_tests               = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
     d3d12_async_submission_tests     = @('pure', 'graphics', 'gpu', 'lote2', 'lote5', 'lote6', 'lote7')
     audio_pcm_firewall_tests         = @('pure', 'audio', 'lote3')
     audio_wave_timeout_tests         = @('pure', 'audio', 'lote3')
-    button_glyph_plan_tests          = @('pure', 'graphics')
+    button_glyph_plan_tests          = @('pure', 'graphics', 'input', 'lote8')
     character_step_fixes_tests       = @('pure', 'guest', 'timing', 'lote7')
-    cheat_menu_tests                 = @('pure', 'input', 'lote1')
+    cheat_menu_tests                 = @('pure', 'input', 'lote1', 'lote8')
     compensated_step_clock_tests     = @('pure', 'guest', 'cpu', 'timing', 'lote5', 'lote7')
     sha1_tests                       = @('pure', 'content')
     content_policy_tests             = @('pure', 'content')
@@ -99,7 +101,7 @@ $pureGroupMap = @{
     save_compat_tests                = @('pure', 'save')
     save_generation_tests            = @('pure', 'save')
     packaging_tests                  = @('pure', 'content')
-    cursor_hider_tests               = @('pure', 'input')
+    cursor_hider_tests               = @('pure', 'input', 'lote8')
     entity_registry_tests            = @('pure', 'guest')
     expected_miss_tests              = @('pure', 'guest')
     font_atlas_tests                 = @('pure', 'graphics')
@@ -112,11 +114,11 @@ $pureGroupMap = @{
     installer_sha256_tests           = @('pure', 'updater')
     installer_tests                  = @('pure', 'updater')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
-    keyboard_tests                   = @('pure', 'input')
+    keyboard_tests                   = @('pure', 'input', 'lote8')
     language_setting_tests           = @('pure', 'launcher')
     launcher_assets_tests            = @('pure', 'launcher')
-    launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4')
-    lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4')
+    launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8')
+    lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8')
     dpi_tests                        = @('pure', 'launcher', 'display', 'lote7')
     lote2_gpu_hardening_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote2', 'lote4', 'lote6', 'lote7')
     lote3_audio_hardening_tests      = @('pure', 'audio', 'patches', 'lote3')
@@ -125,17 +127,18 @@ $pureGroupMap = @{
     lote5_cpu_runtime_tests          = @('pure', 'cpu', 'patches', 'lote5', 'lote6', 'lote7')
     lote6_gpu_performance_tests      = @('pure', 'graphics', 'gpu', 'patches', 'lote6', 'lote7')
     lote7_display_rendering_timing_tests = @('pure', 'graphics', 'gpu', 'display', 'timing', 'patches', 'lote7')
+    lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8')
     log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
     crash_report_tests               = @('pure', 'updater', 'diagnostics', 'lote4')
     massive_server_guard_tests       = @('pure', 'guest')
-    mouse_look_tests                 = @('pure', 'input', 'lote1')
+    mouse_look_tests                 = @('pure', 'input', 'lote1', 'lote8')
     nan_guard_rules_tests            = @('pure', 'graphics', 'gpu', 'lote6')
     orb_map_rules_tests              = @('pure', 'guest')
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4')
     save_recovery_tests              = @('pure', 'save', 'lote1')
-    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7')
-    settings_file_tests              = @('pure', 'launcher', 'lote4')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8')
+    settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8')
     update_tests                     = @('pure', 'updater')
     update_helper_tests              = @('pure', 'updater')
     user_data_tests                  = @('pure', 'content', 'lote4')
@@ -191,7 +194,7 @@ function Build-TestCatalog {
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7') -Key 'rexglue-patch-series' -Capture -Block {
+        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8') -Key 'rexglue-patch-series' -Capture -Block {
             Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
         } -Nominal 2))
 
@@ -200,7 +203,7 @@ function Build-TestCatalog {
     $catalog.Add((Test-Step 'test runner infrastructure tests (tools\_test_runner.ps1, memory, filtering, isolation)' `
         -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'test_runner_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'build prerequisite and generated guest reuse tests (tools\codegen-inputs.ps1, build.ps1)' `
-        -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7') -Key 'build_prereq_tests' -Quiet -Nominal 2))
+        -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8') -Key 'build_prereq_tests' -Quiet -Nominal 2))
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
@@ -212,6 +215,8 @@ function Build-TestCatalog {
         -Target 'crackdown_lote3_audio_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'lote3', 'lote4') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 5 CPU performance, timers, waits and MMIO runtime tests (patches 0124-0128)' -Exe 'crackdown_lote5_cpu_runtime_tests' `
         -Target 'crackdown_lote5_cpu_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 6))
+    $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patch 0147)' -Exe 'crackdown_lote8_sdl_input_tests' `
+        -Target 'crackdown_lote8_sdl_input_tests' -Kind 'runtime' -Groups @('runtime', 'input', 'lote8') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `

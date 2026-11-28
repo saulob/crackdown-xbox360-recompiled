@@ -16,6 +16,7 @@
 
 #include "aspect_ratio.h"
 #include "cheats.h"
+#include "controller_glyphs.h"
 #include "frame_timing.h"
 #include "graphics_adapters.h"
 #include "internal_render_scale.h"
@@ -68,6 +69,8 @@ REXCVAR_DEFINE_INT32(cheat_hidden_orbs_on_map, 0, "Crackdown",
                      "Uncollected hidden orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
 REXCVAR_DEFINE_BOOL(crackdown_launcher_fullscreen, false, "Crackdown",
                     "Launcher was left in its own F11 fullscreen, written by the launcher");
+REXCVAR_DEFINE_STRING(crackdown_button_prompts, "auto", "Crackdown",
+                      "Controller button prompts: auto, xbox or playstation");
 
 namespace crackdown {
 namespace {
@@ -96,6 +99,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "anisotropic_override",
       "mnk_mode",
       "mnk_sensitivity",
+      "crackdown_button_prompts",
       "cheat_infinite_health",
       "cheat_movement_speed",
       "cheat_jump_height",
@@ -132,7 +136,9 @@ const std::vector<std::string> kWindowKeys = [] {
 bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 
 // Settings the running session reads itself, so changing one never needs a new process.
-bool IsLiveKey(std::string_view key) { return IsCheatKey(key) || key == "crackdown_detailed_logging"; }
+bool IsLiveKey(std::string_view key) {
+  return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting;
+}
 
 bool IsWindowKey(std::string_view key) {
   return std::find(kWindowKeys.begin(), kWindowKeys.end(), key) != kWindowKeys.end();
@@ -225,6 +231,7 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
     rex::cvar::LoadConfig(path);
     REXLOG_INFO("Player settings: {}", Utf8(path));
   }
+  SetButtonPromptPreference(ParseButtonPromptPreference(REXCVAR_GET(crackdown_button_prompts)));
   SyncSavedCheats();
 }
 
@@ -401,6 +408,7 @@ void GameSettings::Apply() const {
   ApplyAspectRatio();
   ApplyInternalRenderPath();
   ApplyMultisampling();
+  SetButtonPromptPreference(ParseButtonPromptPreference(REXCVAR_GET(crackdown_button_prompts)));
   mouse_look::Configure();
   SyncSavedCheats();
 }

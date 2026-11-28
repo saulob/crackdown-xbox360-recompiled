@@ -138,6 +138,7 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0144 | windows | D3D12 scaled texture load and resolve destination guards for the 2 GB scratch buffer limit and `2^27` typed UAV/SRV element limit |
 | 0145 | windows | D3D12 resolution-scaled texture load footprints cover both mip-first and scale-first extents, and non-packed `CopyTextureRegion` clamps the source box to destination mip dimensions |
 | 0146 | windows | D3D12 `SetupContext` checks `fxaa_extreme_pipeline_` instead of `fxaa_pipeline_` after creating the extreme FXAA compute pipeline |
+| 0147 | all | `SDLInputDriver`: ignore duplicate `SDL_EVENT_GAMEPAD_ADDED` events, log and return instead of asserting on failed `SDL_OpenGamepad`, gate and deduplicate `SetDeviceVibration`, and stop active rumble on focus loss, device removal and shutdown |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

@@ -201,6 +201,7 @@ set(CRACKDOWN_SOURCES
     src/content_fs.cpp
     src/content_install.cpp
     src/content_state.cpp
+    src/controller_db.cpp
     src/crash_dump.cpp
     src/crash_report.cpp
     src/crt_native.cpp
@@ -219,6 +220,7 @@ set(CRACKDOWN_SOURCES
     src/guest_fault_log.cpp
     src/guest_image.cpp
     src/hang_watchdog.cpp
+    src/imgui_gamepad.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_achievements_page.cpp

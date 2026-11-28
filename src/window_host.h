@@ -19,6 +19,17 @@ void DetachWindowHost();
 
 // Called while an in-game overlay owns input.
 void SetCursorOverlayOpen(bool open);
+void PushCursorOverlay();
+void PopCursorOverlay();
+
+// Whether this process owns local physical input (keyboard focus). Callable from any thread.
+bool LocalInputAccepted();
+
+// Tracks window focus from the moment the window opens so launcher and runtime share one source.
+void OnWindowFocus(bool focused, rex::ui::Window* window, rex::ui::ImGuiDrawer* drawer);
+
+// Prevents unfocused windows from receiving mouse movement, presses or wheel events.
+void AttachMouseFocusGate(rex::ui::Window* window);
 
 // Keeps the cursor in step with ImGui capture that does not come from an overlay.
 void CreateCursorSync(rex::ui::ImGuiDrawer* drawer);

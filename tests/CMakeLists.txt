@@ -61,6 +61,24 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
     crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
 
+    add_executable(crackdown_lote8_sdl_input_tests
+        lote8_sdl_input_tests.cpp
+        ../src/controller_db.cpp
+        ../src/privacy.cpp
+    )
+    target_include_directories(crackdown_lote8_sdl_input_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(crackdown_lote8_sdl_input_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
+    target_link_libraries(crackdown_lote8_sdl_input_tests PRIVATE rex::runtime)
+    target_compile_options(crackdown_lote8_sdl_input_tests PRIVATE -Wall -Wextra)
+    add_custom_command(TARGET crackdown_lote8_sdl_input_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown_lote8_sdl_input_tests>"
+        VERBATIM
+    )
+    if(NOT WIN32)
+        set_target_properties(crackdown_lote8_sdl_input_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    endif()
+    add_dependencies(crackdown_runtime_tests crackdown_lote8_sdl_input_tests)
+
     add_executable(crackdown_active_log_tests active_log_tests.cpp ../src/active_log.cpp ../src/log_filter.cpp)
     target_include_directories(crackdown_active_log_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(crackdown_active_log_tests PRIVATE rex::runtime)

@@ -43,7 +43,12 @@ Keys
   F10    cheats menu (settings are on the launcher's Cheats page)
 
 Keyboard and mouse can be enabled on the launcher's Controls page, which also
-lists the keys and sets the mouse sensitivity. Xbox controllers keep working.
+lists the keys, sets mouse sensitivity and selects Xbox/PlayStation overlay
+button prompts. Xbox, PlayStation and other SDL3-compatible controllers work
+without setup. For an unmapped controller, check the log for
+"Controller: unmapped joystick:" and add an SDL GameControllerDB line for its
+GUID to user_data\gamecontrollerdb.txt (or next to crackdown.exe; user_data
+takes precedence), then restart.
 
 Needs
 -----

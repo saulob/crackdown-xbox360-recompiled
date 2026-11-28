@@ -32,11 +32,13 @@
 #include "agency_accent.h"
 #include "aspect_ratio.h"
 #include "cheats.h"
+#include "controller_glyphs.h"
 #include "dpi.h"
 #include "frame_timing.h"
 #include "game_files.h"
 #include "graphics_adapters.h"
 #include "guest_image.h"
+#include "imgui_gamepad.h"
 #include "save_generation.h"
 #include "guest_layout.h"
 #include "internal_render_scale.h"
@@ -57,6 +59,7 @@
 #include "settings.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
+#include "window_host.h"
 
 namespace crackdown {
 namespace {
@@ -255,7 +258,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       io.ConfigFlags |= kNavFlags;
       nav_taken_ = true;
     }
-    gamepad_.Update(io);
+    gamepad_.Update(io, LocalInputAccepted());
     if (!starting_ && ImGui::IsKeyPressed(ImGuiKey_F11, false) && !fullscreen_gate_.Pending()) {
       ToggleLauncherFullscreen();
     }
@@ -972,7 +975,13 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageControls(trg::Ui& ui) {
-    ui.Info("Controller", "Automatic: Xbox controllers work without setup.");
+    ui.Info("Controller", "Automatic: Xbox, PlayStation and SDL-compatible controllers work without setup.");
+    if (ui.Choice("Button prompts",
+                  "Button labels shown in runtime overlays. Auto follows the active controller.",
+                  "crackdown_button_prompts", "auto",
+                  {{"auto", "Auto"}, {"xbox", "Xbox"}, {"playstation", "PlayStation"}})) {
+      SetButtonPromptPreference(ParseButtonPromptPreference(ui.settings().Get("crackdown_button_prompts", "auto")));
+    }
     ui.Toggle("Keyboard and mouse", "Use keyboard and mouse for gameplay controls together with the controller.",
               "mnk_mode", false, "Off", "On");
     ImGui::BeginDisabled(!ui.settings().GetBool("mnk_mode", false));
@@ -1013,7 +1022,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       ui.SetStatus("That key cannot be used.");
       return;
     }
+    const char* conflict = FindConflictingKeyboardAction(ui.settings(), action.key, binding);
     ui.settings().Set(action.key, binding);
+    if (conflict) {
+      ui.SetStatus(std::string(action.label) + " bound to " + binding + " (also used by " + conflict + ").");
+    }
   }
 
   void PageAbout(trg::Ui& ui) {
@@ -1077,7 +1090,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::unique_ptr<rex::ui::ImmediateTexture> header_art_;
   std::unique_ptr<ContentPage> content_;
   std::unique_ptr<trg::Launcher> launcher_;
-  LauncherGamepad gamepad_;
+  ImGuiGamepad gamepad_;
   bool nav_taken_ = false;
   bool starting_ = false;
   double play_started_ = 0.0;

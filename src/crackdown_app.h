@@ -33,6 +33,7 @@
 #include "frame_counter.h"
 #include "frame_rate.h"
 #include "content_state.h"
+#include "controller_db.h"
 #include "crash_report.h"
 #include "diagnostics.h"
 #include "game_files.h"
@@ -42,6 +43,7 @@
 #include "guest_image.h"
 #include "guest_fault_log.h"
 #include "hang_watchdog.h"
+#include "input_focus.h"
 #include "internal_render_scale.h"
 #include "language_setting.h"
 #include "launcher.h"
@@ -120,6 +122,7 @@ class CrackdownApp : public rex::ReXApp {
       paths.game_data_root = port_folder / "game";
     }
     ChooseUserData(paths);
+    crackdown::ConfigureHidMappingsFile(paths.user_data_root, port_folder);
     if (crackdown::RunningBuild() == crackdown::content::GuestBuild::kTitleUpdate6) {
       paths.update_data_root = crackdown::TitleUpdateFolder(paths.user_data_root);
       rex::cvar::SetFlagByName("xex_patch", "update:\\Default.xexp");
@@ -147,6 +150,9 @@ class CrackdownApp : public rex::ReXApp {
       return false;
     }
     if (rex::ReXApp::SetupPresentation()) {
+      if (window()) {
+        AttachMouseFocusGate(window());
+      }
       crackdown::RecordGpuTimelineEvent("Presentation initialized");
       return true;
     }
@@ -199,6 +205,8 @@ class CrackdownApp : public rex::ReXApp {
   void OnDpiScaleChanged(float scale) override {
     crackdown::UpdateLauncherFonts(imgui_drawer(), immediate_drawer(), scale);
   }
+
+  void OnWindowFocusChanged(bool focused) override { OnWindowFocus(focused, window(), imgui_drawer()); }
 
   void OnPreSetup(rex::RuntimeConfig&) override {
     game_settings_.Capture(crackdown::PlayerSettingsPath(user_data_root()), shipped_config_);
@@ -316,6 +324,7 @@ class CrackdownApp : public rex::ReXApp {
       // user 0 instead of the default one-pad-per-user slots.
       if (auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system())) {
         input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
+        input->SetActiveCallback([this] { return crackdown::GameReadsInput(LocalInputAccepted(), launcher_open_); });
       }
     }
     if (window()) {
