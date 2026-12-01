@@ -34,6 +34,12 @@ std::string ReadSanitizedLogTail(const std::filesystem::path& log_path,
                                  const std::vector<std::filesystem::path>& local_roots,
                                  size_t max_bytes = 8192);
 
+// The most recent complete build-diagnostic block in `log_path`, sanitized. Unlike the tail reader
+// this is not limited to the last few KB, so a large diagnostic is never truncated. Empty when the
+// log has no complete diagnostic block.
+std::string ReadLatestDiagnosticBlock(const std::filesystem::path& log_path,
+                                      const std::vector<std::filesystem::path>& local_roots);
+
 // Builds a sanitized Markdown bug report suitable for pasting into GitHub Issues.
 std::string FormatBugReportMarkdown(const BugReportFacts& facts, std::string_view log_name,
                                     std::string_view sanitized_excerpt);

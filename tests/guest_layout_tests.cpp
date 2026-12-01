@@ -16,6 +16,7 @@
 #include "cheats.h"
 #include "check.h"
 #include "guest_layout.h"
+#include "ppc_locator.h"
 
 namespace fs = std::filesystem;
 using crackdown::GuestLayout;
@@ -244,7 +245,8 @@ void TestSharedSourcesNameNoGuestAddress() {
       tu6.push_back(Upper(row.tu6));
     }
   }
-  const std::set<std::string> allowed = {"guest_layout.h", "guest_bindings_base.cpp", "guest_bindings_tu6.cpp"};
+  const std::set<std::string> allowed = {"guest_layout.h", "guest_bindings_base.cpp", "guest_bindings_tu6.cpp",
+                                         "ppc_locator_base.cpp", "ppc_locator_tu6.cpp"};
   size_t scanned = 0;
   for (const auto& entry : fs::recursive_directory_iterator(Root() / "src")) {
     const std::string ext = entry.path().extension().string();
@@ -316,6 +318,49 @@ void TestJumpHeightIsIsolatedToTheBuildThatHasIt() {
   CHECK(crackdown::cheats::Supported(Cheat::JumpHeight) == crackdown::Layout().jump_height_cheat);
 }
 
+std::string Hex8(uint32_t value) {
+  static constexpr char kDigits[] = "0123456789ABCDEF";
+  std::string out(8, '0');
+  for (int i = 0; i < 8; ++i) {
+    out[size_t(7 - i)] = kDigits[value & 0xF];
+    value >>= 4;
+  }
+  return out;
+}
+
+void TestLocatorTablesUseRecordedAddressesOnly() {
+  std::printf("the build-specific locator tables only use recorded addresses of their own build\n");
+  std::set<std::string> base, tu6;
+  for (const Row& row : LoadMap()) {
+    if (row.kind == "layout") {
+      continue;
+    }
+    if (!row.tu0.empty()) {
+      base.insert(Upper(row.tu0));
+    }
+    if (!row.tu6.empty()) {
+      tu6.insert(Upper(row.tu6));
+    }
+  }
+  const std::vector<crackdown::ppc::LocatorDescriptor> base_sites = crackdown::ppc::BaseLocatorInventory();
+  const std::vector<crackdown::ppc::LocatorDescriptor> tu6_sites = crackdown::ppc::Tu6LocatorInventory();
+  CHECK(base_sites.size() == 18);
+  CHECK(tu6_sites.size() == 17);
+  for (const crackdown::ppc::LocatorDescriptor& site : base_sites) {
+    CHECK(!site.pattern.empty());
+    const std::string address = Hex8(site.guest_address);
+    CHECK(base.count(address) == 1);
+    CHECK(tu6.count(address) == 0);
+  }
+  for (const crackdown::ppc::LocatorDescriptor& site : tu6_sites) {
+    CHECK(!site.pattern.empty());
+    const std::string address = Hex8(site.guest_address);
+    CHECK(tu6.count(address) == 1);
+    CHECK(base.count(address) == 0);
+  }
+  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 35);
+}
+
 }  // namespace
 
 int main() {
@@ -327,5 +372,6 @@ int main() {
   TestEveryCriticalTitleUpdate6TargetIsMapped();
   TestTheLayoutsDifferWhereTheGuestsDo();
   TestJumpHeightIsIsolatedToTheBuildThatHasIt();
+  TestLocatorTablesUseRecordedAddressesOnly();
   return check::Finish("guest_layout_tests");
 }

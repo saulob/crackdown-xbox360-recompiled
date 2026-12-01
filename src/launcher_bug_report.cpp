@@ -3,9 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iterator>
+
+#include "build_diagnostics.h"
 
 namespace crackdown {
 namespace {
+
+namespace fs = std::filesystem;
 
 void ReplaceAllCaseInsensitive(std::string& text, std::string_view needle, std::string_view replacement) {
   if (needle.empty()) {
@@ -137,6 +142,35 @@ std::string ReadSanitizedLogTail(const std::filesystem::path& log_path,
   in.read(raw.data(), static_cast<std::streamsize>(to_read));
   raw.resize(static_cast<size_t>(in.gcount()));
   return SanitizeBugReportText(raw, local_roots);
+}
+
+std::string ReadLatestDiagnosticBlock(const std::filesystem::path& log_path,
+                                      const std::vector<std::filesystem::path>& local_roots) {
+  std::error_code ec;
+  const uintmax_t size = fs::file_size(log_path, ec);
+  if (ec || size == 0) {
+    return {};
+  }
+  // Bounded read; a diagnostic block is well under 16 KB, so a 2 MB cap is ample and never truncates it.
+  constexpr uintmax_t kMaxRead = 2u << 20;
+  std::ifstream in(log_path, std::ios::binary);
+  if (!in) {
+    return {};
+  }
+  std::string text;
+  if (size <= kMaxRead) {
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  } else {
+    in.seekg(0, std::ios::end);
+    const std::streamoff tail = std::streamoff(size - kMaxRead);
+    in.seekg(tail, std::ios::beg);
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string block = ExtractLatestDiagnosticBlock(text);
+  if (block.empty()) {
+    return {};
+  }
+  return SanitizeBugReportText(block, local_roots);
 }
 
 std::string FormatBugReportMarkdown(const BugReportFacts& facts, std::string_view log_name,

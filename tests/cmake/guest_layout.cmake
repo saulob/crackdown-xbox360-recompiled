@@ -1,1 +1,1 @@
-crackdown_add_test(guest_layout_tests SOURCES guest_layout_tests.cpp)
+crackdown_add_test(guest_layout_tests SOURCES guest_layout_tests.cpp ../src/ppc_locator.cpp ../src/ppc_locator_base.cpp ../src/ppc_locator_tu6.cpp)

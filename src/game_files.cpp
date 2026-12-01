@@ -19,8 +19,10 @@
 #include <windows.h>
 #endif
 
+#include "content_catalog.h"
 #include "content_fs.h"
 #include "game_manifest.h"
+#include "install_ownership.h"
 #include "sha256.h"
 #include "xdvdfs.h"
 
@@ -302,8 +304,9 @@ class Installer {
   InstallResult Run() {
     using Step = InstallResult (Installer::*)();
     for (const Step step : {&Installer::ResolveTarget, &Installer::OpenSource, &Installer::CheckOverlap,
-                            &Installer::CheckTarget, &Installer::PlanFiles, &Installer::ClearWorkFolders,
-                            &Installer::CheckSpace, &Installer::Stage, &Installer::Verify, &Installer::Swap}) {
+                            &Installer::CheckTarget, &Installer::CheckOwnership, &Installer::PlanFiles,
+                            &Installer::ClearWorkFolders, &Installer::CheckSpace, &Installer::Stage,
+                            &Installer::Verify, &Installer::Swap}) {
       if (InstallResult result = (this->*step)(); !result.ok()) {
         return result;
       }
@@ -316,6 +319,7 @@ class Installer {
   InstallResult OpenSource();
   InstallResult CheckOverlap();
   InstallResult CheckTarget();
+  InstallResult CheckOwnership();
   InstallResult PlanFiles();
   InstallResult ClearWorkFolders();
   InstallResult CheckSpace();
@@ -428,6 +432,17 @@ InstallResult Installer::CheckTarget() {
   }
   if (ContainsLink(paths_.target)) {
     return Failure(InstallStatus::kUnsafeTarget, "the game folder contains links");
+  }
+  return {};
+}
+
+// A directory name is never trusted: refuse to replace another game's content or an ambiguous
+// folder. Enforced here, at the production installer boundary, so direct InstallGame calls cannot
+// bypass it. The ownership marker is written later, by the launcher, after a verified install.
+InstallResult Installer::CheckOwnership() {
+  const OwnershipResult ownership = ValidateDestinationOwnership(paths_.target, content::kTitleId);
+  if (!ownership.can_replace()) {
+    return Failure(InstallStatus::kForeignFolder, ownership.detail);
   }
   return {};
 }
@@ -596,6 +611,12 @@ InstallResult Installer::Verify() {
 InstallResult Installer::Swap() {
   if (!Report(kPhaseFinishing, total_bytes_)) {
     return Failure(InstallStatus::kCancelled);
+  }
+  // Revalidate ownership right before the destructive renames: the destination may have changed
+  // while the copy was being staged.
+  const OwnershipResult ownership = ValidateDestinationOwnership(paths_.target, content::kTitleId);
+  if (!ownership.can_replace()) {
+    return Failure(InstallStatus::kForeignFolder, ownership.detail);
   }
   const bool had_previous = !IsAbsent(paths_.target);
   std::error_code error;

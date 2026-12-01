@@ -1,0 +1,2 @@
+# Lote 13: PowerPC locator engine (big-endian decode, masked scan, ambiguity, branch targets).
+crackdown_add_test(lote13_ppc_locator_tests SOURCES lote13_ppc_locator_tests.cpp ../src/ppc_locator.cpp ../src/ppc_locator_base.cpp ../src/ppc_locator_tu6.cpp)

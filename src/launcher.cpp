@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -35,14 +36,18 @@
 
 #include "agency_accent.h"
 #include "aspect_ratio.h"
+#include "build_diagnostics.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
+#include "decoded_image_probe.h"
 #include "dpi.h"
 #include "frame_timing.h"
 #include "game_files.h"
 #include "graphics_adapters.h"
 #include "guest_image.h"
 #include "imgui_gamepad.h"
+#include "install_ownership.h"
+#include "ppc_locator.h"
 #include "save_generation.h"
 #include "guest_layout.h"
 #include "internal_render_scale.h"
@@ -178,10 +183,141 @@ GameFiles CheckAndLogGameFiles(const std::filesystem::path& game_dir) {
   return files;
 }
 
+// Writes the read-only unknown-build diagnostic into the session log so the Bug Report picks it up.
+void LogBuildDiagnostics(const BuildDiagnostics& diagnostics) {
+  REXLOG_WARN("Unsupported game build: {}", diagnostics.detail);
+  REXLOG_WARN("{}", kDiagnosticBegin);
+  REXLOG_WARN("{}", FormatDiagnosticsMarkdown(diagnostics));
+  REXLOG_WARN("{}", kDiagnosticEnd);
+}
+
+std::string LocatorHex32(uint32_t value) {
+  static constexpr char kDigits[] = "0123456789ABCDEF";
+  std::string out(8, '0');
+  for (int i = 0; i < 8; ++i) {
+    out[size_t(7 - i)] = kDigits[value & 0xF];
+    value >>= 4;
+  }
+  return out;
+}
+
+const char* LocatorStatusName(ppc::SiteStatus status) {
+  switch (status) {
+    case ppc::SiteStatus::kExact:
+      return "exact";
+    case ppc::SiteStatus::kUniqueCandidate:
+      return "unique-candidate";
+    case ppc::SiteStatus::kAmbiguous:
+      return "ambiguous";
+    case ppc::SiteStatus::kMissing:
+      return "missing";
+    case ppc::SiteStatus::kImportMissing:
+      return "import-missing";
+    case ppc::SiteStatus::kSectionUnavailable:
+      return "section-unavailable";
+    case ppc::SiteStatus::kNoSignature:
+      return "no-signature";
+  }
+  return "unknown";
+}
+
+void AddDiagNote(BuildDiagnostics& diag, const std::string& note) {
+  if (diag.notes.size() < 32) {
+    diag.notes.push_back(note);
+  }
+}
+
+// Decodes the selected folder's XEX read-only via the standalone tool-mode decoder, folds the decoded
+// PE metadata into the diagnostic and scans it for the production hook sites. Any failure is reported
+// as an explicit limitation; the original XEX/XEXP are never modified and the temp image is deleted.
+void DiagnoseWithDecodedImage(BuildDiagnostics& diag, const std::filesystem::path& source) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::is_directory(source, ec)) {
+    AddDiagNote(diag, "decoded PE analysis unavailable (disc images are not decoded read-only)");
+    return;
+  }
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path temp_root = fs::temp_directory_path() / ("crackdown-decode-" + std::to_string(stamp));
+  fs::create_directories(temp_root, ec);
+  if (ec) {
+    AddDiagNote(diag, "decoded PE analysis unavailable (no temporary directory)");
+    return;
+  }
+  const std::string xex_name = diag.xex_name.empty() ? std::string("default.xex") : diag.xex_name;
+  const DecodeProbeResult decoded = DecodeXexForDiagnostics(source, xex_name, {}, temp_root);
+  if (!decoded.ok) {
+    AddDiagNote(diag, "decoded PE analysis unavailable: " + decoded.error);
+    fs::remove_all(temp_root, ec);
+    return;
+  }
+  EnrichWithDecodedImageFile(decoded.decoded_path, 0, diag);
+
+  std::vector<std::string> imported;
+  for (const XexImportLibrary& lib : diag.xex.decoded_imports) {
+    if (!lib.name.empty()) {
+      imported.push_back(lib.name);
+    }
+  }
+  std::ifstream in(decoded.decoded_path, std::ios::binary);
+  std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (!image.empty()) {
+    const std::vector<ppc::LocatorDescriptor> inventory = ppc::ProductionLocatorInventory();
+    const ppc::ScanRange range{diag.xex.image_base, image.data(), image.size(), true};
+    const std::vector<ppc::SiteMatch> matches = ppc::ScanSites(range, inventory, imported);
+    size_t exact = 0, unique = 0, missing = 0, ambiguous = 0, import_missing = 0, no_sig = 0, unavailable = 0;
+    for (const ppc::SiteMatch& match : matches) {
+      switch (match.status) {
+        case ppc::SiteStatus::kExact:
+          ++exact;
+          break;
+        case ppc::SiteStatus::kUniqueCandidate:
+          ++unique;
+          break;
+        case ppc::SiteStatus::kMissing:
+          ++missing;
+          break;
+        case ppc::SiteStatus::kAmbiguous:
+          ++ambiguous;
+          break;
+        case ppc::SiteStatus::kImportMissing:
+          ++import_missing;
+          break;
+        case ppc::SiteStatus::kNoSignature:
+          ++no_sig;
+          break;
+        case ppc::SiteStatus::kSectionUnavailable:
+          ++unavailable;
+          break;
+      }
+      if (diag.locator_results.size() < 64) {
+        std::string line = match.feature + " (" + (match.hook.empty() ? std::string("?") : match.hook) + "): " +
+                           LocatorStatusName(match.status);
+        if (!match.candidate_addresses.empty()) {
+          line += " @ 0x" + LocatorHex32(match.candidate_addresses.front());
+        }
+        if (match.match_count > 1) {
+          line += " (" + std::to_string(match.match_count) + " matches)";
+        }
+        diag.locator_results.push_back(std::move(line));
+      }
+    }
+    diag.locator_present = true;
+    diag.locator_summary = std::to_string(matches.size()) + " sites: " + std::to_string(exact) + " exact, " +
+                           std::to_string(unique) + " unique-candidate, " + std::to_string(missing) + " missing, " +
+                           std::to_string(ambiguous) + " ambiguous, " + std::to_string(import_missing) +
+                           " import-missing, " + std::to_string(no_sig) + " no-signature, " +
+                           std::to_string(unavailable) + " section-unavailable";
+  }
+  fs::remove_all(temp_root, ec);
+}
+
 // Written by the install job, read once the Task has finished.
 struct InstallOutcome {
   InstallResult result;
   GameFiles files;
+  BuildDiagnostics diagnostics;
+  bool diagnostics_ready = false;
 };
 
 std::string Size(int width, int height) {
@@ -875,6 +1011,21 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     if (!install_failure_.empty()) {
       DrawFailure(ui, install_failure_, install_failure_text_);
     }
+    if (unsupported_build_) {
+      ui.Spacer(4);
+      ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
+      ImGui::TextUnformatted(Tr("This Crackdown version is not supported yet."));
+      ImGui::PopStyleColor();
+      ui.Help(Tr("A diagnostic report has been generated. Open Bug Report and send the log so support for this version can be investigated."));
+      if (ui.AccentButton(Tr("Copy diagnostic report"))) {
+        ImGui::SetClipboardText(unsupported_markdown_.c_str());
+        ui.SetStatus(Tr("Diagnostic report copied to clipboard."));
+      }
+      if (ui.ButtonRow("Open logs folder", "Open the folder containing the diagnostic log", "Open logs folder")) {
+        OpenLogsFolder();
+      }
+      ui.Spacer(4);
+    }
     if (paths_.game_dir.empty()) {
       ui.Help("No game folder was given: start the game with --game_data_root.");
     } else {
@@ -925,6 +1076,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   void StartInstall(const std::filesystem::path& source) {
     install_failure_.clear();
     install_failure_text_.clear();
+    unsupported_build_ = false;
+    unsupported_markdown_.clear();
     outcome_ = std::make_shared<InstallOutcome>();
     const bool started = install_.Start(
         "Reading the game files...",
@@ -935,9 +1088,36 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
             task.Progress(static_cast<long long>(progress.done_bytes), static_cast<long long>(progress.total_bytes));
             return !task.cancelled();
           };
+          // Never replace another game's files: validate destination ownership first. An empty
+          // destination is left to InstallGame, which reports the missing game folder precisely.
+          if (!game_dir.empty()) {
+            const OwnershipResult ownership = ValidateDestinationOwnership(game_dir, content::kTitleId);
+            if (!ownership.can_replace()) {
+              outcome->result = InstallResult{InstallStatus::kForeignFolder, ownership.detail};
+              return DescribeInstall(outcome->result.status).title;
+            }
+          }
+          // Cheap pre-check: an unsupported Crackdown build is diagnosed without extracting the game.
+          const BuildClass preset = ClassifySource(source);
+          if (preset == BuildClass::kUnknownCrackdown || preset == BuildClass::kDifferentGame ||
+              preset == BuildClass::kCorrupt) {
+            outcome->diagnostics = DiagnoseBuild(source);
+            DiagnoseWithDecodedImage(outcome->diagnostics, source);
+            outcome->diagnostics_ready = true;
+            LogBuildDiagnostics(outcome->diagnostics);
+            outcome->result = InstallResult{InstallStatus::kWrongVersion, outcome->diagnostics.detail};
+            return DescribeInstall(outcome->result.status).title;
+          }
           outcome->result = InstallGame(source, game_dir, hooks);
           if (outcome->result.ok()) {
+            WriteOwnershipMarker(game_dir, content::kTitleId);
             outcome->files = CheckGameFiles(game_dir);
+          } else if (outcome->result.status == InstallStatus::kWrongVersion) {
+            // A matching-size but different-hash build is rejected before staging; diagnose it too.
+            outcome->diagnostics = DiagnoseBuild(source);
+            DiagnoseWithDecodedImage(outcome->diagnostics, source);
+            outcome->diagnostics_ready = true;
+            LogBuildDiagnostics(outcome->diagnostics);
           }
           return outcome->result.ok() ? std::string() : DescribeInstall(outcome->result.status).title;
         });
@@ -1025,6 +1205,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       }
       launcher_->SetStatus(message.title + ". " + message.text, 6.0);
       return;
+    }
+    if (outcome->diagnostics_ready && result.status == InstallStatus::kWrongVersion) {
+      unsupported_build_ = true;
+      unsupported_markdown_ = FormatDiagnosticsMarkdown(outcome->diagnostics);
+      game_files_ = CheckAndLogGameFiles(paths_.game_dir).state;
     }
     REXLOG_WARN("Game install failed: {} ({})", message.title, result.detail);
     install_failure_ = message.title;
@@ -1357,12 +1542,15 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     if (bug_logs_.empty()) {
       selected_bug_log_ = -1;
       bug_log_preview_.clear();
+      bug_diagnostic_block_.clear();
       return;
     }
     if (selected_bug_log_ < 0 || selected_bug_log_ >= int(bug_logs_.size())) {
       selected_bug_log_ = 0;
     }
-    bug_log_preview_ = ReadSanitizedLogTail(bug_logs_[size_t(selected_bug_log_)].path, LocalSanitizeRoots());
+    const std::filesystem::path& log = bug_logs_[size_t(selected_bug_log_)].path;
+    bug_log_preview_ = ReadSanitizedLogTail(log, LocalSanitizeRoots());
+    bug_diagnostic_block_ = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
   }
 
   void PageBugReport(trg::Ui& ui) {
@@ -1386,7 +1574,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
           const bool selected = i == selected_bug_log_;
           if (ImGui::Selectable(bug_logs_[size_t(i)].name.c_str(), selected) && !selected) {
             selected_bug_log_ = i;
-            bug_log_preview_ = ReadSanitizedLogTail(bug_logs_[size_t(i)].path, LocalSanitizeRoots());
+            const std::filesystem::path& log = bug_logs_[size_t(i)].path;
+            bug_log_preview_ = ReadSanitizedLogTail(log, LocalSanitizeRoots());
+            bug_diagnostic_block_ = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
           }
         }
         ImGui::EndCombo();
@@ -1399,7 +1589,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       const std::string log_name =
           selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size()) ? bug_logs_[size_t(selected_bug_log_)].name
                                                                              : std::string();
-      const std::string md = FormatBugReportMarkdown(facts, log_name, bug_log_preview_);
+      const std::string& excerpt = bug_diagnostic_block_.empty() ? bug_log_preview_ : bug_diagnostic_block_;
+      const std::string md = FormatBugReportMarkdown(facts, log_name, excerpt);
       ImGui::SetClipboardText(md.c_str());
       ui.SetStatus(Tr("Bug report summary copied to clipboard."));
     }
@@ -1411,7 +1602,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                      "Open GitHub Issues")) {
       trg::OpenUrl(kIssuesUrl);
     }
-    if (!bug_log_preview_.empty()) {
+    if (!bug_diagnostic_block_.empty()) {
+      ui.Heading("Build diagnostic");
+      ui.Help("The complete unsupported-build diagnostic. Copy bug report summary includes all of it.");
+      ImGui::InputTextMultiline("##bug_diagnostic", bug_diagnostic_block_.data(), bug_diagnostic_block_.size() + 1,
+                                ImVec2(-FLT_MIN, 220.0f * ui.scale()), ImGuiInputTextFlags_ReadOnly);
+    } else if (!bug_log_preview_.empty()) {
       ui.Heading("Sanitized log preview");
       ui.Help("Personal folders and user paths are masked automatically in the summary below.");
       ImGui::InputTextMultiline("##bug_preview", bug_log_preview_.data(), bug_log_preview_.size() + 1,
@@ -1511,6 +1707,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::vector<BugReportLogEntry> bug_logs_;
   int selected_bug_log_ = -1;
   std::string bug_log_preview_;
+  std::string bug_diagnostic_block_;
   std::unique_ptr<ContentPage> content_;
   std::unique_ptr<trg::Launcher> launcher_;
   ImGuiGamepad gamepad_;
@@ -1530,6 +1727,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   double leave_started_ = 0.0;
   std::string install_failure_;
   std::string install_failure_text_;
+  bool unsupported_build_ = false;
+  std::string unsupported_markdown_;
   std::shared_ptr<InstallOutcome> outcome_;
   trg::Task install_;
   std::unique_ptr<trg::update::UpdateController> updater_;

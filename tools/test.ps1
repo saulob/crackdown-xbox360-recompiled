@@ -35,6 +35,7 @@ param(
     [switch]$Lote10,
     [switch]$Lote11,
     [switch]$Lote12,
+    [switch]$Lote13,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -56,17 +57,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -83,6 +84,7 @@ if (-not $requestedGroup) {
     elseif ($Lote10) { $requestedGroup = 'lote10' }
     elseif ($Lote11) { $requestedGroup = 'lote11' }
     elseif ($Lote12) { $requestedGroup = 'lote12' }
+    elseif ($Lote13) { $requestedGroup = 'lote13' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -121,6 +123,9 @@ $pureGroupMap = @{
     guest_layout_tests               = @('pure', 'guest', 'cpu', 'lote5')
     installer_sha256_tests           = @('pure', 'updater', 'lote12')
     installer_tests                  = @('pure', 'updater', 'lote12')
+    lote13_build_diagnostics_tests   = @('pure', 'content', 'updater', 'diagnostics', 'lote13')
+    lote13_ppc_locator_tests         = @('pure', 'guest', 'diagnostics', 'lote13')
+    lote13_install_ownership_tests   = @('pure', 'content', 'updater', 'lote13')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')

@@ -24,11 +24,20 @@ add_custom_command(
     VERBATIM
 )
 
+find_package(Threads REQUIRED)
+
 crackdown_add_test(lote9_launcher_parity_tests
     SOURCES
         lote9_launcher_parity_tests.cpp
         ../src/launcher_bug_report.cpp
         ../src/launcher_l10n.cpp
         ../src/page_icons.cpp
+        ../src/build_diagnostics.cpp
+        ../src/game_files.cpp
+        ../src/install_ownership.cpp
+        ../src/content_fs.cpp
+        ../src/xdvdfs.cpp
+        ../src/stfs.cpp
         "${CRACKDOWN_TEST_PAGE_ICONS_CPP}"
 )
+target_link_libraries(lote9_launcher_parity_tests PRIVATE Threads::Threads)

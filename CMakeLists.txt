@@ -198,11 +198,13 @@ set(CRACKDOWN_SOURCES
     src/cheat_menu_input.cpp
     src/cheat_menu_overlay.cpp
     src/cheats.cpp
+    src/build_diagnostics.cpp
     src/content_fs.cpp
     src/content_install.cpp
     src/content_state.cpp
     src/controller_db.cpp
     src/crash_dump.cpp
+    src/decoded_image_probe.cpp
     src/crash_report.cpp
     src/crt_native.cpp
     src/diagnostics.cpp
@@ -221,6 +223,7 @@ set(CRACKDOWN_SOURCES
     src/guest_image.cpp
     src/hang_watchdog.cpp
     src/imgui_gamepad.cpp
+    src/install_ownership.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_achievements_loader.cpp
@@ -240,6 +243,9 @@ set(CRACKDOWN_SOURCES
     src/orb_map.cpp
     src/page_icons.cpp
     src/platform.cpp
+    src/ppc_locator.cpp
+    src/ppc_locator_base.cpp
+    src/ppc_locator_tu6.cpp
     src/privacy.cpp
     src/save_compat.cpp
     src/save_generation.cpp

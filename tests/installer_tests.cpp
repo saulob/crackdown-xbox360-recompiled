@@ -34,7 +34,9 @@
 #include <winioctl.h>
 #endif
 
+#include "content_catalog.h"
 #include "game_files.h"
+#include "install_ownership.h"
 #include "sha256.h"
 #include "xdvdfs.h"
 
@@ -1648,6 +1650,63 @@ void TestForeignFolder() {
   CHECK(ReadFile(site.game) == Text("a file where the folder should be"));
 }
 
+void TestOwnershipMarkerBoundaryDirect() {
+  Section("the installer refuses a destination carrying another title's marker, even with a valid xex");
+  Site site;
+  site.MakeFolder();
+  fs::create_directories(site.game);
+  WriteFile(site.game / "default.xex", site.xex);
+  WriteFile(site.game / ".dragons-crown-install", Text("other"));
+  const auto before = Listing(site.parent);
+  CHECK_INSTALL(site.Install(site.folder), InstallStatus::kForeignFolder);
+  CHECK(ReadFile(site.game / ".dragons-crown-install") == Text("other"));
+  CHECK(Listing(site.parent) == before);
+  CHECK(NoLeftovers(site));
+}
+
+void TestOwnershipChangeDuringStaging() {
+  Section("a destination that becomes foreign during staging is rejected before the swap");
+  Site site;
+  site.MakeFolder();
+  bool planted = false;
+  InstallHooks hooks;
+  hooks.progress = [&planted, &site](const InstallProgress& progress) {
+    if (!planted && progress.phase == "Copying the game files") {
+      WriteFile(site.game / ".dragons-crown-install", Text("late"));
+      planted = true;
+    }
+    return true;
+  };
+  CHECK_INSTALL(site.Install(site.folder, hooks), InstallStatus::kForeignFolder);
+  CHECK(planted);
+  CHECK(ReadFile(site.game / ".dragons-crown-install") == Text("late"));
+  CHECK(!fs::exists(site.game / "default.xex"));
+  CHECK(NoLeftovers(site));
+}
+
+void TestOwnershipMarkerWriteFailure() {
+  Section("ownership marker write failures are reported, not thrown");
+  Site site;
+  CHECK(!WriteOwnershipMarker(site.scratch.path() / "does-not-exist", content::kTitleId));
+  WriteFile(site.scratch.path() / "afile", Text("x"));
+  CHECK(!WriteOwnershipMarker(site.scratch.path() / "afile", content::kTitleId));
+  fs::create_directories(site.game);
+  CHECK(WriteOwnershipMarker(site.game, content::kTitleId));
+  CHECK(fs::is_regular_file(site.game / kOwnershipMarkerFile));
+}
+
+void TestSourcePreservedOnFailure() {
+  Section("a rejected install never mutates the source folder");
+  Site site;
+  site.MakeFolder();
+  const auto before = Listing(site.folder);
+  GameDescriptor wrong = site.descriptor;
+  wrong.xex_sha256.fill(0xFF);
+  CHECK_INSTALL(InstallGame(site.folder, site.game, {}, wrong), InstallStatus::kWrongVersion);
+  CHECK(Listing(site.folder) == before);
+  CHECK(!fs::exists(site.game));
+}
+
 void TestNoGameFolder() {
   Section("an unusable game folder path");
   Site site;
@@ -2350,6 +2409,10 @@ int main(int argc, char** argv) {
   TestBadCopyIsNotActivated();
   TestThrowingHook();
   TestForeignFolder();
+  TestOwnershipMarkerBoundaryDirect();
+  TestOwnershipChangeDuringStaging();
+  TestOwnershipMarkerWriteFailure();
+  TestSourcePreservedOnFailure();
   TestNoGameFolder();
   TestTrailingSeparatorOnGameFolder();
   TestNoSpace();

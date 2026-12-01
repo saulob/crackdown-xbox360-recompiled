@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "check.h"
+#include "build_diagnostics.h"
 #include "launcher_bug_report.h"
 #include "launcher_l10n.h"
 #include "launcher_pages.h"
@@ -120,12 +121,44 @@ void TestTrgPatchStack() {
   }
 }
 
+void TestBugReportDiagnosticBlockRetrieval() {
+  check::TempDir temp;
+  const std::filesystem::path log = temp.path() / "session.log";
+  const std::filesystem::path fake_repo = temp.path() / "repo_root";
+
+  const std::string filler(9000, 'x');
+  const std::string block = std::string(crackdown::kDiagnosticBegin) + "\n" + filler +
+                            "\nSHA-256 deadbeef\nUser C:\\Users\\Bob\\save.bin\n" + crackdown::kDiagnosticEnd;
+  const std::string trailing(2000, 't');
+  check::WriteText(log, "pre\n" + block + "\n" + trailing + "\n");
+
+  const std::string retrieved = crackdown::ReadLatestDiagnosticBlock(log, {fake_repo});
+  CHECK(!retrieved.empty());
+  CHECK(retrieved.find(crackdown::kDiagnosticBegin) != std::string::npos);
+  CHECK(retrieved.find(crackdown::kDiagnosticEnd) != std::string::npos);
+  CHECK(retrieved.find("SHA-256 deadbeef") != std::string::npos);
+  CHECK(retrieved.find(filler) != std::string::npos);  // full >8 KB block, not truncated
+  CHECK(retrieved.find("Bob") == std::string::npos);   // privacy redaction inside the block
+  CHECK(retrieved.find("trailing") == std::string::npos);  // later logs excluded
+
+  // The ordinary 8 KB tail would drop the start of this block; the diagnostic reader must not.
+  const std::string tail = crackdown::ReadSanitizedLogTail(log, {fake_repo});
+  CHECK(tail.find(crackdown::kDiagnosticBegin) == std::string::npos);
+
+  // The last complete block wins when several are present.
+  const std::string two = block + "\nnoise\n" + block + "\n";
+  check::WriteText(log, two);
+  const std::string last = crackdown::ExtractLatestDiagnosticBlock(check::ReadText(log));
+  CHECK(last.find(crackdown::kDiagnosticBegin) == 0);
+}
+
 }  // namespace
 
 int main() {
   TestPageIconsAtPhysicalDpiSizes();
   TestLocalizationEnAndPtBr();
   TestBugReportSanitizationAndDiscovery();
+  TestBugReportDiagnosticBlockRetrieval();
   TestTrgPatchStack();
   return check::Finish("lote9_launcher_parity_tests");
 }

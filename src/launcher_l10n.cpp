@@ -289,6 +289,13 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Licen\xC3\xA7""as de c\xC3\xB3""digo aberto de terceiros inclu\xC3\xAD""das neste port."},
       {"Open licenses", "Abrir licen\xC3\xA7""as"},
       {"Credits", "Cr\xC3\xA9""ditos"},
+      {"This Crackdown version is not supported yet.",
+       "Esta vers\xC3\xA3o do Crackdown ainda n\xC3\xA3o \xC3\xA9"" suportada."},
+      {"A diagnostic report has been generated. Open Bug Report and send the log so support for this version can be investigated.",
+       "Um relat\xC3\xB3""rio de diagn\xC3\xB3""stico foi gerado. Abra Reportar Bug e envie o log para que o suporte a esta vers\xC3\xA3o possa ser investigado."},
+      {"Copy diagnostic report", "Copiar relat\xC3\xB3""rio de diagn\xC3\xB3""stico"},
+      {"Diagnostic report copied to clipboard.",
+       "Relat\xC3\xB3""rio de diagn\xC3\xB3""stico copiado para a \xC3\xA1""rea de transfer\xC3\xAA""ncia."},
   };
   return kTable;
 }
