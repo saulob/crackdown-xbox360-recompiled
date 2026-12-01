@@ -34,6 +34,7 @@ param(
     [switch]$Lote9,
     [switch]$Lote10,
     [switch]$Lote11,
+    [switch]$Lote12,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -55,11 +56,11 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
     Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Patches, not both.' -ForegroundColor Red
     exit 1
@@ -81,6 +82,7 @@ if (-not $requestedGroup) {
     elseif ($Lote9) { $requestedGroup = 'lote9' }
     elseif ($Lote10) { $requestedGroup = 'lote10' }
     elseif ($Lote11) { $requestedGroup = 'lote11' }
+    elseif ($Lote12) { $requestedGroup = 'lote12' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -117,8 +119,8 @@ $pureGroupMap = @{
     guest_fault_region_tests         = @('pure', 'guest', 'diagnostics', 'lote1', 'lote4')
     guest_isolation_tests            = @('pure', 'guest', 'cpu', 'lote5')
     guest_layout_tests               = @('pure', 'guest', 'cpu', 'lote5')
-    installer_sha256_tests           = @('pure', 'updater')
-    installer_tests                  = @('pure', 'updater')
+    installer_sha256_tests           = @('pure', 'updater', 'lote12')
+    installer_tests                  = @('pure', 'updater', 'lote12')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')
@@ -148,8 +150,8 @@ $pureGroupMap = @{
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
     sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11')
     settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
-    update_tests                     = @('pure', 'updater')
-    update_helper_tests              = @('pure', 'updater')
+    update_tests                     = @('pure', 'updater', 'lote12')
+    update_helper_tests              = @('pure', 'updater', 'lote12')
     user_data_tests                  = @('pure', 'content', 'save', 'lote4', 'lote11')
     vehicle_action_step_tests        = @('pure', 'guest', 'timing', 'lote7')
     visibility_grid_guard_tests      = @('pure', 'graphics', 'lote7')
@@ -199,7 +201,7 @@ function Build-TestCatalog {
     $releaseUpdater = Join-Path $script:RepoRoot 'build-release\trg-updater-clang64\trg-updater.exe'
     if (Test-Path -LiteralPath $releaseUpdater -PathType Leaf) {
         $catalog.Add((Test-Step 'update_helper_tests (release CLANG64 trg-updater.exe)' -Exe 'update_helper_tests' -Target 'update_helper_tests' `
-            -Key 'update_helper_tests (release updater)' -Arguments @($releaseUpdater) -Kind 'pure' -Groups @('pure', 'updater') -Quiet -Nominal 1))
+            -Key 'update_helper_tests (release updater)' -Arguments @($releaseUpdater) -Kind 'pure' -Groups @('pure', 'updater', 'lote12') -Quiet -Nominal 1))
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
