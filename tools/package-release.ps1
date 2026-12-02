@@ -40,21 +40,31 @@ $GlyphFiles = @('button_glyphs.dds', 'button_glyphs.toml')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\launcher\sponsor-heart.png')
 # Names that mean game data, saves, settings, caches or logs, and the retired second executable (both guests are in crackdown.exe).
 $ForbiddenNames = @('crackdown_tu6.exe', 'save-versions', 'default.xex', 'Default.xexp', 'GameStrings_DLC.str', 'game', 'game-install-temp', 'game-install-backup',
-    'user_data', 'title_update', 'dlc-install-temp', 'cache', 'logs', 'settings.toml', '4D5307DC', '$SystemUpdate', 'vulkan-1.dll')
+    'user_data', 'title_update', 'dlc-install-temp', 'cache', 'logs', 'settings.toml', '4D5307DC', '$SystemUpdate', 'vulkan-1.dll',
+    'test-history', 'timings.json', '.env')
 $ForbiddenPatterns = @('*.xex', '*.xexp', '*.str', '*.header', '*.iso', '*.dvd', '*.dff', '*.xwb', '*.xzp', '*.bik', '*.tpk', '*.spk', '*.log', '*.dmp',
-    '*.pdb', '*.debug', '*.xsh', '*.xpso', '*.bak', '*.tmp', '*.sav', '*.invalid', 'settings.toml.*', 'trg-update-*', '.switch-*', 'VkLayer_*',
-    'renderdoc*')
+    '*.pdb', '*.debug', '*.dSYM', '*.xsh', '*.xpso', '*.vkcache', '*.dxilcache', '*.foz', '*.bak', '*.tmp', '*.sav', '*.invalid',
+    'settings.toml.*', 'trg-update-*', '.switch-*', 'VkLayer_*', 'renderdoc*', 'bug_reports*', '*receipt*', '*private_receipt*',
+    '*debug_saulo*', '*pipeline_cache*', '*shader_cache*', '.env.*', '*.profraw', '*.profdata')
 # First bytes of an Xbox 360 package or executable.
 $ForbiddenMagic = @('LIVE', 'PIRS', 'CON ', 'XEX2')
 
-# This machine's folders (the repository and the user profile), as text or UTF-16, in either slash style.
+# This machine's folders and known build-machine paths, as ASCII or UTF-16LE, in either slash style.
 $Latin1 = [Text.Encoding]::GetEncoding(28591)
-$LocalPaths = foreach ($path in @($Root, $env:USERPROFILE) | Where-Object { $_ }) {
-    foreach ($style in @($path, $path.Replace('\', '/'))) {
+$KnownLeakPaths = @(
+    $Root,
+    $env:USERPROFILE,
+    'S:\VisualStudio\repos\',
+    'E:\ClaudeTemp\',
+    '/mnt/s/VisualStudio/repos/',
+    '/root/crackdown-linux-build/'
+)
+$LocalPaths = @(foreach ($path in ($KnownLeakPaths | Where-Object { $_ } | Select-Object -Unique)) {
+    foreach ($style in @($path, $path.Replace('\', '/')) | Select-Object -Unique) {
         $style
         $Latin1.GetString([Text.Encoding]::Unicode.GetBytes($style))
     }
-}
+})
 
 function Test-ReleaseFolder([string]$Dir) {
     $problems = New-Object System.Collections.Generic.List[string]
@@ -69,6 +79,7 @@ function Test-ReleaseFolder([string]$Dir) {
                 if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems.Add("local path in file: $relative"); break }
             }
             if ($text.IndexOf('DEBUG_SAULO', [StringComparison]::Ordinal) -ge 0) { $problems.Add("DEBUG_SAULO marker in file: $relative") }
+            if ($text.IndexOf('.debug_info', [StringComparison]::Ordinal) -ge 0) { $problems.Add("unintentional DWARF debug section in file: $relative") }
             if ($item.Length -ge 4 -and ($ForbiddenMagic -contains $text.Substring(0, 4))) { $problems.Add("Xbox 360 package or executable: $relative") }
         }
         if ($ForbiddenNames -contains $item.Name) { $problems.Add("forbidden name: $relative") }
@@ -247,35 +258,72 @@ $problems = Test-ReleaseFolder $Stage
 if ($problems.Count) { Write-Problems $problems; throw 'The staging folder holds files that must not be released' }
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip }
+$TempZip = "$Zip.$PID.tmp"
+$TempSha = "$ShaFile.$PID.tmp"
+if (Test-Path -LiteralPath $TempZip) { Remove-Item -LiteralPath $TempZip -Force }
+if (Test-Path -LiteralPath $TempSha) { Remove-Item -LiteralPath $TempSha -Force }
 $files = Get-ChildItem -LiteralPath $Stage -Recurse -File | Sort-Object { $_.FullName.Substring($Stage.Length + 1).Replace('\', '/') }
-$stream = [IO.File]::Open($Zip, [IO.FileMode]::CreateNew)
-try {
-    $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($file in $files) {
-            $entry = "$Name/" + $file.FullName.Substring($Stage.Length + 1).Replace('\', '/')
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal)
-        }
-    } finally { $archive.Dispose() }
-} finally { $stream.Dispose() }
-
 $entries = @($files | ForEach-Object { $_.FullName.Substring($Stage.Length + 1).Replace('\', '/') })
-$extracted = Expand-ReleaseZip $Zip
 try {
-    $listed = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | ForEach-Object { $_.FullName.Substring($extracted.Length + 1).Replace('\', '/') } | Sort-Object)
-    if (Compare-Object @($entries | ForEach-Object { "$Name/$_" }) $listed) { throw "The ZIP does not hold exactly the staged files inside $Name/" }
-    $content = Join-Path $extracted $Name
-    foreach ($entry in $entries) {
-        $relative = $entry.Replace('/', '\')
-        if ((Get-FileSha256 (Join-Path $Stage $relative)) -ne (Get-FileSha256 (Join-Path $content $relative))) { throw "$entry in the ZIP differs from the staged file" }
-    }
-    $problems = Test-ReleaseFolder $content
-    if ($problems.Count) { Write-Problems $problems; throw 'The ZIP holds files that must not be released' }
-} finally { Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue }
+    $stream = [IO.File]::Open($TempZip, [IO.FileMode]::CreateNew)
+    try {
+        $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in $files) {
+                $entry = "$Name/" + $file.FullName.Substring($Stage.Length + 1).Replace('\', '/')
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal)
+            }
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
 
-$hash = (Get-FileSha256 $Zip).ToLowerInvariant()
-[IO.File]::WriteAllText($ShaFile, "$hash  $Name.zip`n", $Utf8NoBom)
+    $extracted = Expand-ReleaseZip $TempZip
+    try {
+        $listed = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | ForEach-Object { $_.FullName.Substring($extracted.Length + 1).Replace('\', '/') } | Sort-Object)
+        if (Compare-Object @($entries | ForEach-Object { "$Name/$_" }) $listed) { throw "The ZIP does not hold exactly the staged files inside $Name/" }
+        $content = Join-Path $extracted $Name
+        foreach ($entry in $entries) {
+            $relative = $entry.Replace('/', '\')
+            if ((Get-FileSha256 (Join-Path $Stage $relative)) -ne (Get-FileSha256 (Join-Path $content $relative))) { throw "$entry in the ZIP differs from the staged file" }
+        }
+        $problems = Test-ReleaseFolder $content
+        if ($problems.Count) { Write-Problems $problems; throw 'The ZIP holds files that must not be released' }
+    } finally { Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # Replace any previous verified release ZIP and SHA-256 together; roll back the ZIP if updating the SHA-256 fails.
+    $hash = (Get-FileSha256 $TempZip).ToLowerInvariant()
+    [IO.File]::WriteAllText($TempSha, "$hash  $Name.zip`n", $Utf8NoBom)
+    $BackupZip = "$Zip.$PID.bak"
+    if (Test-Path -LiteralPath $BackupZip) { Remove-Item -LiteralPath $BackupZip -Force }
+    $hadExistingZip = Test-Path -LiteralPath $Zip
+    $zipReplaced = $false
+    try {
+        if ($hadExistingZip) {
+            [IO.File]::Replace($TempZip, $Zip, $BackupZip)
+        } else {
+            [IO.File]::Move($TempZip, $Zip)
+        }
+        $zipReplaced = $true
+        if (Test-Path -LiteralPath $ShaFile) {
+            [IO.File]::Replace($TempSha, $ShaFile, [NullString]::Value)
+        } else {
+            [IO.File]::Move($TempSha, $ShaFile)
+        }
+        if (Test-Path -LiteralPath $BackupZip) { Remove-Item -LiteralPath $BackupZip -Force -ErrorAction SilentlyContinue }
+    } catch {
+        if ($zipReplaced) {
+            if ($hadExistingZip -and (Test-Path -LiteralPath $BackupZip)) {
+                try { [IO.File]::Replace($BackupZip, $Zip, [NullString]::Value) } catch { $null = $_ }
+            } elseif (-not $hadExistingZip -and (Test-Path -LiteralPath $Zip)) {
+                Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+            }
+        }
+        throw
+    }
+} finally {
+    foreach ($tmp in $TempZip, $TempSha, "$Zip.$PID.bak") {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
 
 Write-Host ''
 Write-Host '===================================================='

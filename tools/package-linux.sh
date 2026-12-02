@@ -189,9 +189,9 @@ while IFS= read -r -d '' item; do
   base="$(basename "$item")"
   case "${base,,}" in
     default.xex | default.xexp | gamestrings_dlc.str | crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* | title_update | dlc-install-temp | game | game-install-temp | game-install-backup | user_data | cache | logs | settings.toml | 4d5307dc | \
-      '$systemupdate') problem "forbidden name: $rel" ;;
-    *.xex | *.xexp | *.str | *.header | *.iso | *.dvd | *.dff | *.xwb | *.xzp | *.bik | *.tpk | *.spk | *.log | *.dmp | *.pdb | *.xsh | *.xpso | \
-      *.bak | *.tmp | *.sav | *.invalid | settings.toml.* | bug_reports* | *.receipt* | *private_receipt* | *debug_saulo* | *pipeline_cache*) problem "forbidden file type: $rel" ;;
+      '$systemupdate' | test-history | timings.json | .env) problem "forbidden name: $rel" ;;
+    *.xex | *.xexp | *.str | *.header | *.iso | *.dvd | *.dff | *.xwb | *.xzp | *.bik | *.tpk | *.spk | *.log | *.dmp | *.pdb | *.xsh | *.xpso | *.vkcache | *.dxilcache | *.foz | \
+      *.bak | *.tmp | *.sav | *.invalid | settings.toml.* | bug_reports* | *.receipt* | *private_receipt* | *debug_saulo* | *pipeline_cache* | *shader_cache* | .env.* | *.profraw | *.profdata) problem "forbidden file type: $rel" ;;
   esac
   case "${base,,}" in
     *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc or Vulkan layer file: $rel" ;;
@@ -199,9 +199,10 @@ while IFS= read -r -d '' item; do
   [ -L "$item" ] && problem "symbolic link: $rel"
   if [ -f "$item" ]; then
     case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON " | XEX2) problem "Xbox 360 package or executable: $rel" ;; esac
-    for path in "$ROOT" "$WORK" "$HOME"; do
-      grep -qaF "$path" "$item" && problem "local path in file: $rel ($path)"
+    for path in "$ROOT" "$WORK" "$HOME" 'S:\VisualStudio\repos\' 'E:\ClaudeTemp\' '/mnt/s/VisualStudio/repos/' '/root/crackdown-linux-build/'; do
+      grep -qaF "$path" "$item" && problem "local path in file: $rel"
     done
+    grep -qaF "DEBUG_SAULO" "$item" && problem "DEBUG_SAULO marker in file: $rel"
     [ "$(head -c 2 "$item")" = MZ ] && problem "Windows binary: $rel"
   fi
 done < <(find "$APPDIR" -mindepth 1 -print0)
@@ -245,6 +246,8 @@ for f in librexruntime.so librexgpu-xenos.so; do
   readelf -d "$APPDIR/usr/bin/$f" | grep -q 'R.*PATH.*\[\$ORIGIN' || problem "$f lacks a relative \$ORIGIN RPATH/RUNPATH"
   if readelf -d "$APPDIR/usr/bin/$f" | grep -qE 'R.*PATH.*\[/'; then problem "$f carries an absolute RPATH/RUNPATH"; fi
 done
+readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.debug_info' && problem "crackdown still contains DWARF .debug_info section"
+readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.eh_frame' || problem "crackdown is missing .eh_frame unwind metadata"
 missing="$(ldd "$APPDIR/usr/bin/crackdown" | grep 'not found' || true)"
 [ -z "$missing" ] || problem "unresolved libraries in crackdown: $missing"
 [ "$problems" = 0 ] || fail "the AppDir holds files that must not be released"
@@ -277,18 +280,36 @@ bash "$ROOT/tools/build-appimage-runtime.sh" "$RUNTIME" "$WORK/appimage-runtime"
 chmod +x "$TOOL"
 mkdir -p "$OUT_DIR"
 OUT="$OUT_DIR/$NAME.AppImage"
-rm -f "$OUT"
-ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT" >/dev/null
-chmod 755 "$OUT"
-bash "$ROOT/tools/build-appimage-runtime.sh" --check "$OUT"
-bash "$ROOT/tools/build-appimage-runtime.sh" --check-image "$OUT"
+OUT_TMP="$OUT.tmp.$$"
+OUT_BAK="$OUT.bak.$$"
+SHA_TMP="$OUT_DIR/$NAME.sha256.tmp.$$"
 VERIFY="$(mktemp -d)"
-trap 'rm -rf "$VERIFY"' EXIT
-cp "$OUT" "$VERIFY/verify.AppImage"
+trap 'rm -rf "$VERIFY" "$OUT_TMP" "$OUT_BAK" "$SHA_TMP"' EXIT
+ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT_TMP" >/dev/null
+chmod 755 "$OUT_TMP"
+bash "$ROOT/tools/build-appimage-runtime.sh" --check "$OUT_TMP"
+bash "$ROOT/tools/build-appimage-runtime.sh" --check-image "$OUT_TMP"
+cp "$OUT_TMP" "$VERIFY/verify.AppImage"
 (cd "$VERIFY" && ./verify.AppImage --appimage-extract >/dev/null)
 bash "$PATCHED" --check "$SDK" --staged "$VERIFY/squashfs-root/usr/bin" ||
   fail "the extracted AppImage does not hold the patched ReXGlue libraries"
-(cd "$OUT_DIR" && sha256sum "$NAME.AppImage" > "$NAME.sha256")
+# Prepare checksum from the verified temporary image, then swap both files with rollback on failure.
+printf '%s  %s\n' "$(sha256sum "$OUT_TMP" | cut -d' ' -f1)" "$NAME.AppImage" > "$SHA_TMP"
+HAD_OUT=0
+if [ -f "$OUT" ]; then
+  HAD_OUT=1
+  cp -p "$OUT" "$OUT_BAK"
+fi
+mv -f "$OUT_TMP" "$OUT"
+if ! mv -f "$SHA_TMP" "$OUT_DIR/$NAME.sha256"; then
+  if [ "$HAD_OUT" = 1 ] && [ -f "$OUT_BAK" ]; then
+    mv -f "$OUT_BAK" "$OUT" || true
+  else
+    rm -f "$OUT" || true
+  fi
+  fail "failed to commit $NAME.sha256; rolled back $NAME.AppImage"
+fi
+rm -f "$OUT_BAK"
 
 echo
 echo "===================================================="

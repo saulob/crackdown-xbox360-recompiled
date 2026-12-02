@@ -51,6 +51,7 @@ set(CRACKDOWN_SOURCES
     src/content_install.cpp
     src/content_state.cpp
     src/controller_db.cpp
+    src/cpu_features.cpp
     src/crash_dump.cpp
     src/decoded_image_probe.cpp
     src/crash_report.cpp
@@ -143,7 +144,7 @@ set(CRACKDOWN_PAGE_ICON_FILES
 set(CRACKDOWN_PAGE_ICONS_LIST "${CMAKE_CURRENT_BINARY_DIR}/generated/page_icons.txt")
 set(CRACKDOWN_PAGE_ICONS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/page_icons_data.cpp")
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-file(WRITE "${CRACKDOWN_PAGE_ICONS_LIST}" "${CRACKDOWN_PAGE_ICON_FILES}")
+file(CONFIGURE OUTPUT "${CRACKDOWN_PAGE_ICONS_LIST}" CONTENT "${CRACKDOWN_PAGE_ICON_FILES}")
 add_custom_command(
     OUTPUT "${CRACKDOWN_PAGE_ICONS_CPP}"
     COMMAND ${CMAKE_COMMAND}
@@ -151,12 +152,17 @@ add_custom_command(
         "-DOUTPUT=${CRACKDOWN_PAGE_ICONS_CPP}"
         "-DSYMBOL=kPageIconFiles"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
-    DEPENDS ${CRACKDOWN_PAGE_ICON_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
+    DEPENDS "${CRACKDOWN_PAGE_ICONS_LIST}" ${CRACKDOWN_PAGE_ICON_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
     COMMENT "Embedding launcher sidebar icons"
     VERBATIM
 )
 list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PAGE_ICONS_CPP}")
 set_source_files_properties(src/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    # Keep CPUID/XGETBV capability detection executable on baseline x86-64 CPUs before AVX/FMA checks run.
+    set_property(SOURCE src/cpu_features.cpp APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-mno-avx;-mno-avx2;-mno-fma>")
+endif()
 # Stricter checks for the project's own C++ only: not the generated code, the SDK headers (system includes) or the SDK
 # sources rexglue_configure_target adds to this target.
 set(CRACKDOWN_WARNINGS -Wall -Wextra
@@ -193,13 +199,32 @@ else()
     add_executable(crackdown ${CRACKDOWN_SOURCES})
 endif()
 
+set(CRACKDOWN_RUNTIME_FINGERPRINT_VALUE "unknown")
+if(WIN32 AND NOT CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    set(_crackdown_stamp_file "${CRACKDOWN_SDK_DIR}/rexruntime-patch-${CMAKE_BUILD_TYPE}.txt")
+else()
+    set(_crackdown_stamp_file "${CRACKDOWN_SDK_DIR}/rexruntime-patch.txt")
+endif()
+if(EXISTS "${_crackdown_stamp_file}")
+    file(STRINGS "${_crackdown_stamp_file}" _crackdown_stamp_lines REGEX "^inputs_sha256=[0-9A-Fa-f]+")
+    if(_crackdown_stamp_lines)
+        list(GET _crackdown_stamp_lines 0 _crackdown_stamp_first)
+        string(REGEX REPLACE "^inputs_sha256=" "" _crackdown_stamp_full "${_crackdown_stamp_first}")
+        string(LENGTH "${_crackdown_stamp_full}" _crackdown_stamp_len)
+        if(_crackdown_stamp_len GREATER_EQUAL 12)
+            string(SUBSTRING "${_crackdown_stamp_full}" 0 12 CRACKDOWN_RUNTIME_FINGERPRINT_VALUE)
+        endif()
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_crackdown_stamp_file}")
+endif()
+
 rexglue_setup_host_target(crackdown GPU_PLUGINS xenos)
 target_link_libraries(crackdown PRIVATE trg::launcher)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
     CRACKDOWN_BUILD_CONFIG="$<CONFIG>"
-    CRACKDOWN_RUNTIME_FINGERPRINT="640AC84F5186"
+    CRACKDOWN_RUNTIME_FINGERPRINT="${CRACKDOWN_RUNTIME_FINGERPRINT_VALUE}"
     # CD_UPDATE_TEST* environment overrides for manual updater testing; release packages are built as Release.
     $<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>)
 

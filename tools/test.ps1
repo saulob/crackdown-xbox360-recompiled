@@ -38,6 +38,7 @@ param(
     [switch]$Lote13,
     [switch]$Lote14,
     [switch]$Lote15,
+    [switch]$Lote16,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -59,17 +60,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Lote14, $Lote15, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Lote14, $Lote15, $Lote16, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Lote14, -Lote15, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1..-Lote16, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Lote14, -Lote15, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1..-Lote16, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -89,6 +90,7 @@ if (-not $requestedGroup) {
     elseif ($Lote13) { $requestedGroup = 'lote13' }
     elseif ($Lote14) { $requestedGroup = 'lote14' }
     elseif ($Lote15) { $requestedGroup = 'lote15' }
+    elseif ($Lote16) { $requestedGroup = 'lote16' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -114,7 +116,7 @@ $pureGroupMap = @{
     content_state_tests              = @('pure', 'content')
     save_compat_tests                = @('pure', 'save', 'lote11')
     save_generation_tests            = @('pure', 'save', 'lote11')
-    packaging_tests                  = @('pure', 'content', 'lote15')
+    packaging_tests                  = @('pure', 'content', 'lote15', 'lote16')
     cursor_hider_tests               = @('pure', 'input', 'lote8', 'lote10')
     entity_registry_tests            = @('pure', 'guest')
     expected_miss_tests              = @('pure', 'guest')
@@ -133,6 +135,8 @@ $pureGroupMap = @{
     lote13_install_ownership_tests   = @('pure', 'content', 'updater', 'lote13')
     lote14_bug_report_client_tests   = @('pure', 'launcher', 'diagnostics', 'lote14', 'lote15')
     lote15_linux_vulkan_parity_tests = @('pure', 'graphics', 'gpu', 'display', 'launcher', 'patches', 'lote15')
+    lote16_cpu_compat_tests          = @('pure', 'cpu', 'guest', 'lote16')
+    lote16_shader_cache_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote16')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')
@@ -217,16 +221,20 @@ function Build-TestCatalog {
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15') -Key 'rexglue-patch-series' -Capture -Block {
+        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15', 'lote16') -Key 'rexglue-patch-series' -Capture -Block {
             Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
         } -Nominal 2))
 
     $catalog.Add((Test-Step 'progress and timing history tests (tools\_progress.ps1, tools\_test_history.ps1)' `
-        -Script 'tests\progress_script_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'progress_script_tests' -Quiet -Nominal 2))
+        -Script 'tests\progress_script_tests.ps1' -Kind 'script' -Groups @('runner', 'lote16') -Key 'progress_script_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'test runner infrastructure tests (tools\_test_runner.ps1, memory, filtering, isolation)' `
-        -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'test_runner_tests' -Quiet -Nominal 5))
+        -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner', 'lote16') -Key 'test_runner_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'build prerequisite and generated guest reuse tests (tools\codegen-inputs.ps1, build.ps1)' `
-        -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8') -Key 'build_prereq_tests' -Quiet -Nominal 2))
+        -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8', 'lote16') -Key 'build_prereq_tests' -Quiet -Nominal 2))
+    $catalog.Add((Test-Step 'Lote 16 incremental CMake/Ninja, PCH, runtime stamp and codegen isolation tests' `
+        -Script 'tests\lote16_incremental_build_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'lote16_incremental_build_tests' -Quiet -Nominal 12))
+    $catalog.Add((Test-Step 'Lote 16 release scanner, SHA-256 and packaging transaction safety tests' `
+        -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'bug-report Worker tests (server\crackdown-bug-reports, node --test)' `
         -Script 'tests\worker_node_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14') -Key 'worker_node_tests' -Quiet -Nominal 45))
 

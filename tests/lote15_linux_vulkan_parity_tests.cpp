@@ -153,7 +153,7 @@ void TestSyntheticAppDirAndPackagingGates() {
   CHECK(Has(pkg, "CXXABI_"));
   CHECK(Has(pkg, "provided_cxx="));
   CHECK(Has(pkg, "for f in librexruntime.so librexgpu-xenos.so; do"));
-  CHECK(Has(pkg, "--check-image \"$OUT\""));
+  CHECK(Has(pkg, "--check-image \"$OUT\"") || Has(pkg, "--check-image \"$OUT_TMP\""));
   CHECK(Has(pkg, "./verify.AppImage --appimage-extract"));
   CHECK(Has(pkg, "*renderdoc*"));
   CHECK(Has(pkg, "bug_reports*"));

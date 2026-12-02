@@ -126,8 +126,9 @@ try {
     }
     if (Test-BuildGraphRunsCodegen $BuildDir) { throw 'The build graph runs ReXGlue codegen. Only tools\codegen.ps1 may run it.' }
 
-    Write-Host "Building Crackdown $Config..."
-    $parallel = if ($Jobs -gt 0) { @('--parallel', $Jobs) } else { @() }
+    $jobPlan = Get-BuildJobLimit -RequestedJobs $Jobs -AvailableMemoryMB (Get-AvailableMemoryMB) -EnvOverride "$($env:CRACKDOWN_BUILD_JOBS)"
+    Write-Host "Building Crackdown $Config ($($jobPlan.Jobs) compile job(s), $($jobPlan.Source))..."
+    $parallel = @('--parallel', "$($jobPlan.Jobs)")
     $targets = @(if ($Target) { '--target'; @($Target | ForEach-Object { $_ -split ',' }) })
     & $Toolchain.CMake --build $BuildDir @targets @parallel
     if ($LASTEXITCODE) { throw "Build failed ($LASTEXITCODE)" }

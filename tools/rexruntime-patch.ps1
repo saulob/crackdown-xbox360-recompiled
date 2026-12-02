@@ -216,7 +216,8 @@ function Get-RexglueStagedNames([string]$Config) {
 # What is wrong with the DLLs next to crackdown.exe; an empty list means they are the installed files.
 function Get-RexglueStagingProblems($Layout, [string]$BuildDir, [string]$Config) {
     $problems = New-Object System.Collections.Generic.List[string]
-    foreach ($name in Get-RexglueStagedNames $Config) {
+    $expectedNames = @(Get-RexglueStagedNames $Config)
+    foreach ($name in $expectedNames) {
         $installed = Join-Path $Layout.SdkDir "bin\$name"
         $staged = Join-Path $BuildDir $name
         if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { $problems.Add("missing in tools\rexglue: $installed"); continue }
@@ -227,18 +228,32 @@ function Get-RexglueStagingProblems($Layout, [string]$BuildDir, [string]$Config)
             $problems.Add("$name next to crackdown.exe is not the installed file`n    expected: $installed`n    actual:   $staged`n    expected SHA-256: $expected`n    actual SHA-256:   $actual`n    reason: a stale copy from an earlier build")
         }
     }
+    # Reject mixed-configuration runtime/plugin DLLs sitting beside the requested config.
+    foreach ($otherConfig in @('Debug', 'RelWithDebInfo', 'Release')) {
+        if ($otherConfig -eq $Config) { continue }
+        foreach ($otherName in @(Get-RexglueStagedNames $otherConfig)) {
+            if ($expectedNames -contains $otherName) { continue }
+            $otherPath = Join-Path $BuildDir $otherName
+            if (Test-Path -LiteralPath $otherPath -PathType Leaf) {
+                $problems.Add("mixed configuration artifact in ${Config} output: $otherName ($otherConfig)")
+            }
+        }
+    }
     return $problems.ToArray()
 }
 
-# Copies the installed DLLs over the staged ones that differ. CMake stages them only when crackdown relinks.
+# Copies the installed DLLs over the staged ones that differ, preserving timestamps when identical.
 function Sync-RexglueStaging($Layout, [string]$BuildDir, [string]$Config) {
     foreach ($name in Get-RexglueStagedNames $Config) {
         $installed = Join-Path $Layout.SdkDir "bin\$name"
         $staged = Join-Path $BuildDir $name
         if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { continue }
-        if ((Test-Path -LiteralPath $staged -PathType Leaf) -and (Get-FileSha256 $staged) -eq (Get-FileSha256 $installed)) { continue }
-        try { Copy-Item -LiteralPath $installed -Destination $staged -Force }
-        catch { throw "Could not replace $staged (is crackdown.exe still running?): $($_.Exception.Message)" }
-        Write-Host "Restaged $name from tools\rexglue"
+        try {
+            if (Copy-IfChanged $installed $staged) {
+                Write-Host "Restaged $name from tools\rexglue"
+            }
+        } catch {
+            throw "Could not replace $staged (is crackdown.exe still running?): $($_.Exception.Message)"
+        }
     }
 }

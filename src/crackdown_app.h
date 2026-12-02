@@ -33,6 +33,8 @@
 #include "frame_counter.h"
 #include "frame_rate.h"
 #include "content_state.h"
+#include "cpu_features.h"
+#include "shader_cache_policy.h"
 #include "controller_db.h"
 #include "crash_report.h"
 #include "diagnostics.h"
@@ -100,6 +102,13 @@ class CrackdownApp : public rex::ReXApp {
   // On Windows ReXGlue converts the --*_root flags with the ANSI code page, so a UTF-8 path outside ASCII came out
   // garbled or threw. Such flags are held back from it and converted as UTF-8 in OnConfigurePaths.
   bool SetupEnvironment() override {
+    const crackdown::CpuSupportDecision cpu_support =
+        crackdown::EvaluateCpuSupport(crackdown::DetectHostCpuFeatures());
+    if (!cpu_support.supported) {
+      std::fprintf(stderr, "ERROR: Host CPU lacks required x86-64-v2 instructions (%s).\n",
+                   cpu_support.missing_baseline.c_str());
+      return false;
+    }
 #if defined(_WIN32)
     for (HeldPathFlag& flag : held_path_flags_) {
       const std::string value = rex::cvar::GetFlagByName(flag.name);
@@ -216,11 +225,33 @@ class CrackdownApp : public rex::ReXApp {
     crackdown::InstallSessionLogCleanup();
     REXLOG_INFO("Crackdown port {} ({}, {}, ReXGlue SDK {})", CRACKDOWN_PORT_VERSION,
                 crackdown::ArchitectureName(), crackdown::GraphicsBackendName(), REXGLUE_VERSION_STRING);
+    const crackdown::CpuSupportDecision cpu_support =
+        crackdown::EvaluateCpuSupport(crackdown::DetectHostCpuFeatures());
+    if (cpu_support.supported) {
+      REXLOG_INFO("Host CPU ISA: {}", cpu_support.summary);
+    } else {
+      REXLOG_ERROR("Host CPU lacks required x86-64-v2 instructions: {}", cpu_support.missing_baseline);
+    }
     REXLOG_INFO("Guest build: {}", crackdown::GuestBuildName(crackdown::RunningBuild()));
     LogSessionHardwareSummary();
     LogSaveGeneration();
     REXLOG_INFO("Save compatibility: {}", crackdown::SaveCompatibilityName(startup_.content.save));
     crackdown::ApplyGraphicsAdapter();
+    {
+      const char* worker_cvar = crackdown::PipelineWorkerCvarName();
+      const std::string current_workers = rex::cvar::GetFlagByName(worker_cvar);
+      const auto mem = crackdown::QueryPhysicalMemory();
+      const uint64_t total_ram_mib = mem.total_bytes / (1024ull * 1024ull);
+      const int cpus = crackdown::LogicalProcessorCount();
+      if (const auto limit = crackdown::ResolvePipelineWorkerSetting(
+              current_workers, cpus > 0 ? static_cast<uint32_t>(cpus) : 1u, total_ram_mib,
+              crackdown::IsSteamDeckOrHandheldHost())) {
+        if (rex::cvar::SetFlagByName(worker_cvar, std::to_string(*limit))) {
+          REXLOG_INFO("Pipeline creation workers: {}={} (auto cap from {} CPUs, {} MiB RAM)",
+                      worker_cvar, *limit, cpus, total_ram_mib);
+        }
+      }
+    }
     crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Logging and settings initialized");
   }
 

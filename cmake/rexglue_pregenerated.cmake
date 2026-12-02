@@ -17,9 +17,13 @@ endif()
 list(APPEND REXGLUE_RECOMP_OPTIONS
     $<$<CXX_COMPILER_ID:Clang,AppleClang>:-gline-tables-only>)
 
+option(CRACKDOWN_ENABLE_PCH "Enable precompiled headers for recompiled guest code" ON)
+
 # clang rejects a PCH whose EH mode differs from the including TU, so the options go on the target too.
 function(rexglue_apply_recomp_settings target_name pch_header)
-    target_precompile_headers(${target_name} PRIVATE "${pch_header}")
+    if(CRACKDOWN_ENABLE_PCH)
+        target_precompile_headers(${target_name} PRIVATE "${pch_header}")
+    endif()
     target_compile_options(${target_name} PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 endfunction()
 
