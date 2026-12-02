@@ -2,4 +2,11 @@ crackdown_add_test(internal_render_scale_tests SOURCES internal_render_scale_tes
 crackdown_add_test(graphics_adapter_tests SOURCES graphics_adapter_tests.cpp "${CRACKDOWN_SRC_DIR}/graphics_adapters.cpp")
 if(WIN32)
     target_link_libraries(graphics_adapter_tests PRIVATE dxgi d3d12)
+else()
+    target_link_libraries(graphics_adapter_tests PRIVATE ${CMAKE_DL_LIBS})
+    add_library(crackdown_fake_vulkan_driver SHARED fake_vulkan_driver.cpp)
+    target_compile_options(crackdown_fake_vulkan_driver PRIVATE -Wall -Wextra)
+    add_dependencies(graphics_adapter_tests crackdown_fake_vulkan_driver)
+    target_compile_definitions(graphics_adapter_tests PRIVATE
+        CRACKDOWN_FAKE_VULKAN_LIB="$<TARGET_FILE:crackdown_fake_vulkan_driver>")
 endif()

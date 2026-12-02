@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
+#include <imgui.h>
 #endif
 
 #include <fmt/format.h>
@@ -267,17 +268,15 @@ const char* GraphicsBackendName() {
 }
 
 void InstallCrashReports() {
-#if defined(_WIN32)
   const std::filesystem::path file = ActiveLogFile();
   if (file.empty()) {
-    REXLOG_WARN("Windows crash reporting disabled: the current log file could not be resolved");
+    REXLOG_WARN("Crash reporting disabled: the current log file could not be resolved");
     return;
   }
   std::error_code ec;
   const std::filesystem::path absolute = std::filesystem::absolute(file, ec);
   InstallCrashReporting(Utf8(ec ? file : absolute).c_str());
-  REXLOG_INFO("Windows crash reporting enabled for current log.");
-#endif
+  REXLOG_INFO("Crash reporting enabled for current log.");
 }
 
 void ShutdownCrashReports() {

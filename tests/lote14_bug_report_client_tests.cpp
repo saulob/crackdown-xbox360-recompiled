@@ -367,7 +367,19 @@ void TestBugReportUiAvoidsGImGuiHelpers() {
   CHECK(ui_content.find("ImGui::GetCurrentContext()") != std::string::npos);
 }
 
-void TestClientWorkerProtocolIntegration(const fs::path& temp_dir) {
+bool NodeJsAvailable() {
+#if defined(_WIN32)
+  return std::system("node --version >NUL 2>&1") == 0;
+#else
+  return std::system("node --version >/dev/null 2>&1") == 0;
+#endif
+}
+
+bool TestClientWorkerProtocolIntegration(const fs::path& temp_dir) {
+  if (!NodeJsAvailable()) {
+    std::printf("BLOCKED: Node.js is unavailable for Worker protocol integration test\n");
+    return false;
+  }
   const fs::path repo = crackdown::test_isolation::RepoRootFromSrcDir();
   const fs::path script = repo / "server" / "crackdown-bug-reports" / "test" / "client_integration.mjs";
   const std::pair<std::string, std::string> cases[] = {
@@ -402,6 +414,7 @@ void TestClientWorkerProtocolIntegration(const fs::path& temp_dir) {
     const std::string cmd = "node \"" + script.string() + "\" \"" + payload_file.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
   }
+  return true;
 }
 
 }  // namespace
@@ -439,10 +452,16 @@ int main() {
   TestLargeDiagnosticPreserved();
   TestClientIdempotencyFields(temp.path());
   TestBugReportUiAvoidsGImGuiHelpers();
-  TestClientWorkerProtocolIntegration(temp.path());
+  const bool ran_worker_integration = TestClientWorkerProtocolIntegration(temp.path());
 
   CHECK(temp.SafeCleanup());
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  return g_failures == 0 ? 0 : 1;
+  if (g_failures != 0) {
+    return 1;
+  }
+  if (!ran_worker_integration) {
+    return crackdown::test_isolation::kBlockedExitCode;
+  }
+  return 0;
 }

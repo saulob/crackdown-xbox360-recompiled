@@ -213,6 +213,7 @@ if(WIN32)
         endif()
     endforeach()
 else()
+    target_link_libraries(crackdown PRIVATE ${CMAKE_DL_LIBS})
     # The SDK stages the runtime beside the program only on Windows and macOS; the RPATH is $ORIGIN.
     add_custom_command(TARGET crackdown POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown>"

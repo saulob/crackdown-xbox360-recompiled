@@ -387,7 +387,9 @@ void TestLauncherCtrlSSave() {
   CHECK(!Has(patch, "DEBUG_SAULO"));
   CHECK(!Has(patch, "status_"));
   const std::string cmake = ReadSource("../CMakeLists.txt");
-  CHECK(Has(cmake, "does not handle Ctrl+S before the text-input guard"));
+  CHECK(Has(cmake, "include(cmake/crackdown_launcher.cmake)"));
+  const std::string launcher_cmake = ReadSource("../cmake/crackdown_launcher.cmake");
+  CHECK(Has(launcher_cmake, "does not handle Ctrl+S before the text-input guard"));
   const std::string sdk = ReadSource("../third_party/trg-launcher/src/launcher.cpp");
   CHECK(Has(sdk, "SetStatus(ok ? \"Settings saved.\""));
   CHECK(Has(sdk, "if (ImGui::Button(\"Save\", ImVec2(bw, bh))) Save();"));

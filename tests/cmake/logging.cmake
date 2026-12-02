@@ -11,4 +11,6 @@ crackdown_add_test(crash_report_tests SOURCES
 )
 if(WIN32)
     target_link_libraries(crash_report_tests PRIVATE shell32 dbghelp)
+else()
+    target_link_libraries(crash_report_tests PRIVATE ${CMAKE_DL_LIBS})
 endif()

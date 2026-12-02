@@ -41,6 +41,14 @@ inline std::optional<std::string_view> RequiredRenderTargetPath(int percent, std
   return "rtv";
 }
 
+// The render_target_path_vulkan value a reduced scale needs; none at 100% or when the player chose a path.
+inline std::optional<std::string_view> RequiredVulkanRenderTargetPath(int percent, std::string_view configured) {
+  if (NormalizeInternalRenderScale(percent) == kInternalRenderScaleNative || !configured.empty()) {
+    return std::nullopt;
+  }
+  return "fbo";
+}
+
 // `picture` is the guest video mode at Render resolution 1x.
 inline int InternalRenderWidth(WindowSize picture, int resolution_scale, int percent) {
   return picture.width * resolution_scale * NormalizeInternalRenderScale(percent) / 100;

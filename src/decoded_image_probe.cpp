@@ -11,6 +11,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <limits.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace crackdown {
@@ -77,6 +83,14 @@ fs::path FindDecoderExecutable() {
     candidates.push_back(self.parent_path() / "crackdown_dump_image.exe");
     candidates.push_back(self.parent_path() / "build-release" / "crackdown_dump_image.exe");
     candidates.push_back(self.parent_path() / "build" / "crackdown_dump_image.exe");
+  }
+#else
+  char buffer[PATH_MAX] = {};
+  const ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+  if (len > 0) {
+    buffer[len] = '\0';
+    const fs::path self(buffer);
+    candidates.push_back(self.parent_path() / "crackdown_dump_image");
   }
 #endif
   for (const fs::path& candidate : candidates) {
@@ -145,8 +159,47 @@ DecodeProbeResult DecodeXexForDiagnostics(const fs::path& game_root, const std::
     return result;
   }
 #else
-  result.error = "standalone decoder is unavailable on this platform";
-  return result;
+  std::vector<std::string> args = {decoder.string(), game_root.string(), xex_name, out_path.string()};
+  if (!update_root.empty()) {
+    args.push_back(update_root.string());
+  }
+  const pid_t pid = fork();
+  if (pid < 0) {
+    result.error = "decoder could not be started";
+    return result;
+  }
+  if (pid == 0) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (std::string& a : args) {
+      argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+    execv(args[0].c_str(), argv.data());
+    _exit(127);
+  }
+  int wstatus = 0;
+  pid_t done = 0;
+  for (int ms = 0; ms < 180000; ms += 50) {
+    done = waitpid(pid, &wstatus, WNOHANG);
+    if (done != 0) {
+      break;
+    }
+    usleep(50000);
+  }
+  if (done == 0) {
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {}
+    fs::remove(out_path, ec);
+    result.error = "decoder timed out";
+    return result;
+  }
+  const int code = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1;
+  if (code != 0 || !fs::is_regular_file(out_path, ec) || ec) {
+    fs::remove(out_path, ec);
+    result.error = "decoder failed (exit " + std::to_string(code) + ")";
+    return result;
+  }
 #endif
 
   result.ok = true;

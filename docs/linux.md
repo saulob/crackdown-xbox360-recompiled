@@ -7,9 +7,12 @@ with the project's patches. It ships as one AppImage, which is also the Steam De
 **Experimental.** The AppImage is built and checked by the project's scripts and the automated tests pass on Linux, but
 this release has not yet been fully validated on real Linux PCs or Steam Deck hardware. Reports are welcome.
 
-Every setting of the launcher works on Linux, apart from **Graphics card**: that list selects a Direct3D 12 adapter, so it
-exists on Windows only. On Linux the runtime prefers the dedicated GPU, and the usual selection variables (`DRI_PRIME`,
-`MESA_VK_DEVICE_SELECT`, `VK_LOADER_DEVICE_SELECT`, `__NV_PRIME_RENDER_OFFLOAD`) take precedence when they are set.
+Every launcher setting works on Linux, including **Graphics card**, which enumerates hardware Vulkan physical devices
+(excluding software rasterizers) and selects `vulkan_device`. When no specific card is chosen, the runtime prefers the
+dedicated GPU, and the usual selection variables (`DRI_PRIME`, `MESA_VK_DEVICE_SELECT`, `VK_LOADER_DEVICE_SELECT`,
+`__NV_PRIME_RENDER_OFFLOAD`) take precedence when set. RenderDoc is detected only when already loaded in the process
+(for example via `renderdoccmd` or explicit `ENABLE_VULKAN_RENDERDOC_CAPTURE=1`); normal execution never loads RenderDoc
+automatically.
 
 ## Requirements
 
@@ -84,6 +87,11 @@ A build run outside an AppImage keeps `game`, `logs` and `user_data` next to the
 - **Application ID.** The program tells the desktop it is `io.github.saulob.crackdown` (the Wayland app_id and the X11
   window class). The `.desktop` file in `packaging/linux` has the same name and sets it as `StartupWMClass`, and
   `tools/package-linux.sh` stops if they differ.
+- **Crash reports.** Fatal POSIX signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) append a structured crash
+  report block to the active session log via an alternate signal stack; Windows minidump (`.dmp`) attachments are
+  Windows-only and are not fabricated on Linux.
+- **Pipeline cache.** Writable Vulkan pipeline cache files stay under `user_data` outside the read-only AppImage and are
+  never packaged into releases.
 
 ## Known limits
 

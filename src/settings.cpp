@@ -453,23 +453,44 @@ void ApplyAspectRatio() {
 }
 
 void ApplyInternalRenderPath() {
+  const int scale = std::atoi(rex::cvar::GetFlagByName("internal_render_scale").c_str());
 #if defined(_WIN32)
   const std::optional<std::string_view> path =
-      RequiredRenderTargetPath(std::atoi(rex::cvar::GetFlagByName("internal_render_scale").c_str()),
-                               rex::cvar::GetFlagByName("render_target_path_d3d12"));
+      RequiredRenderTargetPath(scale, rex::cvar::GetFlagByName("render_target_path_d3d12"));
   if (path && rex::cvar::SetFlagByName("render_target_path_d3d12", *path)) {
     REXLOG_INFO("Internal render resolution: using D3D12 host render targets");
+  }
+#else
+  const std::optional<std::string_view> path =
+      RequiredVulkanRenderTargetPath(scale, rex::cvar::GetFlagByName("render_target_path_vulkan"));
+  if (path && rex::cvar::SetFlagByName("render_target_path_vulkan", *path)) {
+    REXLOG_INFO("Internal render resolution: using Vulkan host render targets (fbo)");
   }
 #endif
 }
 
 void ApplyGraphicsAdapter() {
-#if defined(_WIN32)
   const std::string setting = REXCVAR_GET(crackdown_graphics_adapter);
+#if !defined(_WIN32)
+  if (!ParseGraphicsAdapter(setting)) {
+    for (const char* name : {"DRI_PRIME", "MESA_VK_DEVICE_SELECT", "VK_LOADER_DEVICE_SELECT",
+                             "__NV_PRIME_RENDER_OFFLOAD"}) {
+      const char* value = std::getenv(name);
+      if (value && *value) {
+        REXLOG_INFO("Graphics card: deferring to environment selection ({})", name);
+        return;
+      }
+    }
+  }
+#endif
   const std::vector<GraphicsAdapter> adapters = ListGraphicsAdapters();
   const std::optional<int> index = ResolveGraphicsAdapter(setting, adapters);
   if (!index) {
+#if defined(_WIN32)
     REXLOG_WARN("No usable Direct3D 12 graphics card found");
+#else
+    REXLOG_WARN("No usable Vulkan graphics card found");
+#endif
     return;
   }
   const auto chosen = std::find_if(adapters.begin(), adapters.end(),
@@ -480,7 +501,10 @@ void ApplyGraphicsAdapter() {
   } else {
     REXLOG_INFO("Graphics card: {} (adapter {})", chosen->name, *index);
   }
+#if defined(_WIN32)
   rex::cvar::SetFlagByName("d3d12_adapter", std::to_string(*index));
+#else
+  rex::cvar::SetFlagByName("vulkan_device", std::to_string(*index));
 #endif
 }
 

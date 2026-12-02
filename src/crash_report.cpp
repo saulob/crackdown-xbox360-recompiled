@@ -13,6 +13,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
 #endif
 
 #include "crash_dump.h"
@@ -50,9 +57,11 @@ void CopyFixedText(char* dst, size_t size, const char* src) {
   dst[i] = '\0';
 }
 
-#if defined(_WIN32)
 constexpr size_t kReportBufferBytes = 24576;
 constexpr size_t kLogPathChars = 1024;
+constexpr const char* kGameVersion = CRACKDOWN_CRASH_GAME_VERSION;
+
+#if defined(_WIN32)
 constexpr const char* kArchitecture =
 #if defined(_M_ARM64)
     "arm64";
@@ -63,7 +72,6 @@ constexpr const char* kArchitecture =
 #else
     "unknown";
 #endif
-constexpr const char* kGameVersion = CRACKDOWN_CRASH_GAME_VERSION;
 
 wchar_t g_log_path[kLogPathChars]{};
 char g_utf8_log_path[kLogPathChars]{};
@@ -72,6 +80,23 @@ char g_minidump_status[512]{};
 char g_minidump_line[640]{};
 CrashReport g_report;
 volatile LONG g_filter_installed = 0;
+#else
+constexpr const char* kArchitecture =
+#if defined(__aarch64__)
+    "arm64";
+#elif defined(__x86_64__)
+    "x86-64";
+#else
+    "unknown";
+#endif
+constexpr int kFatalSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+char g_log_path[kLogPathChars]{};
+char g_report_buffer[kReportBufferBytes]{};
+CrashReport g_report;
+volatile int g_filter_installed = 0;
+uint64_t g_process_start_ms = 0;
+alignas(16) char g_signal_stack[1 << 16];
 #endif
 
 #if defined(_WIN32)
@@ -713,6 +738,128 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   return writer.Finish();
 }
 
+#if !defined(_WIN32)
+uint64_t MonotonicMs() {
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return uint64_t(now.tv_sec) * 1000 + uint64_t(now.tv_nsec) / 1000000;
+}
+
+// Pure-arithmetic UTC breakdown (Howard Hinnant civil-from-days); avoids libc tz mutex in signal handlers.
+CrashLogTime UtcTimeFromUnixSeconds(int64_t sec, int millis) {
+  int64_t days = sec / 86400;
+  int64_t rem = sec % 86400;
+  if (rem < 0) {
+    rem += 86400;
+    --days;
+  }
+  const int64_t z = days + 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const uint64_t doe = static_cast<uint64_t>(z - era * 146097);
+  const uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int64_t y = static_cast<int64_t>(yoe) + era * 400;
+  const uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const uint64_t mp = (5 * doy + 2) / 153;
+  const uint64_t d = doy - (153 * mp + 2) / 5 + 1;
+  const uint64_t m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2);
+  return {int(y), int(m), int(d), int(rem / 3600), int((rem % 3600) / 60), int(rem % 60), millis};
+}
+
+uint32_t CodeForSignal(int signal, int si_code) {
+  switch (signal) {
+    case SIGSEGV:
+      return 0xC0000005u;
+    case SIGBUS:
+      return 0xC0000006u;
+    case SIGILL:
+      return 0xC000001Du;
+    case SIGFPE:
+      return si_code == FPE_INTOVF ? 0xC0000095u : 0xC0000094u;
+    default:
+      return 0x40000015u;
+  }
+}
+
+void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, const void* context) {
+  timespec wall{};
+  clock_gettime(CLOCK_REALTIME, &wall);
+  report.time = UtcTimeFromUnixSeconds(int64_t(wall.tv_sec), int(wall.tv_nsec / 1000000));
+  report.code = CodeForSignal(signal, info ? info->si_code : 0);
+  report.address = info ? reinterpret_cast<uint64_t>(info->si_addr) : 0;
+  report.thread_id = static_cast<uint32_t>(syscall(SYS_gettid));
+  report.process_id = static_cast<uint32_t>(getpid());
+  report.architecture = kArchitecture;
+  report.game_version = kGameVersion;
+  report.build_config = g_build_config[0] ? g_build_config : BuildConfigurationName();
+  report.session_id = g_session_id[0] ? g_session_id : nullptr;
+  report.renderer = g_renderer[0] ? g_renderer : "Vulkan";
+  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
+  const char* transition = GlobalLifecycle().last_transition();
+  if (transition && transition[0] != '\0') {
+    report.last_transition = transition;
+  }
+  report.uptime_ms = g_process_start_ms != 0 ? MonotonicMs() - g_process_start_ms : 0;
+#if defined(__x86_64__)
+  if (const auto* user = static_cast<const ucontext_t*>(context); user != nullptr) {
+    const auto& registers = user->uc_mcontext.gregs;
+    report.has_context = true;
+    report.instruction_pointer = uint64_t(registers[REG_RIP]);
+    report.stack_pointer = uint64_t(registers[REG_RSP]);
+    report.frame_pointer = uint64_t(registers[REG_RBP]);
+    if (signal == SIGSEGV && info != nullptr) {
+      const uint64_t error = uint64_t(registers[REG_ERR]);
+      report.parameter_count = 2;
+      report.parameters[0] = (error & 0x10) != 0 ? 8 : ((error & 0x2) != 0 ? 1 : 0);
+      report.parameters[1] = reinterpret_cast<uint64_t>(info->si_addr);
+    }
+    report.address = report.instruction_pointer;
+  }
+#else
+  (void)context;
+#endif
+  if (const CrashGuestContextProvider provider = g_guest_provider.load(std::memory_order_acquire);
+      provider != nullptr) {
+    const uint64_t fault_addr = (report.parameter_count >= 2) ? report.parameters[1] : report.address;
+    provider(report.instruction_pointer, fault_addr, &report.guest);
+  }
+  report.event_count = static_cast<uint32_t>(
+      GlobalDiagnosticHistory().Snapshot(report.events, kCrashReportMaxEvents));
+}
+
+void WritePosixReport(int signal, const siginfo_t* info, const void* context) {
+  g_report = CrashReport{};
+  FillPosixReport(g_report, signal, info, context);
+  const size_t length = FormatCrashReport(g_report, g_report_buffer, sizeof(g_report_buffer));
+  const int file = open(g_log_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (length == 0 || file < 0) {
+    return;
+  }
+  size_t offset = 0;
+  while (offset < length) {
+    const ssize_t written = write(file, g_report_buffer + offset, length - offset);
+    if (written <= 0) {
+      break;
+    }
+    offset += size_t(written);
+  }
+  fsync(file);
+  close(file);
+}
+
+void HandleFatalSignal(int signal, siginfo_t* info, void* context) {
+  if (crash_detail::EnterCrashWrite() && g_log_path[0] != '\0') {
+    WritePosixReport(signal, info, context);
+  }
+  sigset_t unblock;
+  sigemptyset(&unblock);
+  sigaddset(&unblock, signal);
+  sigprocmask(SIG_UNBLOCK, &unblock, nullptr);
+  raise(signal);
+  _exit(128 + (signal & 0x7F));
+}
+#endif
+
 void InstallCrashReporting(const char* utf8_log_file) {
 #if defined(_WIN32)
   CacheLogFile(utf8_log_file);
@@ -724,16 +871,32 @@ void InstallCrashReporting(const char* utf8_log_file) {
     SetUnhandledExceptionFilter(&HandleUnhandledException);
   }
 #else
-  (void)utf8_log_file;
+  CopyFixedText(g_log_path, sizeof(g_log_path), utf8_log_file);
+  if (g_log_path[0] == '\0') {
+    return;
+  }
+  if (g_process_start_ms == 0) {
+    g_process_start_ms = MonotonicMs();
+  }
+  if (__atomic_exchange_n(&g_filter_installed, 1, __ATOMIC_ACQ_REL) != 0) {
+    return;
+  }
+  stack_t stack{};
+  stack.ss_sp = g_signal_stack;
+  stack.ss_size = sizeof(g_signal_stack);
+  sigaltstack(&stack, nullptr);
+  struct sigaction action {};
+  action.sa_sigaction = &HandleFatalSignal;
+  action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+  sigemptyset(&action.sa_mask);
+  for (const int signal : kFatalSignals) {
+    sigaction(signal, &action, nullptr);
+  }
 #endif
 }
 
 bool CrashReportingInstalled() {
-#if defined(_WIN32)
   return g_filter_installed != 0;
-#else
-  return false;
-#endif
 }
 
 namespace crash_detail {

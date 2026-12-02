@@ -5,9 +5,10 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 64 patches are common, 26 are Windows only and
-13 are Linux only, so 90 apply on Windows and 77 apply on Linux. Patches 0005, 0052 and 0095 change the code generator and
-are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime and the GPU plugin.
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 88 patches are common, 34 are Windows only and
+24 are Linux only, so 122 apply on Windows and 112 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
+change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
+and the GPU plugin.
 
 | # | Platform | Purpose |
 |---|----------|---------|
@@ -144,6 +145,9 @@ are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change
 | 0150 | all | `XdbfWrapper` overflow-safe bounds validation on headers, entry/free tables, blocks, string tables, achievement tables, and `XSTC` default language |
 | 0151 | all | configurable local user display names (`local_player_1_name`..`4`) via `UserProfile::display_name`, keeping `UserProfile::profile_id` (`User`) unchanged for persistent save/profile paths |
 | 0152 | all | offline Xbox Live services: `XamUserCreateStatsEnumerator` initializes outputs and returns `X_ERROR_NOT_LOGGED_ON`; `XamShowMarketplaceUI` logs once, broadcasts `XN_SYS_UI(0)` and returns `X_ERROR_FUNCTION_FAILED`; `XamShowFriendsUI`, `XamShowGamerCardUIForXUID`, `XamUserGetMembershipTierFromXUID` and `XamUserGetOnlineCountryFromXUID` return clean offline results |
+| 0153 | linux | Linux counterpart of 0097: defines `rex::bit_scan_forward` inline in `include/rex/math.h` and removes the out-of-line definition in `src/core/math_gcc.cpp` |
+| 0154 | linux | Linux counterpart of 0100: indexes textures by base page (`textures_by_base_page_`) so `FindResolveCopyTargets` scans only textures on the resolve's page |
+| 0155 | linux | Vulkan counterpart of 0082 and 0101: skips `VulkanRenderTargetCache::PerformTransfersAndResolveClears` when `IsDrawStateMemoEnabled()` and there are no transfers or resolve clears, and reads/updates stencil tile bits in up to two contiguous runs |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

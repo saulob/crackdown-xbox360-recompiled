@@ -19,6 +19,10 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -383,6 +387,55 @@ void TestIntentionalExitHasNoBlock() {
   CHECK(iso.SafeCleanup());
 }
 
+#else
+
+void TestPosixFatalSignalSubprocess() {
+  std::printf("POSIX fatal signal writes async-signal-safe crash block and terminates without hanging\n");
+  auto iso = crackdown::test_isolation::IsolatedTempDir::Create(
+      "crackdown_posix_crash", crackdown::test_isolation::RepoRootFromSrcDir());
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path log = iso.ChildPath("posix_segv.log");
+  {
+    std::ofstream out(log, std::ios::binary);
+    out << "Launcher: starting session\n";
+  }
+
+  const pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    crackdown::SetCrashSessionContext("posix-test-session", "Test", "Vulkan");
+    crackdown::InstallCrashReporting(log.string().c_str());
+    volatile int* bad = reinterpret_cast<volatile int*>(static_cast<uintptr_t>(0x1234));
+    *bad = 42;
+    _exit(0);
+  }
+  if (pid > 0) {
+    int status = 0;
+    pid_t done = 0;
+    for (int ms = 0; ms < 3000; ms += 10) {
+      done = waitpid(pid, &status, WNOHANG);
+      if (done != 0) break;
+      usleep(10000);
+    }
+    if (done == 0) {
+      kill(pid, SIGKILL);
+      waitpid(pid, &status, 0);
+    }
+    CHECK(done == pid);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+    std::ifstream in(log, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(Has(text, "CRASH REPORT"));
+    CHECK(Has(text, "ACCESS_VIOLATION"));
+    CHECK(Has(text, "Instruction pointer: "));
+    CHECK(Has(text, "Stack pointer: "));
+    CHECK(Has(text, "posix-test-session"));
+    CHECK(!Has(text, "Minidump:"));
+  }
+  CHECK(iso.SafeCleanup());
+}
+
 #endif
 
 }  // namespace
@@ -417,6 +470,8 @@ int main() {
   TestRealAccessViolationBlock();
   TestIntentionalExitHasNoBlock();
   crackdown::ShutdownCrashDumpSupport();
+#else
+  TestPosixFatalSignalSubprocess();
 #endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

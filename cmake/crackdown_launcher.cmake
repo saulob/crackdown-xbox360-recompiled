@@ -9,7 +9,7 @@ set(CRACKDOWN_TRG_LAUNCHER_DIR "$ENV{CRACKDOWN_TRG_LAUNCHER_DIR}" CACHE PATH
 # submodule checkout must stay at the pinned revision.
 set(CRACKDOWN_TRG_LAUNCHER_REVISION "b384a28c712c9320eea8f9d50639dec49981b6c1")
 set(CRACKDOWN_TRG_LAUNCHER_PATCH_DIR "${_crackdown_launcher_root}/patches/trg-launcher")
-set(CRACKDOWN_TRG_LAUNCHER_PATCH_STAMP_VERSION 1)
+set(CRACKDOWN_TRG_LAUNCHER_PATCH_STAMP_VERSION 2)
 file(GLOB _trg_patch_names CONFIGURE_DEPENDS RELATIVE "${CRACKDOWN_TRG_LAUNCHER_PATCH_DIR}"
     "${CRACKDOWN_TRG_LAUNCHER_PATCH_DIR}/*.patch")
 list(SORT _trg_patch_names)
@@ -82,7 +82,9 @@ function(crackdown_prepare_patched_trg_launcher source_dir output_dir require_pi
     message(STATUS "TRG Launcher: preparing patched copy in ${output_dir}")
     file(REMOVE_RECURSE "${output_dir}")
     file(MAKE_DIRECTORY "${output_dir}")
-    file(COPY "${source_dir}/" DESTINATION "${output_dir}" PATTERN ".git" EXCLUDE)
+    file(COPY "${source_dir}/" DESTINATION "${output_dir}"
+         FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
+         PATTERN ".git" EXCLUDE)
 
     get_filename_component(_ceiling "${output_dir}" DIRECTORY)
     foreach(_patch_name IN LISTS _trg_patch_names)

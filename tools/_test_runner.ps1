@@ -479,6 +479,19 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
         '0134-d3d12-per-draw-vertex-buffer-residency.windows.patch',
         '0136-d3d12-streamed-dynamic-pages.windows.patch'
     )
+    $requiredLinux = @(
+        '0124-posix-wait-multiple-event-driven.linux.patch',
+        '0128-posix-private-guest-memory-unlink.linux.patch',
+        '0137-vulkan-per-draw-vertex-buffer-residency.linux.patch',
+        '0138-vulkan-streamed-dynamic-pages.linux.patch',
+        '0139-vulkan-unchanged-constant-writes.linux.patch',
+        '0140-vulkan-float-constant-runs.linux.patch',
+        '0141-vulkan-index-buffer-binding-memo.linux.patch',
+        '0142-gpu-plugin-thinlto.linux.patch',
+        '0153-inline-bit-scan-forward.linux.patch',
+        '0154-texture-cache-resolve-target-index.linux.patch',
+        '0155-vulkan-draw-state-memo.linux.patch'
+    )
     $checks = 0
     $failures = 0
     try {
@@ -498,6 +511,11 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
             $checks += 2
             if ($winNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Windows patch $name") }
             if ($linNames -contains $name) { $failures++; $lines.Add("FAIL: Windows-only patch leaked into Linux series: $name") }
+        }
+        foreach ($name in $requiredLinux) {
+            $checks += 2
+            if ($linNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Linux patch $name") }
+            if ($winNames -contains $name) { $failures++; $lines.Add("FAIL: Linux-only patch leaked into Windows series: $name") }
         }
         $layout = Get-RexglueLayout $RepoRoot $RuntimeConfig
         $checks++

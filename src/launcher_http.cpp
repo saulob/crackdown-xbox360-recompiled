@@ -1,5 +1,7 @@
 #include "launcher_http.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +15,10 @@
 #endif
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace crackdown {
@@ -137,22 +143,31 @@ HttpResponse HttpPost(const std::string& url, const std::string& body,
                       std::string* error) {
   HttpResponse response;
   if (error) error->clear();
-  // Only plain web addresses reach the shell (no quotes or other specials).
+  if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) {
+    if (error) *error = "Not a valid web address.";
+    return response;
+  }
   for (char c : url) {
-    if (c == '\'' || c == '"' || c == '\\' || c == '`' || c == '$' || (unsigned char)c < 0x21) {
+    if ((unsigned char)c < 0x21 || c == 0x7F) {
       if (error) *error = "Not a valid web address.";
       return response;
     }
   }
 
   std::error_code ec;
-  const std::filesystem::path dir = std::filesystem::temp_directory_path(ec) /
-                                    ("crackdown_report_" + std::to_string(std::rand()));
+  const std::filesystem::path tmp_base = std::filesystem::temp_directory_path(ec);
   if (ec) {
     if (error) *error = "Could not open a temporary file.";
     return response;
   }
-  std::filesystem::create_directories(dir, ec);
+  std::string tmpl = (tmp_base / "crackdown_report_XXXXXX").string();
+  char* created = mkdtemp(tmpl.data());
+  if (!created) {
+    if (error) *error = "Could not open a temporary file.";
+    return response;
+  }
+  chmod(created, 0700);
+  const std::filesystem::path dir(created);
   const std::filesystem::path body_file = dir / "body.bin";
   const std::filesystem::path resp_file = dir / "resp.bin";
 
@@ -170,6 +185,7 @@ HttpResponse HttpPost(const std::string& url, const std::string& body,
       if (error) *error = "Could not write the request.";
       return response;
     }
+    chmod(body_file.string().c_str(), 0600);
     const bool wrote = body.empty() || std::fwrite(body.data(), 1, body.size(), f) == body.size();
     std::fclose(f);
     if (!wrote) {
@@ -179,30 +195,82 @@ HttpResponse HttpPost(const std::string& url, const std::string& body,
     }
   }
 
-  std::string command = "curl -sS --max-time ";
-  command += std::to_string(timeout_ms / 1000 + 1);
-  command += " -o '" + resp_file.string() + "' -w '%{http_code}' -X POST";
-  if (!HasContentType(headers)) command += " -H 'Content-Type: application/json'";
+  const int timeout_sec = std::max(1, (timeout_ms + 999) / 1000);
+  const std::string timeout_str = std::to_string(timeout_sec);
+  std::vector<std::string> args = {
+      "curl",
+      "-sS",
+      "--proto",
+      "=https,http",
+      "--max-redirs",
+      "0",
+      "--connect-timeout",
+      timeout_str,
+      "--max-time",
+      timeout_str,
+      "-o",
+      resp_file.string(),
+      "-w",
+      "%{http_code}",
+      "-X",
+      "POST",
+  };
+  if (!HasContentType(headers)) {
+    args.push_back("-H");
+    args.push_back("Content-Type: application/json");
+  }
   for (const auto& header : headers) {
     const std::string field = header.first + ": " + header.second;
     bool safe = true;
     for (char c : field) {
-      if (c == '\'' || c == '\n' || c == '\r' || (unsigned char)c < 0x20) safe = false;
+      if (c == '\n' || c == '\r' || (unsigned char)c < 0x20) safe = false;
     }
-    if (safe) command += " -H '" + field + "'";
+    if (safe) {
+      args.push_back("-H");
+      args.push_back(field);
+    }
   }
-  command += " --data-binary @'" + body_file.string() + "' '" + url + "'";
+  args.push_back("--data-binary");
+  args.push_back("@" + body_file.string());
+  args.push_back("--");
+  args.push_back(url);
 
-  FILE* p = popen(command.c_str(), "r");
-  if (!p) {
+  int pipefd[2]{-1, -1};
+  if (pipe(pipefd) != 0) {
     cleanup();
-    if (error) *error = "curl is needed to send the report. Install it with your package manager.";
+    if (error) *error = "Could not start the request.";
     return response;
   }
+  const pid_t pid = fork();
+  if (pid < 0) {
+    close(pipefd[0]);
+    close(pipefd[1]);
+    cleanup();
+    if (error) *error = "Could not start the request.";
+    return response;
+  }
+  if (pid == 0) {
+    close(pipefd[0]);
+    dup2(pipefd[1], STDOUT_FILENO);
+    close(pipefd[1]);
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execvp("curl", argv.data());
+    _exit(127);
+  }
+  close(pipefd[1]);
   std::string status_text;
   char buf[256];
-  for (size_t n; (n = std::fread(buf, 1, sizeof(buf), p)) > 0;) status_text.append(buf, n);
-  const int status = pclose(p);
+  for (ssize_t n; (n = read(pipefd[0], buf, sizeof(buf))) > 0;) {
+    status_text.append(buf, size_t(n));
+  }
+  close(pipefd[0]);
+  int wstatus = 0;
+  while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {}
+  const bool exec_missing = WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 127;
+  const int status = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1;
   response.status = std::atoi(status_text.c_str());
 
   if (status == 0 && response.status != 0) {
@@ -216,7 +284,8 @@ HttpResponse HttpPost(const std::string& url, const std::string& body,
       std::fclose(r);
     }
   } else if (error) {
-    *error = "Could not reach the server. Check your internet connection and try again.";
+    *error = exec_missing ? "curl is needed to send the report. Install it with your package manager."
+                          : "Could not reach the server. Check your internet connection and try again.";
   }
   cleanup();
   return response;

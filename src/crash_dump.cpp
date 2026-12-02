@@ -23,6 +23,7 @@ namespace {
 
 std::atomic<bool> g_dbghelp_lock{false};
 
+#if defined(_WIN32)
 const char* BaseName(const char* path) {
   if (!path) {
     return "";
@@ -35,6 +36,7 @@ const char* BaseName(const char* path) {
   }
   return name;
 }
+#endif
 
 #if defined(_WIN32)
 

@@ -218,8 +218,8 @@ void ImGuiGamepad::Update(ImGuiIO& io, bool focused, bool minimized) {
   std::array<bool, std::size(kButtons)> down{};
   std::array<float, std::size(kSticks)> amount{};
 
-  bool xinput_connected = false;
 #if defined(_WIN32)
+  bool xinput_connected = false;
   if (xinput_available_) {
     const XInputGetStateFn get_state = LoadXInputOnce();
     const double now_sec = double(poll_start) / double(kLauncherNsPerSecond);

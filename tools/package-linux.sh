@@ -98,6 +98,7 @@ for d in assets cmake config src tests generated packaging patches third_party/t
   mkdir -p "$WORK/$d"
   rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
 done
+chmod -R a-x,a+X "$WORK/third_party/trg-launcher"
 
 echo "== ReXGlue SDK $SDK_VERSION (linux-amd64)"
 SDK="$WORK/tools/rexglue/linux-amd64"
@@ -190,7 +191,7 @@ while IFS= read -r -d '' item; do
     default.xex | default.xexp | gamestrings_dlc.str | crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* | title_update | dlc-install-temp | game | game-install-temp | game-install-backup | user_data | cache | logs | settings.toml | 4d5307dc | \
       '$systemupdate') problem "forbidden name: $rel" ;;
     *.xex | *.xexp | *.str | *.header | *.iso | *.dvd | *.dff | *.xwb | *.xzp | *.bik | *.tpk | *.spk | *.log | *.dmp | *.pdb | *.xsh | *.xpso | \
-      *.bak | *.tmp | *.sav | *.invalid | settings.toml.*) problem "forbidden file type: $rel" ;;
+      *.bak | *.tmp | *.sav | *.invalid | settings.toml.* | bug_reports* | *.receipt* | *private_receipt* | *debug_saulo* | *pipeline_cache*) problem "forbidden file type: $rel" ;;
   esac
   case "${base,,}" in
     *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc or Vulkan layer file: $rel" ;;
@@ -240,16 +241,30 @@ for f in crackdown librexruntime.so librexgpu-xenos.so; do
   if readelf -d "$APPDIR/usr/bin/$f" | grep -i renderdoc >/dev/null; then problem "$f links RenderDoc"; fi
 done
 readelf -d "$APPDIR/usr/bin/crackdown" | grep -q 'R.*PATH.*\[\$ORIGIN\]' || problem "crackdown's RPATH is not \$ORIGIN"
+for f in librexruntime.so librexgpu-xenos.so; do
+  readelf -d "$APPDIR/usr/bin/$f" | grep -q 'R.*PATH.*\[\$ORIGIN' || problem "$f lacks a relative \$ORIGIN RPATH/RUNPATH"
+  if readelf -d "$APPDIR/usr/bin/$f" | grep -qE 'R.*PATH.*\[/'; then problem "$f carries an absolute RPATH/RUNPATH"; fi
+done
 missing="$(ldd "$APPDIR/usr/bin/crackdown" | grep 'not found' || true)"
 [ -z "$missing" ] || problem "unresolved libraries in crackdown: $missing"
 [ "$problems" = 0 ] || fail "the AppDir holds files that must not be released"
 echo "  clean"
-for f in usr/bin/crackdown usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
-  glibc="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
-  echo "  $f needs $glibc"
-  [ "$(printf '%s\n' "${glibc#GLIBC_}" "$MAX_GLIBC" | sort -V | tail -1)" = "$MAX_GLIBC" ] ||
-    fail "$f needs $glibc, above the glibc $MAX_GLIBC baseline"
-done
+  for f in usr/bin/crackdown usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
+    glibc="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
+    glibcxx="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'GLIBCXX_[0-9.]+' | sort -Vu | tail -1 || true)"
+    cxxabi="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'CXXABI_[0-9.]+' | sort -Vu | tail -1 || true)"
+    echo "  $f needs ${glibc:-none} ${glibcxx:+$glibcxx }${cxxabi:+$cxxabi}"
+    [ -z "$glibc" ] || [ "$(printf '%s\n' "${glibc#GLIBC_}" "$MAX_GLIBC" | sort -V | tail -1)" = "$MAX_GLIBC" ] ||
+      fail "$f needs $glibc, above the glibc $MAX_GLIBC baseline"
+  done
+  provided_cxx="$(readelf --version-info -W "$APPDIR/usr/lib/libstdc++.so.6" "$APPDIR/usr/lib/libgcc_s.so.1" | grep -oE '(GLIBCXX|CXXABI)_[0-9.]+' | sort -u)"
+  for f in usr/bin/crackdown usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so; do
+    while IFS= read -r ver; do
+      [ -z "$ver" ] && continue
+      echo "$provided_cxx" | grep -qxF "$ver" ||
+        fail "$f requires $ver, which is not provided by bundled usr/lib/libstdc++.so.6 or libgcc_s.so.1"
+    done < <(readelf --dyn-syms -W "$APPDIR/$f" | awk '$7 == "UND"' | grep -oE '(GLIBCXX|CXXABI)_[0-9.]+' | sort -u)
+  done
 
 echo "== AppImage"
 TOOLS="$WORK/tools/appimage"
@@ -266,6 +281,13 @@ rm -f "$OUT"
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT" >/dev/null
 chmod 755 "$OUT"
 bash "$ROOT/tools/build-appimage-runtime.sh" --check "$OUT"
+bash "$ROOT/tools/build-appimage-runtime.sh" --check-image "$OUT"
+VERIFY="$(mktemp -d)"
+trap 'rm -rf "$VERIFY"' EXIT
+cp "$OUT" "$VERIFY/verify.AppImage"
+(cd "$VERIFY" && ./verify.AppImage --appimage-extract >/dev/null)
+bash "$PATCHED" --check "$SDK" --staged "$VERIFY/squashfs-root/usr/bin" ||
+  fail "the extracted AppImage does not hold the patched ReXGlue libraries"
 (cd "$OUT_DIR" && sha256sum "$NAME.AppImage" > "$NAME.sha256")
 
 echo

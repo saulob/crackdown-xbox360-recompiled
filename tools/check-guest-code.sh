@@ -24,11 +24,11 @@ sha_upper() { sha256sum "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
 [ -f "$ROOT/$OUTPUT/sources.cmake" ] || stale "$OUTPUT is missing"
 [ -f "$STAMP" ] || stale "no successful codegen record"
 
-# The codegen tool: stock, or built from the patches that touch src/codegen (the Windows patch set).
+# The codegen tool: stock, or built from the patches that touch src/codegen or resources/templates/codegen (Windows patch set).
 codegen_patches=()
 for patch in $(ls "$PATCH_DIR"/*.patch | LC_ALL=C sort); do
   case "$patch" in *.linux.patch) continue ;; esac
-  grep -q '^diff --git a/src/codegen/' "$patch" && codegen_patches+=("$patch")
+  grep -qE '^diff --git a/(src/codegen/|resources/templates/codegen/)' "$patch" && codegen_patches+=("$patch")
 done
 tool=stock
 if [ "${#codegen_patches[@]}" -gt 0 ]; then
