@@ -332,19 +332,19 @@ void TestUnsafePathRefusalAndIsolation() {
   CHECK(ValidateIsolatedTestRoot(dir / "nonexistent", repo_root, /*require_canonical=*/true).canonical_failed);
 
   // 2. Failed fixture creation (unsafe base or non-directory base) fails closed; ChildPath & SafeCleanup refuse.
-  auto rejected_repo = IsolatedTempDir::Create("bad", repo_root, false, repo_root);
+  auto rejected_repo = IsolatedTempDir::Create("bad", repo_root, repo_root);
   CHECK(!rejected_repo.ok());
   CHECK(rejected_repo.ChildPath("logs").empty());
   CHECK(!rejected_repo.SafeCleanup(repo_root));
 
-  const auto rejected_repo_logs = IsolatedTempDir::Create("bad", repo_root, false, repo_root / "logs");
+  const auto rejected_repo_logs = IsolatedTempDir::Create("bad", repo_root, repo_root / "logs");
   CHECK(!rejected_repo_logs.ok());
   CHECK(rejected_repo_logs.ChildPath("crackdown_001.log").empty());
 
   const std::filesystem::path file_not_dir = iso.ChildPath("regular_file.txt");
   CHECK(!file_not_dir.empty());
   WriteFile(file_not_dir, "not a dir");
-  const auto rejected_file_base = IsolatedTempDir::Create("bad", repo_root, false, file_not_dir);
+  const auto rejected_file_base = IsolatedTempDir::Create("bad", repo_root, file_not_dir);
   CHECK(!rejected_file_base.ok());
   CHECK(rejected_file_base.ChildPath("x.log").empty());
 
@@ -386,6 +386,8 @@ void TestUnsafePathRefusalAndIsolation() {
   const auto claude_res = crackdown::EnforceLogRetention(claude_dir, {});
   CHECK(claude_res.rejected_unsafe_dir && claude_res.removed_files == 0);
 
+  std::filesystem::remove_all(fake_repo / ".git", mk_ec);
+  CHECK(!mk_ec);
   CHECK(iso.SafeCleanup(repo_root));
 }
 

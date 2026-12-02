@@ -58,6 +58,7 @@
 #include "mouse_look.h"
 #include "orb_map.h"
 #include "platform.h"
+#include "present_effect_compat.h"
 #include "privacy.h"
 #include "session_log.h"
 #include "settings.h"
@@ -116,6 +117,7 @@ class CrackdownApp : public rex::ReXApp {
     crackdown::ConsumeParentSessionFromEnvironment();
     RestoreHeldPathFlags(paths);
     shipped_config_ = paths.config_path;
+    crackdown::InstallPresentEffectCompatibility();
     if (const auto inherited = crackdown::TakeInheritedSessionLog()) {
       rex::cvar::SetFlagFromCommandLine("log_file", crackdown::Utf8(*inherited));
       crackdown::InstallCrashReports();
@@ -336,6 +338,11 @@ class CrackdownApp : public rex::ReXApp {
                             {game_data_root(), user_data_root(), crackdown::PlayerSettingsPath(user_data_root()),
                              LogsDir(user_data_root()), startup_.user_data.outcome, SaveSwitchError()},
                             game_settings_, {runtime(), immediate_drawer(), &achievements()}, std::move(callbacks));
+  }
+
+  void OnPostLaunchModule(rex::system::XThread*) override {
+    REXLOG_INFO("Gameplay: guest main thread starting");
+    rex::FlushLogging();
   }
 
   // F7 toggles the overlay owned here; ReXApp's own list has no B, X or controller handling.

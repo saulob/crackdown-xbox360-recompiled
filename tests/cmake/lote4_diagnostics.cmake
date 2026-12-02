@@ -15,5 +15,6 @@ endif()
 
 crackdown_add_test(lote4_retention_tests SOURCES
     lote4_retention_tests.cpp
+    ../src/log_path.cpp
     ../src/log_retention.cpp
 )

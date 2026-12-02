@@ -48,6 +48,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "SDL video driver:",
     "Windows crash reporting enabled for current log.",
     "Execution complete",
+    "Gameplay: guest main thread starting",
     "Window closing",
     "Title terminated",
 };

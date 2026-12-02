@@ -1,0 +1,1 @@
+crackdown_add_test(test_isolation_tests SOURCES test_isolation_tests.cpp)

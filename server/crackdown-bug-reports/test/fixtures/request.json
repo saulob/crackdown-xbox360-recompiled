@@ -1,0 +1,12 @@
+{
+  "description": "The game froze on the title screen after loading my save.",
+  "launcher_version": "0.0.1",
+  "game_build": "Xbox 360 (4D5307DC) - Title Update 6",
+  "title_id": "4D5307DC",
+  "media_id": "1A2B3C4D",
+  "runtime": "ReXGlue 0.10.0 / 1A913E83236B",
+  "operating_system": "Windows 11 (build 26200)",
+  "log_file": "crackdown_20261127-202020-p7777-face.log",
+  "log_clipped": "no",
+  "log_text": "Launcher: starting the game\nRuntime: guest thread 'guest' created\nRender: D3D12 device created\nLauncher: crash reported\n"
+}

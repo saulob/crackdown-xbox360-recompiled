@@ -1,6 +1,8 @@
 #include "log_path.h"
 
+#include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -16,9 +18,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <io.h>
+#include <share.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -46,26 +51,97 @@ uint16_t NextNonce() {
   return static_cast<uint16_t>((rng() ^ (seq * 2654435761u)) & 0xFFFFu);
 }
 
-bool TryCreateExclusiveFile(const std::filesystem::path& path) {
+enum class Reservation { kCreated, kExists, kFailed };
+
+Reservation TryCreateExclusiveFile(const std::filesystem::path& path) {
 #if defined(_WIN32)
   HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                          nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) {
-    return false;
+    return GetLastError() == ERROR_FILE_EXISTS ? Reservation::kExists : Reservation::kFailed;
   }
   CloseHandle(h);
-  return true;
+  return Reservation::kCreated;
 #else
-  const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+  const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666);
   if (fd < 0) {
-    return false;
+    return errno == EEXIST ? Reservation::kExists : Reservation::kFailed;
   }
   close(fd);
-  return true;
+  return Reservation::kCreated;
 #endif
 }
 
+std::string PathUtf8(const std::filesystem::path& path) {
+  const auto u8 = path.u8string();
+  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::filesystem::path SequencePath(const std::filesystem::path& folder, std::string_view name) {
+  return folder / ("." + std::string(name) + "-log-sequence");
+}
+
+struct Sequence {
+  explicit Sequence(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    file = _wfsopen(path.c_str(), L"a+b", _SH_DENYNO);
+    if (file) {
+      OVERLAPPED offset{};
+      locked = LockFileEx(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(file))),
+                          LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset) != 0;
+    }
+#else
+    file = std::fopen(path.c_str(), "a+b");
+    if (file) {
+      int result;
+      do {
+        result = flock(fileno(file), LOCK_EX);
+      } while (result != 0 && errno == EINTR);
+      locked = result == 0;
+    }
+#endif
+  }
+
+  ~Sequence() {
+    if (file) std::fclose(file);
+  }
+
+  FILE* file = nullptr;
+  bool locked = false;
+};
+
+unsigned ReadSequence(FILE* file, unsigned* first = nullptr) {
+  std::rewind(file);
+  unsigned last = 0;
+  char line[32];
+  while (std::fgets(line, sizeof(line), file)) {
+    const std::string_view record(line);
+    if (!record.ends_with('\n')) break;
+    const unsigned number = NumberedLogSequence(record.substr(0, record.size() - 1));
+    if (first && !*first) *first = number;
+    last = std::max(last, number);
+  }
+  return last;
+}
+
 }  // namespace
+
+unsigned NumberedLogSequence(std::string_view digits) {
+  if (digits.empty() || digits.size() > 9) return 0;
+  unsigned number = 0;
+  const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+  return result.ec == std::errc{} && result.ptr == digits.data() + digits.size() ? number : 0;
+}
+
+unsigned FirstAllocatedLogNumber(const std::filesystem::path& folder, std::string_view name) {
+  const auto path = SequencePath(folder, name);
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec))) return 0;
+  Sequence sequence(path);
+  unsigned first = 0;
+  if (sequence.locked) ReadSequence(sequence.file, &first);
+  return first;
+}
 
 std::string GenerateSessionId() {
   const std::time_t now = std::time(nullptr);
@@ -90,17 +166,36 @@ std::filesystem::path CreateSessionLogFile(const std::filesystem::path& folder, 
   if (!std::filesystem::is_directory(folder, ec)) {
     return {};
   }
-  const std::string base_id = GenerateSessionId();
+  Sequence sequence(SequencePath(folder, name));
+  if (!sequence.locked) return {};
+
   const std::string prefix = std::string(name) + "_";
-  for (int attempt = 0; attempt < 64; ++attempt) {
-    const std::string id = attempt == 0 ? base_id : (base_id + "_" + std::to_string(attempt + 1));
-    const std::filesystem::path candidate = folder / (prefix + id + ".log");
-    if (TryCreateExclusiveFile(candidate)) {
-      if (out_session_id) {
-        *out_session_id = id;
-      }
-      return candidate;
+  unsigned last = ReadSequence(sequence.file);
+  for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string file = PathUtf8(it->path().filename());
+    if (!file.starts_with(prefix) || (!file.ends_with(".log") && !file.ends_with(".dmp") &&
+                                     !file.ends_with(".log.discard"))) {
+      continue;
     }
+    const std::string_view suffix = std::string_view(file).substr(prefix.size());
+    last = std::max(last, NumberedLogSequence(suffix.substr(0, suffix.find_first_of("._"))));
+  }
+  if (ec) return {};
+
+  for (unsigned number = last + 1, tries = 0; tries < 1000 && number < 1'000'000'000; ++number, ++tries) {
+    char suffix[16];
+    std::snprintf(suffix, sizeof(suffix), "%03u.log", number);
+    const auto candidate = folder / (prefix + suffix);
+    const Reservation reservation = TryCreateExclusiveFile(candidate);
+    if (reservation == Reservation::kExists) continue;
+    if (reservation == Reservation::kFailed) return {};
+    // Keep the high-water mark even when a minimal session discards its log.
+    if (std::fseek(sequence.file, 0, SEEK_END) != 0 ||
+        std::fprintf(sequence.file, "\n%u\n", number) < 0 || std::fflush(sequence.file) != 0) {
+      return {};
+    }
+    if (out_session_id) *out_session_id = GenerateSessionId();
+    return candidate;
   }
   return {};
 }

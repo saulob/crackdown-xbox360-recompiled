@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -16,10 +17,17 @@ struct BugReportFacts {
   std::string libraries;
 };
 
+enum class LogRole { kCurrentLauncher, kCurrentGameplay, kLastGameplay, kGameplay, kLauncher };
+inline constexpr size_t kMostBugReportLogs = 5;
+
 struct BugReportLogEntry {
   std::filesystem::path path;
   std::string name;
   uint64_t bytes = 0;
+  std::time_t written = 0;
+  LogRole role = LogRole::kLauncher;
+  bool crashed = false;
+  bool diagnostic = false;
 };
 
 // Strips local filesystem prefixes, Windows/Linux user home folders, and user-supplied roots.
@@ -27,7 +35,12 @@ std::string SanitizeBugReportText(std::string_view input,
                                   const std::vector<std::filesystem::path>& local_roots = {});
 
 // Lists session and crash logs in `logs_dir`, newest first.
-std::vector<BugReportLogEntry> DiscoverBugReportLogs(const std::filesystem::path& logs_dir, size_t limit = 16);
+std::vector<BugReportLogEntry> DiscoverBugReportLogs(const std::filesystem::path& logs_dir, const std::filesystem::path& active = {}, size_t limit = kMostBugReportLogs);
+
+size_t DefaultBugReportLog(const std::vector<BugReportLogEntry>& logs);
+const char* LogRoleText(LogRole role);
+std::string LogDateText(std::time_t written);
+std::string LogSizeText(uintmax_t bytes);
 
 // Reads up to `max_bytes` from the tail of `log_path` and sanitizes it.
 std::string ReadSanitizedLogTail(const std::filesystem::path& log_path,

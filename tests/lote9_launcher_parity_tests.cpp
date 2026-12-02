@@ -62,6 +62,8 @@ void TestLocalizationEnAndPtBr() {
   CHECK(std::string(crackdown::Tr("Bug Report")) == "Reportar Bug");
   CHECK(std::string(crackdown::Tr("Sponsor on GitHub")) == "Apoiar no GitHub");
   CHECK(std::string(crackdown::Tr("Open user folder")) == "Abrir pasta do usu\xC3\xA1rio");
+  CHECK(std::string(crackdown::Tr("Current session \xC2\xB7 Launcher + gameplay")) ==
+        "Sess\xC3\xA3o atual \xC2\xB7 Launcher + jogo");
   CHECK(std::string(crackdown::Tr("Untranslated sentinel string")) == "Untranslated sentinel string");
 
   crackdown::SetLauncherLanguage("en");
@@ -74,16 +76,76 @@ void TestBugReportSanitizationAndDiscovery() {
   const std::filesystem::path fake_repo = temp.path() / "repo_root";
   std::filesystem::create_directories(logs_dir);
 
-  const std::filesystem::path log1 = logs_dir / "session-001.log";
+  const std::filesystem::path log1 = logs_dir / "crackdown_001.log";
   check::WriteText(log1,
                    "Start from " + fake_repo.string() + "\\crackdown.exe\n"
                    "User profile C:\\Users\\Alice\\Documents\\save.bin\n"
                    "Linux home /home/alice/.config/crackdown\n"
                    "Error: test diagnostic line\n");
 
-  const std::vector<crackdown::BugReportLogEntry> found = crackdown::DiscoverBugReportLogs(logs_dir);
-  CHECK(found.size() == 1);
-  CHECK(found[0].name == "session-001.log");
+  const auto active = logs_dir / "crackdown_20261127-201530-p1234-a1b2.log";
+  const auto supplied_launcher = logs_dir / "crackdown_20261201-152834-p28100-3039.log";
+  constexpr std::string_view launcher_only =
+      "Runtime initialized\n"
+      "Internal render resolution: 1920x1080\n"
+      "Launcher shown after the runtime\n"
+      "Launcher startup: window revealed after first presented frame\n"
+      "Launcher perf\n"
+      "Window closing, hard-exiting process\n";
+  check::WriteText(active, launcher_only);
+  check::WriteText(supplied_launcher, launcher_only);
+  std::filesystem::last_write_time(supplied_launcher, std::filesystem::last_write_time(log1) + std::chrono::seconds(30));
+  const auto launcher_logs = crackdown::DiscoverBugReportLogs(logs_dir, active);
+  CHECK(launcher_logs.size() == 3);
+  if (launcher_logs.size() == 3) {
+    CHECK(launcher_logs[0].role == crackdown::LogRole::kCurrentLauncher);
+    CHECK(launcher_logs[1].path == supplied_launcher);
+    CHECK(launcher_logs[1].role == crackdown::LogRole::kLauncher);
+    CHECK(launcher_logs[2].role == crackdown::LogRole::kLauncher);
+    CHECK(crackdown::DefaultBugReportLog(launcher_logs) == 1);
+  }
+
+  const auto older_played = logs_dir / "crackdown_001_old_play_check.log";
+  (void)older_played;
+  check::WriteText(log1,
+                   "Start from " + fake_repo.string() + "\\crackdown.exe\n"
+                   "User profile C:\\Users\\Alice\\Documents\\save.bin\n"
+                   "Linux home /home/alice/.config/crackdown\n"
+                   "Gameplay: guest main thread starting\n"
+                   "Error: test diagnostic line\n");
+  const auto played = logs_dir / "crackdown_002.log";
+  check::WriteText(played, std::string(launcher_only) + std::string(150000, 'x') +
+                              "\nGameplay: guest main thread starting\n" + std::string(150000, 'x'));
+
+  std::filesystem::last_write_time(played, std::filesystem::last_write_time(supplied_launcher) + std::chrono::minutes(1));
+  const auto found = crackdown::DiscoverBugReportLogs(logs_dir, active);
+  CHECK(found.size() == 4);
+  if (found.size() != 4) return;
+  CHECK(found[0].role == crackdown::LogRole::kCurrentLauncher);
+  const auto& chosen = found[crackdown::DefaultBugReportLog(found)];
+  CHECK(chosen.path == played);
+  CHECK(chosen.role == crackdown::LogRole::kLastGameplay);
+  CHECK(chosen.bytes == std::filesystem::file_size(played));
+  CHECK(chosen.written > 0);
+  const auto older_entry = std::ranges::find(found, log1, &crackdown::BugReportLogEntry::path);
+  CHECK(older_entry != found.end() && older_entry->role == crackdown::LogRole::kGameplay);
+  const auto supplied_entry = std::ranges::find(found, supplied_launcher, &crackdown::BugReportLogEntry::path);
+  CHECK(supplied_entry != found.end() && supplied_entry->role == crackdown::LogRole::kLauncher);
+  for (int i = 3; i < 9; ++i) {
+    check::WriteText(logs_dir / ("crackdown_00" + std::to_string(i) + ".log"), "Launcher shown\n");
+  }
+  CHECK(crackdown::DiscoverBugReportLogs(logs_dir, active).size() == crackdown::kMostBugReportLogs);
+
+  const auto latest_gameplay = crackdown::DiscoverBugReportLogs(logs_dir, active);
+  CHECK(latest_gameplay[crackdown::DefaultBugReportLog(latest_gameplay)].path == played);
+  check::WriteText(active, "Launcher shown after the runtime\nGameplay: guest main thread starting\n");
+  const auto mixed = crackdown::DiscoverBugReportLogs(logs_dir, active);
+  CHECK(mixed.front().role == crackdown::LogRole::kCurrentGameplay);
+  CHECK(crackdown::DefaultBugReportLog(mixed) == 0);
+  check::WriteText(logs_dir / "crackdown_009.log", "Runtime initialized\nSTARTUP FAILURE\n");
+  const auto crashed = crackdown::DiscoverBugReportLogs(logs_dir, active, 12);
+  const auto crash = std::ranges::find(crashed, "crackdown_009.log", &crackdown::BugReportLogEntry::name);
+  CHECK(crash != crashed.end() && crash->crashed && crash->role == crackdown::LogRole::kLauncher);
 
   const std::string sanitized = crackdown::ReadSanitizedLogTail(log1, {fake_repo});
   CHECK(sanitized.find(fake_repo.string()) == std::string::npos);
@@ -95,10 +157,10 @@ void TestBugReportSanitizationAndDiscovery() {
   CHECK(sanitized.find("Error: test diagnostic line") != std::string::npos);
 
   const crackdown::BugReportFacts facts{"0.6.2", "Release", "TU6", "Windows", "ReXGlue SDK 0.10.0"};
-  const std::string md = crackdown::FormatBugReportMarkdown(facts, found[0].name, sanitized);
+  const std::string md = crackdown::FormatBugReportMarkdown(facts, log1.filename().string(), sanitized);
   CHECK(md.find("## Environment") != std::string::npos);
   CHECK(md.find("0.6.2 (Release)") != std::string::npos);
-  CHECK(md.find("session-001.log") != std::string::npos);
+  CHECK(md.find("crackdown_001.log") != std::string::npos);
   CHECK(md.find("## Sanitized Log Excerpt") != std::string::npos);
 }
 

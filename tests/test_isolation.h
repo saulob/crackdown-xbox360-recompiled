@@ -28,7 +28,8 @@ namespace crackdown::test_isolation {
 inline constexpr int kBlockedExitCode = 78;
 
 inline std::string NormalizeForPrefixCompare(const std::filesystem::path& p) {
-  std::string s = p.lexically_normal().generic_string();
+  const std::u8string u8 = p.lexically_normal().generic_u8string();
+  std::string s(u8.begin(), u8.end());
   while (s.size() > 1 && s.back() == '/') {
 #if defined(_WIN32)
     if (s.size() == 3 && s[1] == ':') {
@@ -62,7 +63,7 @@ inline bool IsSameOrChildPath(const std::filesystem::path& candidate,
 
 inline bool HasForbiddenSegment(const std::filesystem::path& p) {
   for (const auto& part : p) {
-    const std::string s = part.string();
+    const std::string s = NormalizeForPrefixCompare(part);
     if (s == "." || s == ".." || s == ".git" || s == ".claude") {
       return true;
     }
@@ -166,8 +167,12 @@ inline RootValidation ValidateIsolatedTestRoot(const std::filesystem::path& cand
     if (!repo_root.empty()) {
       std::error_code repo_ec;
       const auto canon_repo = std::filesystem::canonical(repo_root, repo_ec);
-      const auto& cmp_repo = (!repo_ec && !canon_repo.empty()) ? canon_repo : repo_root;
-      if (IsSameOrChildPath(canon, cmp_repo) || IsSameOrChildPath(cmp_repo, canon)) {
+      if (repo_ec || canon_repo.empty()) {
+        r.canonical_failed = true;
+        r.reason = "could not resolve repository root";
+        return r;
+      }
+      if (IsSameOrChildPath(canon, canon_repo) || IsSameOrChildPath(canon_repo, canon)) {
         r.reason = "canonical path overlaps repository";
         return r;
       }
@@ -227,19 +232,27 @@ class IsolatedTempDir {
     if (!ok_ || root_.empty()) {
       return false;
     }
-    const auto check = ValidateIsolatedTestRoot(root_, repo_root, /*require_canonical=*/false);
-    if (!check.ok) {
+    const auto check = ValidateIsolatedTestRoot(root_, repo_root.empty() ? repo_root_ : repo_root, true);
+    if (!check.ok || NormalizeForPrefixCompare(check.verified_path) != NormalizeForPrefixCompare(root_) ||
+        NormalizeForPrefixCompare(check.verified_path.parent_path()) != NormalizeForPrefixCompare(parent_)) {
       return false;
     }
     std::error_code ec;
-    std::filesystem::remove_all(root_, ec);
+    for (std::filesystem::recursive_directory_iterator it(check.verified_path, ec), end;
+         !ec && it != end; it.increment(ec)) {
+      const auto& child = it->path();
+      if (HasForbiddenSegment(child) || IsLinkOrReparse(child)) return false;
+      const auto resolved = std::filesystem::canonical(child, ec);
+      if (ec || !IsSameOrChildPath(resolved, check.verified_path)) return false;
+    }
+    if (ec) return false;
+    std::filesystem::remove_all(check.verified_path, ec);
     ok_ = false;
     return !ec;
   }
 
   static IsolatedTempDir Create(std::string_view tag,
                                 const std::filesystem::path& repo_root = RepoRootFromSrcDir(),
-                                bool require_canonical = false,
                                 const std::filesystem::path& base_override = {}) {
     IsolatedTempDir out;
     std::error_code ec;
@@ -249,8 +262,15 @@ class IsolatedTempDir {
       out.error_ = "temp_directory_path unavailable";
       return out;
     }
-    const auto base_check = ValidateIsolatedTestRoot(base, repo_root, /*require_canonical=*/false);
+    const std::filesystem::path prefix(tag);
+    if (repo_root.empty() || prefix.empty() || prefix.has_root_path() || prefix.has_parent_path() ||
+        HasForbiddenSegment(prefix)) {
+      out.error_ = "missing repository root or invalid temporary directory tag";
+      return out;
+    }
+    const auto base_check = ValidateIsolatedTestRoot(base, repo_root, true);
     if (!base_check.ok) {
+      out.canonical_failed_ = base_check.canonical_failed;
       out.error_ = "base temp directory unsafe: " + base_check.reason;
       return out;
     }
@@ -266,23 +286,22 @@ class IsolatedTempDir {
         std::chrono::steady_clock::now().time_since_epoch().count() & 0xFFFFu);
     char suffix[64];
     std::snprintf(suffix, sizeof(suffix), "_p%lu_%u_%04llx", pid, static_cast<unsigned>(seq), tick);
-    const std::filesystem::path candidate = base / (std::string(tag) + suffix);
+    const std::filesystem::path candidate = base_check.verified_path / (std::string(tag) + suffix);
 
-    std::filesystem::create_directories(candidate, ec);
-    if (ec || !std::filesystem::is_directory(candidate, ec)) {
+    if (!std::filesystem::create_directory(candidate, ec) || ec) {
       out.error_ = "failed to create isolated temp directory";
       return out;
     }
 
-    const auto check = ValidateIsolatedTestRoot(candidate, repo_root, require_canonical);
-    if (!check.ok) {
-      std::error_code rm_ec;
-      std::filesystem::remove_all(candidate, rm_ec);
+    const auto check = ValidateIsolatedTestRoot(candidate, repo_root, true);
+    if (!check.ok || NormalizeForPrefixCompare(check.verified_path) != NormalizeForPrefixCompare(candidate)) {
       out.canonical_failed_ = check.canonical_failed;
-      out.error_ = check.reason;
+      out.error_ = check.ok ? "temporary directory resolved outside its expected path" : check.reason;
       return out;
     }
     out.root_ = check.verified_path;
+    out.parent_ = base_check.verified_path;
+    out.repo_root_ = repo_root;
     out.ok_ = true;
     return out;
   }
@@ -291,6 +310,8 @@ class IsolatedTempDir {
   bool ok_ = false;
   bool canonical_failed_ = false;
   std::filesystem::path root_;
+  std::filesystem::path parent_;
+  std::filesystem::path repo_root_;
   std::string error_;
 };
 

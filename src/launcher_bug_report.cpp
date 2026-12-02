@@ -2,15 +2,38 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <chrono>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 #include "build_diagnostics.h"
+#include "log_retention.h"
+#include "launcher_bug_report_client.h"
 
 namespace crackdown {
 namespace {
 
 namespace fs = std::filesystem;
+
+bool HoldsGameplayMarker(const fs::path& file) {
+  constexpr std::string_view marks[] = {
+      "Gameplay: guest main thread starting", "Runtime: guest thread", "Execution complete"};
+  std::ifstream in(file, std::ios::binary);
+  char buffer[16384];
+  std::string chunk;
+  while (in.read(buffer, sizeof(buffer)) || in.gcount() > 0) {
+    chunk.append(buffer, static_cast<size_t>(in.gcount()));
+    if (std::any_of(std::begin(marks), std::end(marks), [&](auto mark) {
+          return chunk.find(mark) != std::string::npos;
+        })) {
+      return true;
+    }
+    if (chunk.size() > 64) chunk.erase(0, chunk.size() - 64);
+  }
+  return false;
+}
 
 void ReplaceAllCaseInsensitive(std::string& text, std::string_view needle, std::string_view replacement) {
   if (needle.empty()) {
@@ -86,43 +109,133 @@ std::string SanitizeBugReportText(std::string_view input,
   return out;
 }
 
-std::vector<BugReportLogEntry> DiscoverBugReportLogs(const std::filesystem::path& logs_dir, size_t limit) {
-  std::vector<BugReportLogEntry> entries;
-  std::error_code ec;
-  if (logs_dir.empty() || !std::filesystem::is_directory(logs_dir, ec)) {
-    return entries;
-  }
-  struct TimedEntry {
-    BugReportLogEntry entry;
-    std::filesystem::file_time_type mtime;
+std::vector<BugReportLogEntry> DiscoverBugReportLogs(const fs::path& logs_dir,
+                                                     const fs::path& active, size_t limit) {
+  struct Candidate {
+    BugReportLogEntry log;
+    fs::file_time_type written;
+    bool running;
   };
-  std::vector<TimedEntry> timed;
-  for (const auto& item : std::filesystem::directory_iterator(logs_dir, ec)) {
-    if (ec || !item.is_regular_file(ec)) {
-      continue;
-    }
-    const std::string ext = item.path().extension().string();
-    if (ext != ".log" && ext != ".txt") {
-      continue;
-    }
-    const uint64_t bytes = item.file_size(ec);
-    const auto mtime = item.last_write_time(ec);
-    timed.push_back({{item.path(), item.path().filename().string(), bytes}, mtime});
+  std::vector<Candidate> candidates;
+  if (logs_dir.empty() || !limit) return {};
+  std::error_code ec;
+  for (fs::directory_iterator it(logs_dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code entry;
+    const auto& path = it->path();
+    const auto filename_u8 = path.filename().u8string();
+    std::string name(reinterpret_cast<const char*>(filename_u8.data()), filename_u8.size());
+    if (!IsOwnedSessionLogName(name) || it->symlink_status(entry).type() != fs::file_type::regular) continue;
+    const bool running = !active.empty() && (path == active || fs::equivalent(path, active, entry));
+    const auto bytes = fs::file_size(path, entry);
+    if (entry || (!bytes && !running)) continue;
+    const auto written = fs::last_write_time(path, entry);
+    if (entry) continue;
+    const auto date = std::chrono::system_clock::now() +
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(written - fs::file_time_type::clock::now());
+    candidates.push_back({{path, std::move(name), bytes, std::chrono::system_clock::to_time_t(date)}, written, running});
   }
-  std::sort(timed.begin(), timed.end(), [](const TimedEntry& a, const TimedEntry& b) {
-    if (a.mtime != b.mtime) {
-      return a.mtime > b.mtime;
-    }
-    return a.entry.name > b.entry.name;
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+    if (a.running != b.running) return a.running;
+    return a.written != b.written ? a.written > b.written : a.log.name > b.log.name;
   });
-  if (timed.size() > limit) {
-    timed.resize(limit);
+
+  std::map<std::string, bool> gameplay_sessions;
+  for (const Candidate& candidate : candidates) {
+    auto& played = gameplay_sessions[SessionStemFromArtifact(candidate.log.name)];
+    played = played || HoldsGameplayMarker(candidate.log.path);
   }
-  entries.reserve(timed.size());
-  for (TimedEntry& t : timed) {
-    entries.push_back(std::move(t.entry));
+
+  const auto latest = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate& candidate) {
+    return gameplay_sessions.at(SessionStemFromArtifact(candidate.log.name));
+  });
+  const fs::path latest_gameplay = latest == candidates.end() ? fs::path{} : latest->log.path;
+  if (candidates.size() > limit) {
+    if (latest != candidates.end() && limit > 1 && static_cast<size_t>(latest - candidates.begin()) >= limit) {
+      candidates[limit - 1] = std::move(*latest);
+    }
+    candidates.resize(limit);
   }
-  return entries;
+  std::vector<BugReportLogEntry> logs;
+  for (Candidate& candidate : candidates) {
+    auto& log = candidate.log;
+    constexpr size_t kSampleBytes = 128 * 1024;
+    std::ifstream in(log.path, std::ios::binary);
+    std::string head(kSampleBytes, '\0');
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<size_t>(in.gcount()));
+    std::string tail = ReadSanitizedLogTail(log.path, {}, kSampleBytes);
+    const auto has = [&](std::string_view mark) {
+      return head.find(mark) != std::string::npos || tail.find(mark) != std::string::npos;
+    };
+    log.diagnostic = has(kDiagnosticBegin);
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      const auto dump = CrashDumpPathForLog(log.path, attempt);
+      std::error_code dump_error;
+      log.crashed |= fs::symlink_status(dump, dump_error).type() == fs::file_type::regular;
+    }
+    log.crashed |= has("[GUEST_FAULT]") || has("Exception code:") || has("CRASH REPORT") ||
+                   has("GPU DEVICE LOST") || has("STARTUP FAILURE");
+    const bool gameplay = gameplay_sessions.at(SessionStemFromArtifact(log.name));
+    if (candidate.running) {
+      log.role = gameplay ? LogRole::kCurrentGameplay : LogRole::kCurrentLauncher;
+    } else if (gameplay) {
+      log.role = log.path == latest_gameplay ? LogRole::kLastGameplay : LogRole::kGameplay;
+    }
+    logs.push_back(std::move(log));
+  }
+  return logs;
+}
+
+size_t DefaultBugReportLog(const std::vector<BugReportLogEntry>& logs) {
+  const auto gameplay = std::find_if(logs.begin(), logs.end(), [](const auto& log) {
+    return log.role == LogRole::kLastGameplay || log.role == LogRole::kCurrentGameplay;
+  });
+  if (gameplay != logs.end()) return static_cast<size_t>(gameplay - logs.begin());
+  const auto diagnosed = std::find_if(logs.begin(), logs.end(), [](const auto& log) {
+    return log.diagnostic;
+  });
+  if (diagnosed != logs.end()) return static_cast<size_t>(diagnosed - logs.begin());
+  const auto earlier = std::find_if(logs.begin(), logs.end(), [](const auto& log) {
+    return log.role != LogRole::kCurrentLauncher;
+  });
+  return earlier == logs.end() ? 0 : static_cast<size_t>(earlier - logs.begin());
+}
+
+const char* LogRoleText(LogRole role) {
+  switch (role) {
+    case LogRole::kCurrentLauncher: return "Current launcher session";
+    case LogRole::kCurrentGameplay: return "Current session \xC2\xB7 Launcher + gameplay";
+    case LogRole::kLastGameplay: return "Last gameplay";
+    case LogRole::kGameplay: return "Gameplay session";
+    case LogRole::kLauncher: return "Launcher only";
+  }
+  return "";
+}
+
+constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+
+std::string LogDateText(std::time_t written) {
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &written);
+#else
+    localtime_r(&written, &local);
+#endif
+    char text[40];
+    std::snprintf(text, sizeof(text), "%s %d, %04d %02d:%02d", kMonths[std::clamp(local.tm_mon, 0, 11)], local.tm_mday,
+                  local.tm_year + 1900, local.tm_hour, local.tm_min);
+    return text;
+}
+
+std::string LogSizeText(uintmax_t bytes) {
+    constexpr uintmax_t kKilobyte = 1024, kMegabyte = kKilobyte * 1024;
+    char text[32];
+    if (bytes < kMegabyte) {
+        std::snprintf(text, sizeof(text), "%llu KB", static_cast<unsigned long long>(std::max<uintmax_t>(1, (bytes + kKilobyte / 2) / kKilobyte)));
+    } else {
+        std::snprintf(text, sizeof(text), "%.1f MB", double(bytes) / double(kMegabyte));
+    }
+    return text;
 }
 
 std::string ReadSanitizedLogTail(const std::filesystem::path& log_path,

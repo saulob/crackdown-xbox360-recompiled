@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 
+#include "test_isolation.h"
+
 namespace check {
 
 inline int& Failures() {
@@ -28,23 +30,25 @@ inline int Finish(const char* suite) {
 
 class TempDir {
  public:
-  TempDir() {
-    static std::atomic<unsigned> counter{0};
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    path_ = std::filesystem::temp_directory_path() /
-            ("crackdown-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
-    std::filesystem::create_directories(path_);
+  TempDir() : temp_(crackdown::test_isolation::IsolatedTempDir::Create(
+                  "crackdown-test", crackdown::test_isolation::RepoRootFromSrcDir())) {
+    if (!temp_.ok()) {
+      std::fprintf(stderr, "BLOCKED: %s\n", temp_.error().c_str());
+      std::exit(crackdown::test_isolation::kBlockedExitCode);
+    }
   }
   ~TempDir() {
-    std::error_code ec;
-    std::filesystem::remove_all(path_, ec);
+    if (!temp_.SafeCleanup()) {
+      std::fprintf(stderr, "BLOCKED: unsafe or incomplete cleanup of %s\n", temp_.path().string().c_str());
+      std::exit(crackdown::test_isolation::kBlockedExitCode);
+    }
   }
   TempDir(const TempDir&) = delete;
   TempDir& operator=(const TempDir&) = delete;
-  const std::filesystem::path& path() const { return path_; }
+  const std::filesystem::path& path() const { return temp_.path(); }
 
  private:
-  std::filesystem::path path_;
+  crackdown::test_isolation::IsolatedTempDir temp_;
 };
 
 inline void WriteText(const std::filesystem::path& file, std::string_view text) {

@@ -36,6 +36,7 @@ param(
     [switch]$Lote11,
     [switch]$Lote12,
     [switch]$Lote13,
+    [switch]$Lote14,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -57,17 +58,17 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Lote14, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Lote14, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1, -Lote2, -Lote3, -Lote4, -Lote5, -Lote6, -Lote7, -Lote8, -Lote9, -Lote10, -Lote11, -Lote12, -Lote13, -Lote14, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -85,6 +86,7 @@ if (-not $requestedGroup) {
     elseif ($Lote11) { $requestedGroup = 'lote11' }
     elseif ($Lote12) { $requestedGroup = 'lote12' }
     elseif ($Lote13) { $requestedGroup = 'lote13' }
+    elseif ($Lote14) { $requestedGroup = 'lote14' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -124,8 +126,10 @@ $pureGroupMap = @{
     installer_sha256_tests           = @('pure', 'updater', 'lote12')
     installer_tests                  = @('pure', 'updater', 'lote12')
     lote13_build_diagnostics_tests   = @('pure', 'content', 'updater', 'diagnostics', 'lote13')
+    test_isolation_tests             = @('pure', 'runner', 'lote13')
     lote13_ppc_locator_tests         = @('pure', 'guest', 'diagnostics', 'lote13')
     lote13_install_ownership_tests   = @('pure', 'content', 'updater', 'lote13')
+    lote14_bug_report_client_tests   = @('pure', 'launcher', 'diagnostics', 'lote14')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')
@@ -141,7 +145,7 @@ $pureGroupMap = @{
     lote6_gpu_performance_tests      = @('pure', 'graphics', 'gpu', 'patches', 'lote6', 'lote7')
     lote7_display_rendering_timing_tests = @('pure', 'graphics', 'gpu', 'display', 'timing', 'patches', 'lote7')
     lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8', 'lote10')
-    lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9', 'lote10')
+    lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9', 'lote10', 'lote14')
     lote10_launcher_robustness_tests = @('pure', 'launcher', 'display', 'timing', 'input', 'diagnostics', 'lote10')
     lote11_saves_profiles_achievements_tests = @('pure', 'save', 'content', 'launcher', 'patches', 'lote11')
     log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
@@ -220,6 +224,8 @@ function Build-TestCatalog {
         -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner') -Key 'test_runner_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'build prerequisite and generated guest reuse tests (tools\codegen-inputs.ps1, build.ps1)' `
         -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8') -Key 'build_prereq_tests' -Quiet -Nominal 2))
+    $catalog.Add((Test-Step 'bug-report Worker tests (server\crackdown-bug-reports, node --test)' `
+        -Script 'tests\worker_node_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14') -Key 'worker_node_tests' -Quiet -Nominal 45))
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
@@ -239,6 +245,9 @@ function Build-TestCatalog {
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `
         -Target 'crackdown_log_filter_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 8))
+    $catalog.Add((Test-Step 'Bug Report ImGui frames and present effect compatibility (headless runtime)' `
+        -Exe 'crackdown_bug_report_imgui_tests' -Target 'crackdown_bug_report_imgui_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'launcher', 'display', 'lote14') -Quiet -Nominal 3))
 
     $catalog.Add((Test-Step 'shutdown order tests (SDL window teardown)' -Exe 'crackdown_shutdown_order_tests' `
         -Target 'crackdown_shutdown_order_tests' -Kind 'manual' -Groups @('runtime', 'lote1', 'manual') -Manual `

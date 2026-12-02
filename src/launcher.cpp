@@ -1,5 +1,9 @@
 #include "launcher.h"
 
+#include <cstdlib>
+
+#include "privacy.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cfloat>
@@ -59,8 +63,13 @@
 #include "title_update.h"
 #include "launcher_assets.h"
 #include "launcher_bug_report.h"
+#include "launcher_bug_report_client.h"
+#include "launcher_bug_report_ui.h"
+#include "active_log.h"
+#include "system_info.h"
 #include "launcher_content_page.h"
 #include "launcher_header_art.h"
+#include "launcher_http.h"
 #include "player_name.h"
 #include "launcher_l10n.h"
 #include "launcher_pacing.h"
@@ -77,6 +86,7 @@
 #include "presentation_setting.h"
 #include "settings.h"
 #include "update_config.h"
+#include "updater/json.h"
 #include "updater/update_ui.h"
 #include "window_host.h"
 
@@ -100,8 +110,8 @@ const ImVec4 kDeepBlue = ImVec4(0.07f, 0.18f, 0.35f, 1.0f);
 
 constexpr const char* kAuthorUrl = "https://github.com/saulob";
 constexpr const char* kRepositoryUrl = "https://github.com/saulob/crackdown-xbox360-recompiled";
-constexpr const char* kIssuesUrl = "https://github.com/saulob/crackdown-xbox360-recompiled/issues/new";
 constexpr const char* kSponsorUrl = "https://github.com/sponsors/saulob";
+constexpr const char* kBugReportUrlSetting = "crackdown_bug_report_url";
 
 const char* TranslateLauncherText(const char* english) { return Tr(english); }
 
@@ -698,6 +708,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   void StopBackgroundWorkers() {
     StopHardwareWorker();
+    const auto report_workers = {&bug_log_worker_, &bug_submit_worker_, &bug_status_worker_,
+                                 &bug_feedback_worker_, &bug_read_worker_, &bug_dump_worker_};
+    for (auto* worker : report_workers) worker->request_stop();
+    for (auto* worker : report_workers) {
+      if (worker->joinable()) worker->join();
+    }
   }
 
   void Finish(std::function<void()> action) {
@@ -941,7 +957,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                         [this](trg::Ui& ui) { PageAchievements(ui); });
       case LauncherPage::kBugReport:
         return MakePage(page, "Bug Report", "Collect diagnostics and report a problem.",
-                        [this](trg::Ui& ui) { PageBugReport(ui); });
+                        [this](trg::Ui& ui) { PageBugReport(ui); }, [this] { return bug_has_updates_; });
       case LauncherPage::kAbout:
         return MakePage(page, "About", "About this port, and where your files and settings live.",
                         [this](trg::Ui& ui) { PageAbout(ui); });
@@ -1528,91 +1544,973 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     facts.game_build = RunningBuild() == content::GuestBuild::kTitleUpdate6
                            ? "Xbox 360 (4D5307DC) - Title Update 6"
                            : "Xbox 360 (4D5307DC) - Original (TU0)";
-#if defined(_WIN32)
-    facts.platform = "Windows";
-#else
-    facts.platform = "Linux";
-#endif
+    facts.platform = OsDescription();
     facts.libraries = "ReXGlue SDK " REXGLUE_VERSION_STRING " / TRG Launcher " CRACKDOWN_TRG_VERSION;
     return facts;
   }
 
-  void RefreshBugReportLogs() {
-    bug_logs_ = DiscoverBugReportLogs(paths_.logs_dir);
-    if (bug_logs_.empty()) {
-      selected_bug_log_ = -1;
-      bug_log_preview_.clear();
-      bug_diagnostic_block_.clear();
-      return;
+  void RefreshBugReportLogs(bool newest = false) {
+    if (bug_log_scan_) return;
+    const auto chosen = selected_bug_log_ < 0 ? std::filesystem::path{} : bug_logs_[size_t(selected_bug_log_)].path;
+    bug_log_scan_ = std::make_shared<BugLogScan>();
+    bug_log_scan_->chosen = newest ? std::filesystem::path{} : chosen;
+    bug_log_worker_ = std::jthread([scan = bug_log_scan_, folder = paths_.logs_dir, active = ActiveLogFile()] {
+      scan->logs = DiscoverBugReportLogs(folder, active);
+      scan->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void CollectBugLogScan() {
+    if (!bug_log_scan_ || !bug_log_scan_->done.load(std::memory_order_acquire)) return;
+    const auto scan = std::move(bug_log_scan_);
+    bug_logs_ = std::move(scan->logs);
+    const auto kept = std::find_if(bug_logs_.begin(), bug_logs_.end(), [&](const auto& log) {
+      return log.path == scan->chosen;
+    });
+    selected_bug_log_ = bug_logs_.empty() ? -1 : kept == bug_logs_.end()
+        ? static_cast<int>(DefaultBugReportLog(bug_logs_))
+        : static_cast<int>(kept - bug_logs_.begin());
+    if (kept == bug_logs_.end()) {
+      bug_attach_dump_ = false;
+      ForgetBugPreview();
     }
+    bug_logs_loaded_ = true;
+  }
+
+  std::string BugReportBaseUrl() const {
+    const std::string configured = settings_.Get(kBugReportUrlSetting, "");
+#if defined(_WIN32)
+    char* value = nullptr;
+    size_t size = 0;
+    const auto error = _dupenv_s(&value, &size, "CRACKDOWN_BUG_REPORT_URL");
+    const std::unique_ptr<char, decltype(&std::free)> env(value, &std::free);
+    const char* override_url = error == 0 ? env.get() : nullptr;
+#else
+    const char* override_url = std::getenv("CRACKDOWN_BUG_REPORT_URL");
+#endif
+    return ResolveBugReportEndpoint(override_url && *override_url ? override_url : configured);
+  }
+
+  void EnsureBugHistory() {
+    if (!bug_history_) {
+      bug_history_ = std::make_unique<BugReportHistory>(paths_.user_dir / "bug_reports.json");
+      bug_history_->Load();
+      UpdateBugNotifications();
+    }
+  }
+
+  static std::string BugReportCleanText(std::string text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char ch : text) {
+      const unsigned char c = static_cast<unsigned char>(ch);
+      if (c == '\n' || c == '\t' || c >= 0x20) {
+        out.push_back(ch);
+      }
+    }
+    return out;
+  }
+
+  std::string FinalizeLogText(std::string text, bool* clipped) const {
+    text = RedactSensitiveText(BugReportCleanText(std::move(text)));
+    if (clipped) {
+      *clipped = text.size() > kBugReportLogMaxBytes;
+    }
+    if (text.size() > kBugReportLogMaxBytes) {
+      text.resize(kBugReportLogMaxBytes);
+    }
+    return text;
+  }
+
+  std::string BugReportLogText(bool* clipped) const {
+    std::string text;
+    if (selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size())) {
+      const std::filesystem::path& log = bug_logs_[size_t(selected_bug_log_)].path;
+      const std::string diagnostic = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
+      text = diagnostic.empty() ? ReadSanitizedLogTail(log, LocalSanitizeRoots()) : diagnostic;
+    }
+    return FinalizeLogText(std::move(text), clipped);
+  }
+
+  std::optional<std::filesystem::path> BugReportDumpForSelectedLog() const {
     if (selected_bug_log_ < 0 || selected_bug_log_ >= int(bug_logs_.size())) {
-      selected_bug_log_ = 0;
+      return std::nullopt;
     }
     const std::filesystem::path& log = bug_logs_[size_t(selected_bug_log_)].path;
-    bug_log_preview_ = ReadSanitizedLogTail(log, LocalSanitizeRoots());
-    bug_diagnostic_block_ = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      const std::filesystem::path dump = CrashDumpPathForLog(log, attempt);
+      if (ValidateCrashDumpForLog(log, dump).ok) {
+        return dump;
+      }
+    }
+    return std::nullopt;
+  }
+
+  BugReportPayload BuildBugPayload() const {
+    BugReportPayload payload;
+    payload.description = bug_description_;
+    payload.launcher_version = cached_bug_facts_.port_version;
+    payload.game_build = cached_bug_facts_.game_build;
+    if (game_files_ == GameFiles::kReady) {
+      payload.title_id = fmt::format("{:08X}", content::kTitleId);
+      payload.media_id = fmt::format("{:08X}", content::kMediaId);
+    } else if (game_files_ == GameFiles::kUnsupported) {
+      payload.game_build = "Unsupported Xbox 360 build";
+    } else {
+      payload.game_build.clear();
+    }
+    payload.runtime = "ReXGlue SDK " REXGLUE_VERSION_STRING " (" CRACKDOWN_BUILD_CONFIG ")";
+    payload.operating_system = cached_bug_facts_.platform;
+    if (selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size())) {
+      payload.log_file = bug_logs_[size_t(selected_bug_log_)].name;
+    }
+    payload.log_text = BugReportLogText(&payload.log_clipped);
+    if (bug_attach_dump_) {
+      const std::optional<std::filesystem::path> dump = BugReportDumpForSelectedLog();
+      if (dump) {
+        const CrashDumpCheck check = ValidateCrashDumpForLog(bug_logs_[size_t(selected_bug_log_)].path, *dump);
+        payload.has_dump = true;
+        payload.dump_file = dump->filename().string();
+        payload.dump_bytes = check.bytes;
+      }
+    }
+    return payload;
+  }
+
+  BugReportPayload BugPayloadForReport(const TrackedBugReport& report) const {
+    BugReportPayload payload;
+    payload.description = report.description;
+    payload.launcher_version = report.launcher_version;
+    payload.game_build = report.game_build;
+    payload.title_id = report.title_id;
+    payload.media_id = report.media_id;
+    payload.runtime = report.runtime;
+    payload.operating_system = report.operating_system;
+    payload.log_file = report.log_file;
+    payload.client_key = report.client_key;
+    payload.receipt = report.receipt;
+    payload.has_dump = report.has_dump;
+    payload.dump_file = report.dump_file;
+    payload.dump_bytes = report.dump_bytes;
+    std::string text;
+    if (!report.log_file.empty()) {
+      const std::filesystem::path log = paths_.logs_dir / report.log_file;
+      const std::string diagnostic = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
+      text = diagnostic.empty() ? ReadSanitizedLogTail(log, LocalSanitizeRoots()) : diagnostic;
+    }
+    payload.log_text = FinalizeLogText(std::move(text), &payload.log_clipped);
+    return payload;
+  }
+
+  void StartBugSubmit(std::string_view retry_key = {}) {
+    if (bug_submit_ || bug_dump_) return;
+    EnsureBugHistory();
+    const std::string url = BugReportBaseUrl();
+    if (url.empty()) {
+      ui_status_ = "config";
+      return;
+    }
+    TrackedBugReport pending;
+    bool have_pending = false;
+    for (const TrackedBugReport& report : bug_history_->reports_const()) {
+      if (report.status == "sending" && report.client_key == retry_key && !retry_key.empty()) { pending = report; have_pending = true; break; }
+    }
+    if (!retry_key.empty() && !have_pending) return;
+    BugReportPayload payload;
+    if (have_pending) {
+      payload = BugPayloadForReport(pending);
+    } else {
+      if (!AcceptBugDraft()) return;
+      payload = bug_preview_ ? *bug_preview_ : BuildBugPayload();
+      if (payload.log_text.empty()) {
+        bug_draft_problem_ = "log_read";
+        return;
+      }
+      const auto& reports = bug_history_->reports_const();
+      const auto retry = std::ranges::find_if(reports, [&](const auto& report) {
+        return report.status == "sending" && !report.client_key.empty() &&
+               report.description == payload.description && report.log_file == payload.log_file &&
+               report.dump_file == payload.dump_file;
+      });
+      if (retry != reports.end()) {
+        StartBugSubmit(retry->client_key);
+        return;
+      }
+      payload.client_key = GenerateBugReportClientKey();
+      payload.receipt = GenerateBugReportReceipt();
+      pending.description = payload.description;
+      pending.launcher_version = payload.launcher_version;
+      pending.game_build = payload.game_build;
+      pending.title_id = payload.title_id;
+      pending.media_id = payload.media_id;
+      pending.runtime = payload.runtime;
+      pending.operating_system = payload.operating_system;
+      pending.log_file = payload.log_file;
+      pending.client_key = payload.client_key;
+      pending.receipt = payload.receipt;
+      pending.ticket = "pending-" + payload.client_key;
+      pending.submitted_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count();
+      pending.status = "sending";
+      pending.has_dump = payload.has_dump;
+      pending.dump_file = payload.dump_file;
+      pending.dump_bytes = payload.dump_bytes;
+      bug_history_->Upsert(pending);
+      if (!bug_history_->Save()) {
+        bug_history_->Remove(pending.ticket);
+        ui_status_ = "history_save_failed";
+        return;
+      }
+    }
+    const std::string json = BuildBugReportJson(payload);
+    bug_result_ticket_.clear();
+    ui_status_.clear();
+    auto task = std::make_shared<BugSubmitTask>();
+    bug_submit_ = task;
+    bug_submit_worker_ = std::jthread([task, url, json, payload](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      std::string error;
+      const HttpResponse response = HttpPost(url + "/v1/reports", json, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status == 0) {
+        task->error = error.empty() ? "unreachable" : error;
+        task->done.store(true, std::memory_order_release);
+        return;
+      }
+      if (response.status == 201) {
+        if (auto report = ParseBugReportSubmission(response.body, payload)) {
+          task->report = std::move(*report);
+          task->ok = true;
+        }
+      }
+      if (!task->ok) {
+        const auto root = trg::update::json::Parse(response.body);
+        task->error = [&] { const auto* v = root ? root->Find("error") : nullptr; return v && v->IsString() ? v->AsString() : std::string(); }();
+        if (task->error.empty()) {
+          task->error = "http_" + std::to_string(response.status);
+        }
+      }
+      task->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void StartBugStatus() {
+    if (bug_status_ || bug_feedback_) return;
+    EnsureBugHistory();
+    std::vector<std::pair<std::string, std::string>> claims;
+    for (const TrackedBugReport& report : bug_history_->reports_const()) {
+      if (report.status != "sending" && !report.receipt.empty() && !report.ticket.empty()) {
+        claims.emplace_back(report.ticket, report.receipt);
+      }
+    }
+    if (claims.empty()) {
+      return;
+    }
+    const std::string url = BugReportBaseUrl();
+    if (url.empty()) {
+      return;
+    }
+    std::string json = "{\"reports\":[";
+    for (size_t i = 0; i < claims.size(); ++i) {
+      if (i) json += ",";
+      json += "{\"ticket\":\"" + claims[i].first + "\",\"receipt\":\"" + claims[i].second + "\"}";
+    }
+    json += "]}";
+    auto task = std::make_shared<BugStatusTask>();
+    bug_status_ = task;
+    bug_status_worker_ = std::jthread([task, url, json](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      std::string error;
+      const HttpResponse response = HttpPost(url + "/v1/reports/status", json, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status == 0) {
+        task->done.store(true, std::memory_order_release);
+        return;
+      }
+      std::string parse_error;
+      const std::optional<trg::update::json::Value> root = trg::update::json::Parse(response.body, &parse_error);
+      if (response.status == 200 && root && root->IsObject()) {
+        const trg::update::json::Value* list = root->Find("reports");
+        if (list && list->IsArray()) {
+          for (const trg::update::json::Value& item : list->AsArray()) {
+            if (!item.IsObject()) continue;
+            TrackedBugReport update;
+            const auto* ticket = item.Find("ticket");
+            update.ticket = ticket && ticket->IsString() ? ticket->AsString() : std::string();
+            const auto* status = item.Find("status");
+            update.status = status && status->IsString() ? status->AsString() : "new";
+            const auto* at = item.Find("status_updated_at");
+            update.status_updated_at = at && at->IsNumber() ? static_cast<int64_t>(at->AsNumber()) : 0;
+            const auto* fixed = item.Find("fixed_version");
+            update.fixed_version = fixed && fixed->IsString() ? fixed->AsString() : std::string();
+            const auto* message = item.Find("player_message");
+            update.player_message = message && message->IsString() ? message->AsString() : std::string();
+            const auto* feedback = item.Find("test_feedback");
+            update.test_feedback = feedback && feedback->IsString() ? feedback->AsString() : std::string();
+            const auto* revision = item.Find("test_feedback_revision");
+            update.test_feedback_revision = revision && revision->IsNumber() ? static_cast<int64_t>(revision->AsNumber()) : 0;
+            const auto* dump = item.Find("dump_status");
+            update.dump_status = dump && dump->IsString() ? dump->AsString() : std::string();
+            if (!update.ticket.empty()) task->reports.push_back(std::move(update));
+          }
+        }
+        task->ok = true;
+      }
+      task->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void StartBugFeedback(const std::string& ticket, const std::string& result) {
+    if (bug_feedback_) return;
+    EnsureBugHistory();
+    const TrackedBugReport* found = nullptr;
+    for (const TrackedBugReport& report : bug_history_->reports_const()) {
+      if (report.ticket == ticket) { found = &report; break; }
+    }
+    if (!found || found->receipt.empty()) {
+      return;
+    }
+    const std::string url = BugReportBaseUrl();
+    if (url.empty()) {
+      return;
+    }
+    const int64_t revision = found->status_updated_at;
+    std::string json = "{\"ticket\":\"" + ticket + "\",\"receipt\":\"" + found->receipt + "\",\"revision\":" +
+                       std::to_string(revision) + ",\"result\":\"" + result + "\",\"launcher_version\":\"" +
+                       cached_bug_facts_.port_version + "\",\"game_build\":\"" + cached_bug_facts_.game_build + "\"}";
+    auto task = std::make_shared<BugFeedbackTask>();
+    task->ticket = ticket;
+    bug_feedback_ = task;
+    bug_feedback_worker_ = std::jthread([task, url, json](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      std::string error;
+      const HttpResponse response = HttpPost(url + "/v1/reports/feedback", json, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status == 0) {
+        task->error = "unreachable";
+      } else if (response.status == 200) {
+        std::string parse_error;
+        const std::optional<trg::update::json::Value> root = trg::update::json::Parse(response.body, &parse_error);
+        if (root && root->IsObject()) {
+          const auto* feedback = root->Find("test_feedback");
+          task->test_feedback = feedback && feedback->IsString() ? feedback->AsString() : std::string();
+          const auto* revision_value = root->Find("revision");
+          task->revision = revision_value && revision_value->IsNumber() ? static_cast<int64_t>(revision_value->AsNumber()) : 0;
+          task->ok = true;
+        }
+      } else {
+        std::string parse_error;
+        const std::optional<trg::update::json::Value> root = trg::update::json::Parse(response.body, &parse_error);
+        const auto* err = root ? root->Find("error") : nullptr;
+        task->error = err && err->IsString() ? err->AsString() : "http_" + std::to_string(response.status);
+      }
+      task->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void StartBugRead(const std::string& ticket) {
+    if (bug_read_) return;
+    EnsureBugHistory();
+    const TrackedBugReport* found = nullptr;
+    for (const TrackedBugReport& report : bug_history_->reports_const()) {
+      if (report.ticket == ticket) { found = &report; break; }
+    }
+    if (!found || found->receipt.empty()) {
+      return;
+    }
+    const std::string url = BugReportBaseUrl();
+    if (url.empty()) {
+      return;
+    }
+    auto task = std::make_shared<BugReadTask>();
+    task->ticket = ticket;
+    bug_read_ = task;
+    bug_read_ticket_ = ticket;
+    bug_read_worker_ = std::jthread([task, url, ticket, receipt = found->receipt](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      std::string error;
+      const std::string json = "{\"ticket\":\"" + ticket + "\",\"receipt\":\"" + receipt + "\"}";
+      const HttpResponse response = HttpPost(url + "/v1/reports/read", json, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status == 0) {
+        task->error = "unreachable";
+      } else if (response.status == 404) {
+        task->unavailable = true;
+        task->ok = true;
+      } else if (response.status == 200) {
+        std::string parse_error;
+        const std::optional<trg::update::json::Value> root = trg::update::json::Parse(response.body, &parse_error);
+        const trg::update::json::Value* report = root ? root->Find("report") : nullptr;
+        if (report && report->IsObject()) {
+          const auto str = [&](const char* key) { const auto* v = report->Find(key); return v && v->IsString() ? v->AsString() : std::string(); };
+          BugReportPayload sent;
+          sent.description = str("description");
+          sent.log_file = str("log_file");
+          sent.launcher_version = str("launcher_version");
+          sent.game_build = str("game_build");
+          sent.title_id = str("title_id");
+          sent.media_id = str("media_id");
+          sent.runtime = str("runtime");
+          sent.operating_system = str("operating_system");
+          sent.log_text = str("log_text");
+          sent.log_clipped = str("log_clipped") == "yes";
+          sent.dump_file = str("dump_file");
+          if (const auto* bytes = report->Find("dump_bytes"); bytes && bytes->IsNumber()) {
+            sent.dump_bytes = static_cast<uint64_t>(bytes->AsNumber());
+            sent.has_dump = !sent.dump_file.empty();
+          }
+          task->text = BugReportPreviewText(sent);
+          task->ok = true;
+        }
+      }
+      task->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void StartBugDump(const std::string& ticket) {
+    if (bug_dump_) return;
+    EnsureBugHistory();
+    std::filesystem::path dump_path;
+    std::string receipt;
+    for (const TrackedBugReport& report : bug_history_->reports_const()) {
+      if (report.ticket == ticket && report.has_dump) {
+        receipt = report.receipt;
+        const auto log = paths_.logs_dir / report.log_file;
+        const auto candidate = paths_.logs_dir / report.dump_file;
+        if (ValidateCrashDumpForLog(log, candidate).ok) {
+          dump_path = candidate;
+        }
+        break;
+      }
+    }
+    if (dump_path.empty() || receipt.empty()) {
+      return;
+    }
+    const std::string url = BugReportBaseUrl();
+    if (url.empty()) {
+      return;
+    }
+    auto task = std::make_shared<BugDumpTask>();
+    task->ticket = ticket;
+    bug_dump_ = task;
+    bug_dump_worker_ = std::jthread([task, url, ticket, receipt, dump_path](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      const std::string base = "{\"ticket\":\"" + ticket + "\",\"receipt\":\"" + receipt + "\"}";
+      std::string error;
+      HttpResponse response = HttpPost(url + "/v1/reports/dump", base, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status != 200 && response.status != 409) {
+        task->error = response.status == 0 ? "unreachable" : "http_" + std::to_string(response.status);
+        task->done.store(true, std::memory_order_release);
+        return;
+      }
+      uint64_t offset = 0;
+      uint64_t total = 0;
+      std::string parse_error;
+      const std::optional<trg::update::json::Value> start = trg::update::json::Parse(response.body, &parse_error);
+      if (start && start->IsObject()) {
+        const auto* stored = start->Find("stored");
+        offset = stored && stored->IsNumber() ? static_cast<uint64_t>(stored->AsNumber()) : 0;
+        const auto* bytes = start->Find("bytes");
+        total = bytes && bytes->IsNumber() ? static_cast<uint64_t>(bytes->AsNumber()) : 0;
+        const auto* complete = start->Find("complete");
+        if (complete && complete->IsBool() && complete->AsBool()) {
+          task->ok = true;
+          task->dump_status = "stored";
+          task->done.store(true, std::memory_order_release);
+          return;
+        }
+      }
+      std::ifstream in(dump_path, std::ios::binary);
+      if (!in) {
+        task->error = "missing";
+        task->done.store(true, std::memory_order_release);
+        return;
+      }
+      in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+      std::vector<uint8_t> buffer(kBugReportDumpChunkBytes);
+      while (offset < total && !stop.stop_requested()) {
+        in.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(kBugReportDumpChunkBytes));
+        const std::streamsize got = in.gcount();
+        if (got <= 0) break;
+        const std::string data = Base64Encode(buffer.data(), static_cast<size_t>(got));
+        const std::string body = base.substr(0, base.size() - 1) + ",\"offset\":" + std::to_string(offset) + ",\"data\":\"" + data + "\"}";
+        response = HttpPost(url + "/v1/reports/dump/chunk", body, {{"Content-Type", "application/json"}}, 20000, &error);
+        if (response.status != 200) {
+          task->error = response.status == 0 ? "unreachable" : "http_" + std::to_string(response.status);
+          task->done.store(true, std::memory_order_release);
+          return;
+        }
+        const std::optional<trg::update::json::Value> chunk = trg::update::json::Parse(response.body, &parse_error);
+        const auto* stored = chunk ? chunk->Find("stored") : nullptr;
+        offset = stored && stored->IsNumber() ? static_cast<uint64_t>(stored->AsNumber()) : offset + static_cast<uint64_t>(got);
+      }
+      if (stop.stop_requested()) return;
+      response = HttpPost(url + "/v1/reports/dump/end", base, {{"Content-Type", "application/json"}}, 15000, &error);
+      if (response.status == 200) {
+        task->ok = true;
+        task->dump_status = "stored";
+      } else if (response.status == 409) {
+        task->dump_status = "uploading";
+      } else {
+        task->error = response.status == 0 ? "unreachable" : "http_" + std::to_string(response.status);
+      }
+      task->done.store(true, std::memory_order_release);
+    });
+  }
+
+  void CollectBugTasks() {
+    if (bug_submit_ && bug_submit_->done.load(std::memory_order_acquire)) {
+      const std::shared_ptr<BugSubmitTask> task = std::move(bug_submit_);
+      if (task->ok) {
+        EnsureBugHistory();
+        bug_history_->Upsert(task->report);
+        bug_result_remembered_ = bug_history_->Save();
+        bug_result_ticket_ = task->report.ticket;
+        bug_description_.clear();
+        bug_attach_dump_ = false;
+        ForgetBugPreview();
+        bug_open_ticket_ = task->report.ticket;
+        ui_status_.clear();
+        bug_refresh_wanted_ = true;
+        if (task->report.has_dump && task->report.dump_status == "uploading") {
+          StartBugDump(task->report.ticket);
+        }
+      } else {
+        ui_status_ = task->error.empty() ? "failed" : task->error;
+      }
+      bug_submit_.reset();
+    }
+    if (bug_status_ && bug_status_->done.load(std::memory_order_acquire)) {
+      const std::shared_ptr<BugStatusTask> task = std::move(bug_status_);
+      bug_check_failed_ = !task->ok;
+      if (task->ok) {
+        EnsureBugHistory();
+        bool updates = false;
+        for (const TrackedBugReport& update : task->reports) {
+          for (TrackedBugReport& report : bug_history_->mutable_reports()) {
+            if (report.ticket != update.ticket) continue;
+            updates |= ApplyBugReportStatus(report, update);
+            break;
+          }
+        }
+        if (updates) {
+          bug_has_updates_ = true;
+        }
+        bug_history_->Save();
+      }
+      bug_status_.reset();
+    }
+    if (bug_feedback_ && bug_feedback_->done.load(std::memory_order_acquire)) {
+      const std::shared_ptr<BugFeedbackTask> task = std::move(bug_feedback_);
+      if (task->ok) {
+        EnsureBugHistory();
+        for (TrackedBugReport& report : bug_history_->mutable_reports()) {
+          if (report.ticket == task->ticket && report.status == "awaiting_player_test") {
+            report.test_feedback = task->test_feedback;
+            report.test_feedback_revision = task->revision;
+            break;
+          }
+        }
+        bug_history_->Save();
+        ui_status_ = "feedback_saved";
+      } else {
+        ui_status_ = task->error.empty() ? "feedback_failed" : task->error;
+      }
+      bug_feedback_.reset();
+    }
+    if (bug_read_ && bug_read_->done.load(std::memory_order_acquire)) {
+      const std::shared_ptr<BugReadTask> task = std::move(bug_read_);
+      if (task->ticket == bug_read_ticket_) {
+        bug_read_unavailable_ = task->unavailable;
+        bug_read_failed_ = !task->ok;
+        bug_read_text_ = task->text;
+      }
+      bug_read_.reset();
+    }
+    if (bug_dump_ && bug_dump_->done.load(std::memory_order_acquire)) {
+      const std::shared_ptr<BugDumpTask> task = std::move(bug_dump_);
+      EnsureBugHistory();
+      for (TrackedBugReport& report : bug_history_->mutable_reports()) {
+        if (report.ticket == task->ticket) {
+          report.dump_status = task->ok ? "stored" : (task->dump_status.empty() ? report.dump_status : task->dump_status);
+          break;
+        }
+      }
+      bug_history_->Save();
+      if (!task->ok) {
+        ui_status_ = task->error.empty() ? "dump_failed" : task->error;
+      }
+      bug_dump_.reset();
+    }
+    if (bug_refresh_wanted_ && !bug_status_ && !bug_feedback_) {
+      bug_refresh_wanted_ = false;
+      StartBugStatus();
+    }
+  }
+
+  static size_t BugDescriptionChars(const std::string& text) {
+    size_t count = 0;
+    for (const unsigned char c : text) {
+      if ((c & 0xC0) != 0x80) ++count;
+    }
+    return count;
+  }
+
+  void ForgetBugPreview() {
+    bug_preview_.reset();
+    bug_preview_text_.clear();
+    bug_draft_problem_.clear();
+  }
+
+  bool AcceptBugDraft() {
+    if (!ValidateBugReportDescription(bug_description_, &bug_draft_problem_)) {
+      bug_focus_description_ = true;
+      return false;
+    }
+    bug_draft_problem_ = selected_bug_log_ < 0 ? "no_log" : "";
+    return bug_draft_problem_.empty();
+  }
+
+  static int KeepBugDescriptionShort(ImGuiInputTextCallbackData* data) {
+    size_t chars = 0;
+    for (int i = 0; i < data->BufTextLen; ++i) {
+      if ((static_cast<unsigned char>(data->Buf[i]) & 0xc0) == 0x80) continue;
+      if (chars++ == kBugReportDescriptionMaxChars) {
+        data->DeleteChars(i, data->BufTextLen - i);
+        break;
+      }
+    }
+    return 0;
   }
 
   void PageBugReport(trg::Ui& ui) {
+    CollectBugLogScan();
     if (!bug_logs_loaded_) {
-      bug_logs_loaded_ = true;
       RefreshBugReportLogs();
+      ui.StatusCard(trg::Status::kBusy, Tr("Loading Bug Report..."), Tr("Looking for the game logs."));
+      return;
     }
-    const BugReportFacts& facts = cached_bug_facts_;
-    ui.Heading("Environment");
-    ui.Info("Port version", (facts.port_version + " (" + facts.build_config + ")").c_str());
-    ui.Info("Game", facts.game_build.c_str());
-    ui.Info("Libraries", facts.libraries.c_str());
+    EnsureBugHistory();
+    CollectBugTasks();
 
-    ui.Row("Log file", "Choose a session or crash log to summarize. Local paths are sanitized before copying.");
-    if (bug_logs_.empty()) {
-      ImGui::TextDisabled("%s", Tr("No logs found yet."));
-    } else {
-      const std::string& current_name = bug_logs_[size_t(selected_bug_log_)].name;
-      if (ImGui::BeginCombo("##bug_log", current_name.c_str())) {
-        for (int i = 0; i < int(bug_logs_.size()); ++i) {
-          const bool selected = i == selected_bug_log_;
-          if (ImGui::Selectable(bug_logs_[size_t(i)].name.c_str(), selected) && !selected) {
-            selected_bug_log_ = i;
-            const std::filesystem::path& log = bug_logs_[size_t(i)].path;
-            bug_log_preview_ = ReadSanitizedLogTail(log, LocalSanitizeRoots());
-            bug_diagnostic_block_ = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
-          }
+    const int frame = ImGui::GetFrameCount();
+    if (frame != std::exchange(bug_last_page_frame_, frame) + 1 &&
+        std::chrono::steady_clock::now() >= bug_next_status_check_) {
+      StartBugStatus();
+      bug_next_status_check_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    }
+
+    const std::string url = BugReportBaseUrl();
+    const bool configured = !url.empty();
+    const bool sending = bug_submit_ != nullptr || bug_dump_ != nullptr;
+
+    ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().accent);
+    ImGui::TextUnformatted(Tr("No personal user data is intentionally included."));
+    ImGui::PopStyleColor();
+    ui.Paragraph(Tr("The launcher filters local paths and common secrets from the selected log. Automatic filtering cannot "
+                    "catch everything. Use the preview to check what will be sent."));
+
+    if (bug_has_updates_) {
+      const bool reply = std::any_of(bug_history_->reports_const().begin(), bug_history_->reports_const().end(),
+                                     [](const auto& report) { return report.message_unseen; });
+      if (ui.ButtonRow(Tr(reply ? "A report has a new reply" : "A report has an update"),
+                       Tr(reply ? "The developer replied to one of your reports."
+                                : "Its status changed since you last looked."), Tr("Show"))) {
+        bug_open_ticket_.clear();
+        for (const TrackedBugReport& report : bug_history_->reports_const()) {
+          if (reply ? report.message_unseen : report.unseen) { OpenBugReportDetails(report.ticket); break; }
         }
-        ImGui::EndCombo();
       }
     }
-    if (ImGui::Button(Tr("Refresh logs"), ImVec2(-FLT_MIN, 0))) {
-      RefreshBugReportLogs();
+
+    ui.EndRows();
+    if (std::exchange(bug_scroll_form_, false)) ImGui::SetScrollHereY(0.0f);
+    ui.Heading(Tr("1. Report the problem"));
+    if (std::exchange(bug_focus_description_, false)) ImGui::SetKeyboardFocusHere();
+    ImGui::BeginDisabled(sending);
+    bug_description_.resize(kBugReportDescriptionMaxChars * 4 + 1);
+    if (report_ui::InputTextKeptOnCancel("##bug_description", bug_description_.data(), bug_description_.size(),
+                                  ImVec2(-FLT_MIN, 112.0f * ui.scale()),
+                                  ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackEdit,
+                                  KeepBugDescriptionShort)) {
+      ForgetBugPreview();
     }
-    if (ui.AccentButton(Tr("Copy bug report summary"))) {
-      const std::string log_name =
-          selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size()) ? bug_logs_[size_t(selected_bug_log_)].name
-                                                                             : std::string();
-      const std::string& excerpt = bug_diagnostic_block_.empty() ? bug_log_preview_ : bug_diagnostic_block_;
-      const std::string md = FormatBugReportMarkdown(facts, log_name, excerpt);
-      ImGui::SetClipboardText(md.c_str());
-      ui.SetStatus(Tr("Bug report summary copied to clipboard."));
+    ImGui::EndDisabled();
+    bug_description_.resize(std::strlen(bug_description_.c_str()));
+    const size_t used = BugDescriptionChars(bug_description_);
+    ImGui::PushFont(nullptr, trg::layout::kTextHelp);
+    ImGui::TextColored(used >= size_t(kBugReportDescriptionMaxChars) ? ui.theme().warn_dot : ui.theme().dim,
+                       "%zu / %d", used, int(kBugReportDescriptionMaxChars));
+    if (bug_draft_problem_ == "too_short" || bug_draft_problem_ == "empty") {
+      ImGui::SameLine();
+      ImGui::TextColored(ui.theme().warn_dot, "%s", Tr("Please describe the problem, minimum 10 characters"));
     }
-    if (ui.ButtonRow("Logs folder", "Open the folder containing session and crash logs", "Open logs folder")) {
-      OpenLogsFolder();
+    ImGui::PopFont();
+    ui.Help(Tr("What were you doing, what went wrong, and does it happen every time?"));
+
+    ui.Heading(Tr("2. Choose one game log"));
+    if (bug_logs_.empty()) {
+      ui.Paragraph(Tr("No game log is available yet, so a report cannot be sent. Start the game once and try again."));
+    } else {
+      ui.Help(Tr("The newest logs, most recent first. Only the one you choose is sent."));
+      ui.EndRows();
+      for (int i = 0; i < int(bug_logs_.size()); ++i) {
+        const auto& log = bug_logs_[size_t(i)];
+        const std::string details = LogDateText(log.written) + " \xC2\xB7 " + LogSizeText(log.bytes);
+        ui.RowLeft(log.name.c_str(), details.c_str());
+        ImGui::PushFont(nullptr, trg::layout::kTextHelp);
+        ImGui::TextColored(ui.theme().accent, "%s", Tr(LogRoleText(log.role)));
+        if (log.crashed) {
+          ImGui::SameLine(0, ImGui::GetStyle().ItemSpacing.x * 2);
+          ImGui::TextColored(ui.theme().warn_dot, "%s", Tr("Crash detected"));
+        }
+        ImGui::PopFont();
+        ui.RowControl();
+        ImGui::PushID(i);
+        ImGui::BeginDisabled(sending || bug_log_scan_ != nullptr);
+        ImGui::AlignTextToFramePadding();
+        if (ImGui::RadioButton(Tr("Send this log"), selected_bug_log_ == i) && selected_bug_log_ != i) {
+          selected_bug_log_ = i;
+          bug_attach_dump_ = false;
+          ForgetBugPreview();
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+      }
+      ui.EndRows();
+      const auto& selected = bug_logs_[size_t(selected_bug_log_)];
+      if (report_ui::DrawLogFacts(ui, selected)) trg::OpenUrl(Utf8(selected.path));
+      const std::optional<std::filesystem::path> dump = BugReportDumpForSelectedLog();
+      if (selected.crashed) {
+        ImGui::BeginDisabled(sending || !dump);
+        if (ImGui::Checkbox(Tr("Attach crash report"), &bug_attach_dump_)) ForgetBugPreview();
+        ImGui::EndDisabled();
+        ui.Help(dump ? Tr("Includes the crash dump. It holds parts of the game's memory; only the developer can read it.")
+                     : Tr("The crash dump of this session cannot be sent, so only the log is."));
+      } else {
+        bug_attach_dump_ = false;
+      }
     }
-    if (ui.ButtonRow("Open GitHub Issues",
-                     "Create a new issue on GitHub and paste the copied summary along with your log file.",
-                     "Open GitHub Issues")) {
-      trg::OpenUrl(kIssuesUrl);
+
+    ui.Heading(Tr("3. Preview what will be sent"));
+    ImGui::BeginDisabled(sending || bug_log_scan_ != nullptr);
+    if (ui.ButtonRow(Tr("Preview"), Tr("Shows exactly what will be sent, after the privacy filter."),
+                     bug_preview_ ? Tr("Close preview") : Tr("Open preview"))) {
+      if (bug_preview_) ForgetBugPreview();
+      else if (AcceptBugDraft()) {
+        auto payload = BuildBugPayload();
+        if (payload.log_text.empty()) bug_draft_problem_ = "log_read";
+        else {
+          bug_preview_text_ = BugReportPreviewText(payload);
+          bug_preview_ = std::move(payload);
+        }
+      }
     }
-    if (!bug_diagnostic_block_.empty()) {
-      ui.Heading("Build diagnostic");
-      ui.Help("The complete unsupported-build diagnostic. Copy bug report summary includes all of it.");
-      ImGui::InputTextMultiline("##bug_diagnostic", bug_diagnostic_block_.data(), bug_diagnostic_block_.size() + 1,
-                                ImVec2(-FLT_MIN, 220.0f * ui.scale()), ImGuiInputTextFlags_ReadOnly);
-    } else if (!bug_log_preview_.empty()) {
-      ui.Heading("Sanitized log preview");
-      ui.Help("Personal folders and user paths are masked automatically in the summary below.");
-      ImGui::InputTextMultiline("##bug_preview", bug_log_preview_.data(), bug_log_preview_.size() + 1,
-                                ImVec2(-FLT_MIN, 180.0f * ui.scale()), ImGuiInputTextFlags_ReadOnly);
+    ImGui::EndDisabled();
+    ui.EndRows();
+    if (bug_draft_problem_ == "no_log" || bug_draft_problem_ == "log_read") {
+      ImGui::TextColored(ui.theme().warn_dot, "%s", Tr(bug_draft_problem_ == "no_log"
+          ? "There is no game log to send." : "That log could not be read. Choose another one and try again."));
     }
+    if (bug_preview_) {
+      ImGui::InputTextMultiline("##bug_preview", bug_preview_text_.data(), bug_preview_text_.size() + 1,
+                                ImVec2(-FLT_MIN, 300.0f * ui.scale()),
+                                ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+    }
+
+    ui.Heading(Tr("4. Send"));
+    if (!configured) {
+      ui.Help(Tr("The report service is currently unavailable."));
+    }
+    ImGui::BeginDisabled(!BugReportSendEnabled(url, sending || bug_log_scan_ != nullptr));
+    if (ui.ButtonRow(Tr("Send report"), Tr("Sends the selected log after the privacy filter is applied."),
+                     sending ? Tr("Sending...") : Tr("Send report"), true)) {
+      StartBugSubmit();
+    }
+    ImGui::EndDisabled();
+
+    const char* failure = nullptr;
+    if (ui_status_ == "config") failure = Tr("The report service is currently unavailable.");
+    else if (ui_status_ == "too_short") failure = Tr("The description is too short.");
+    else if (ui_status_ == "too_large") failure = Tr("The description is too long.");
+    else if (ui_status_ == "empty") failure = Tr("Enter a description first.");
+    else if (ui_status_ == "unreachable") failure = Tr("Could not reach the report service. Your draft was kept.");
+    else if (ui_status_ == "history_save_failed") failure = Tr("The report could not be saved on this PC. Your draft was kept.");
+    else if (!ui_status_.empty() && ui_status_ != "feedback_saved") failure = ui_status_.c_str();
+    if (report_ui::DrawSubmissionResult(ui, bug_dump_ != nullptr, bug_submit_ != nullptr,
+                                        bug_result_ticket_, failure, bug_result_remembered_)) {
+      bug_result_ticket_.clear();
+      ui_status_.clear();
+    }
+
+    DrawMyBugReports(ui, configured, sending);
+  }
+
+  void OpenBugReportDetails(std::string ticket) {
+    bug_open_ticket_ = bug_open_ticket_ == ticket ? std::string{} : std::move(ticket);
+    bug_read_ticket_.clear();
+    bug_read_text_.clear();
+    bug_read_unavailable_ = false;
+    bug_read_failed_ = false;
+    bug_fresh_reply_.clear();
+    bug_scroll_details_ = true;
+  }
+
+  void DrawMyBugReports(trg::Ui& ui, bool configured, bool sending) {
+    using namespace report_ui;
+    ui.EndRows();
+    const float scale = ui.scale();
+    const bool any = !bug_history_->reports_const().empty();
+    ImGui::Dummy(ImVec2(0, trg::layout::kSectionGap * scale));
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushFont(ui.fonts().semibold, trg::layout::kTextSection);
+    const char* title = Tr("My reports");
+    const float title_width = ImGui::CalcTextSize(title).x;
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    if (any) {
+      const auto& style = ImGui::GetStyle();
+      const float width = std::max(ButtonWidth("Refresh"), ButtonWidth("Checking...")) + kRefreshPadding * scale;
+      const float room = ImGui::GetContentRegionAvail().x;
+      if (room >= title_width + style.ItemSpacing.x + width) ImGui::SameLine(ImGui::GetCursorPosX() + room - width);
+      ImGui::BeginDisabled(!configured || sending || bug_status_ != nullptr);
+      if (ImGui::Button(Tr(bug_status_ ? "Checking..." : "Refresh"), ImVec2(width, 0))) StartBugStatus();
+      ImGui::EndDisabled();
+    }
+    ui.Help(Tr("Only reports sent from this PC are listed here."));
+    if (bug_check_failed_) HelpLine(ui.theme().warn_dot, Tr("Could not check for updates. The last known status is shown."));
+    if (!any) {
+      ui.Paragraph(Tr("No reports sent from this PC"));
+      return;
+    }
+
+    std::string toggled, removed, retry;
+    for (TrackedBugReport& report : bug_history_->mutable_reports()) {
+      const bool online = configured && !sending;
+      const bool clicked = DrawTrackedReportRow(ui, report, bug_open_ticket_ == report.ticket, online,
+          [&] { DrawBugReportDetails(ui, report, online, toggled, removed); },
+          [&] {
+            const auto description = ReportPreview(report.description);
+            ui.RowLeft(report.ticket.c_str(), description.c_str());
+            HelpLine(report.unavailable ? ui.theme().dim : ui.theme().accent, StatusText(report));
+            if (report.message_unseen) NewReplyMarker(ui);
+            HelpLine(ui.theme().dim, DateText(report.submitted_at));
+          });
+      if (clicked) {
+        if (report.status == "sending") retry = report.client_key;
+        else toggled = report.ticket;
+      }
+    }
+    ui.EndRows();
+    if (!toggled.empty()) OpenBugReportDetails(toggled);
+    if (!removed.empty()) {
+      bug_history_->Remove(removed);
+      bug_history_->Save();
+      OpenBugReportDetails(removed);
+    }
+    if (!retry.empty()) StartBugSubmit(retry);
+  }
+
+  void DrawBugReportDetails(trg::Ui& ui, TrackedBugReport& report, bool online,
+                            std::string& toggled, std::string& removed) {
+    using namespace report_ui;
+    ui.EndRows();
+    if (report.message_unseen) bug_fresh_reply_ = report.ticket;
+    if (report.message_unseen || report.unseen) {
+      report.message_unseen = report.unseen = false;
+      bug_history_->Save();
+      UpdateBugNotifications();
+    }
+    const float scale = ui.scale();
+    const float pad = kFramePadding * scale;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImDrawListSplitter layers;
+    layers.Split(draw, 2);
+    layers.SetCurrentChannel(draw, 1);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (std::exchange(bug_scroll_details_, false)) KeepInView(origin.y, scale);
+
+    ImGuiWindow* window = CurrentWindow();
+    const float work_right = window ? window->WorkRect.Max.x : 0.0f;
+    const float content_right = window ? window->ContentRegionRect.Max.x : 0.0f;
+    ImGui::Dummy(ImVec2(0, pad));
+    ImGui::Indent(pad);
+    if (window) {
+      window->WorkRect.Max.x -= pad;
+      window->ContentRegionRect.Max.x -= pad;
+    }
+
+    DrawSummary(ui, report, toggled);
+    ImGui::Dummy(ImVec2(0, kDetailGap * scale));
+    if (report.unavailable) {
+      HelpLine(ui.theme().warn_dot, Tr("This report is no longer available online."), true);
+    }
+    if (!report.player_message.empty()) {
+      DrawDeveloperMessage(ui, report.player_message, bug_fresh_reply_ == report.ticket);
+      ImGui::Dummy(ImVec2(0, kDetailGap * scale));
+    }
+    if (!report.unavailable && report.status == "awaiting_player_test") {
+      if (report.test_feedback == "fixed") {
+        HelpLine(ui.theme().accent, Tr("You confirmed that this issue is fixed"), true);
+      } else if (report.test_feedback == "not_fixed") {
+        QuestionLabel(ui, "You reported that the issue is still happening");
+        HelpLine(ui.theme().dim, Tr("Send a new report with the log of a session where it happened, so the developer gets fresh details."), true);
+        if (ImGui::Button(Tr("Send a new report"))) {
+          bug_scroll_form_ = true;
+          RefreshBugReportLogs(true);
+        }
+      } else {
+        QuestionLabel(ui, "Did this fix the issue?");
+        ImGui::BeginDisabled(!online || bug_feedback_ != nullptr || bug_status_ != nullptr);
+        if (ImGui::Button(Tr("Yes, fixed"))) StartBugFeedback(report.ticket, "fixed");
+        if (ImGui::GetContentRegionAvail().x >= ButtonWidth("No, still happening") + ImGui::GetStyle().ItemSpacing.x) ImGui::SameLine();
+        if (ImGui::Button(Tr("No, still happening"))) StartBugFeedback(report.ticket, "not_fixed");
+        ImGui::EndDisabled();
+        if (bug_feedback_ && bug_feedback_->ticket == report.ticket) HelpLine(ui.theme().dim, Tr("Sending your answer..."));
+      }
+    }
+    DrawFacts(ui, report);
+    ImGui::Dummy(ImVec2(0, kDetailGap * scale));
+    const bool shown = bug_read_ticket_ == report.ticket;
+    ImGui::BeginDisabled(!online || bug_read_ != nullptr || bug_status_ != nullptr);
+    if (ImGui::Button(Tr(bug_read_ && shown ? "Loading..." : shown ? "Hide report" : "What was sent"))) {
+      bug_read_ticket_ = shown ? std::string{} : report.ticket;
+      bug_read_text_.clear();
+      bug_read_unavailable_ = false;
+      bug_read_failed_ = false;
+      if (!shown) StartBugRead(report.ticket);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ConfirmRemoval(ui)) removed = report.ticket;
+    HelpLine(ui.theme().dim, Tr("Removes it from this list only. The report stays with the developer."));
+    if (bug_read_ticket_ == report.ticket) {
+      if (bug_read_failed_) HelpLine(ui.theme().warn_dot, Tr("Could not load the report."));
+      if (bug_read_unavailable_) HelpLine(ui.theme().warn_dot, Tr("This report is no longer available online."));
+      if (!bug_read_text_.empty()) {
+        ImGui::InputTextMultiline("##sent", bug_read_text_.data(), bug_read_text_.size() + 1,
+                                  ImVec2(-FLT_MIN, kSentReportHeight * scale),
+                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+      }
+    }
+    if (report.has_dump && report.dump_status != "stored") {
+      ImGui::BeginDisabled(!online || bug_status_ != nullptr);
+      if (ui.ButtonRow(Tr("Crash dump"), Tr("Resume the crash dump upload."), Tr("Retry upload"))) StartBugDump(report.ticket);
+      ImGui::EndDisabled();
+      ui.EndRows();
+    }
+    ImGui::Dummy(ImVec2(0, pad));
+    const float bottom = ImGui::GetItemRectMax().y;
+    if (window) {
+      window->WorkRect.Max.x = work_right;
+      window->ContentRegionRect.Max.x = content_right;
+    }
+    ImGui::Unindent(pad);
+    layers.SetCurrentChannel(draw, 0);
+    DrawFrame(ui, origin, ImVec2(origin.x + width, bottom));
+    layers.Merge(draw);
+  }
+
+  void UpdateBugNotifications() {
+    bug_has_updates_ = std::any_of(bug_history_->reports_const().begin(), bug_history_->reports_const().end(),
+                                   [](const auto& report) { return report.unseen || report.message_unseen; });
   }
 
   std::filesystem::path FindLicensesFile() const {
@@ -1706,8 +2604,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::array<PageIconSlot, kLauncherPageOrder.size()> page_icons_;
   std::vector<BugReportLogEntry> bug_logs_;
   int selected_bug_log_ = -1;
-  std::string bug_log_preview_;
-  std::string bug_diagnostic_block_;
+  struct BugLogScan {
+    std::atomic<bool> done{false};
+    std::filesystem::path chosen;
+    std::vector<BugReportLogEntry> logs;
+  };
+  std::shared_ptr<BugLogScan> bug_log_scan_;
   std::unique_ptr<ContentPage> content_;
   std::unique_ptr<trg::Launcher> launcher_;
   ImGuiGamepad gamepad_;
@@ -1749,6 +2651,75 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::filesystem::path cached_licenses_path_;
   BugReportFacts cached_bug_facts_;
   bool bug_logs_loaded_ = false;
+
+  struct BugSubmitTask {
+    std::atomic<bool> done{false};
+    bool ok = false;
+    std::string error;
+    TrackedBugReport report;
+  };
+  struct BugStatusTask {
+    std::atomic<bool> done{false};
+    bool ok = false;
+    std::vector<TrackedBugReport> reports;
+  };
+  struct BugFeedbackTask {
+    std::atomic<bool> done{false};
+    std::string ticket;
+    bool ok = false;
+    std::string error;
+    std::string test_feedback;
+    int64_t revision = 0;
+  };
+  struct BugReadTask {
+    std::atomic<bool> done{false};
+    std::string ticket;
+    bool ok = false;
+    bool unavailable = false;
+    std::string text;
+    std::string error;
+  };
+  struct BugDumpTask {
+    std::atomic<bool> done{false};
+    std::string ticket;
+    bool ok = false;
+    std::string error;
+    std::string dump_status;
+  };
+  std::unique_ptr<BugReportHistory> bug_history_;
+  std::string bug_description_;
+  std::string bug_preview_text_;
+  std::optional<BugReportPayload> bug_preview_;
+  std::string bug_draft_problem_;
+  bool bug_focus_description_ = false;
+  bool bug_attach_dump_ = false;
+  std::shared_ptr<BugSubmitTask> bug_submit_;
+  std::shared_ptr<BugStatusTask> bug_status_;
+  std::shared_ptr<BugFeedbackTask> bug_feedback_;
+  std::shared_ptr<BugReadTask> bug_read_;
+  std::shared_ptr<BugDumpTask> bug_dump_;
+  std::string bug_open_ticket_;
+  std::string bug_read_ticket_;
+  std::string bug_read_text_;
+  bool bug_read_unavailable_ = false;
+  bool bug_read_failed_ = false;
+  std::string bug_result_ticket_;
+  bool bug_result_remembered_ = false;
+  bool bug_has_updates_ = false;
+  bool bug_check_failed_ = false;
+  int bug_last_page_frame_ = -2;
+  std::chrono::steady_clock::time_point bug_next_status_check_{};
+  bool bug_scroll_details_ = false;
+  bool bug_scroll_form_ = false;
+  std::string bug_fresh_reply_;
+  bool bug_refresh_wanted_ = false;
+  std::jthread bug_log_worker_;
+  std::jthread bug_submit_worker_;
+  std::jthread bug_status_worker_;
+  std::jthread bug_feedback_worker_;
+  std::jthread bug_read_worker_;
+  std::jthread bug_dump_worker_;
+  std::string ui_status_;
   std::string last_language_;
   LauncherFramePacer pacer_;
   LauncherLoopMonitor loop_monitor_;

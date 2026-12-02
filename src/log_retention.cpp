@@ -1,5 +1,7 @@
 #include "log_retention.h"
 
+#include "log_path.h"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -98,9 +100,14 @@ bool IsReparseOrSymlink(const std::filesystem::path& path) {
   return false;
 }
 
+std::string PathUtf8(const std::filesystem::path& path) {
+  const auto u8 = path.u8string();
+  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 bool ContainsForbiddenSegment(const std::filesystem::path& path) {
   for (const auto& part : path) {
-    const std::string name = part.string();
+    const std::string name = PathUtf8(part);
     if (name == "." || name == ".." || name == ".git" || name == ".claude") {
       return true;
     }
@@ -239,8 +246,13 @@ RetentionResult EnforceLogRetention(const std::filesystem::path& logs_dir,
 
   std::string active_stem;
   if (!active_log.empty()) {
-    active_stem = SessionStemFromArtifact(active_log.filename().string());
+    active_stem = SessionStemFromArtifact(PathUtf8(active_log.filename()));
   }
+  const unsigned first_number = FirstAllocatedLogNumber(canonical_dir, "crackdown");
+  const auto managed = [first_number](std::string_view stem) {
+    return first_number && stem.starts_with(kLogPrefix) &&
+           NumberedLogSequence(stem.substr(kLogPrefix.size())) >= first_number;
+  };
 
   auto safe_remove = [&](const std::filesystem::path& target) {
     if (IsReparseOrSymlink(target)) {
@@ -277,17 +289,16 @@ RetentionResult EnforceLogRetention(const std::filesystem::path& logs_dir,
       ++result.skipped_unrelated;
       continue;
     }
-    const std::string name = entry_path.filename().string();
+    const std::string name = PathUtf8(entry_path.filename());
+    const std::string stem = SessionStemFromArtifact(name);
+    if (!managed(stem)) {
+      ++result.skipped_unrelated;
+      continue;
+    }
     if (IsOwnedDiscardMarkerName(name)) {
       discard_markers.push_back(entry_path);
       continue;
     }
-    const std::string stem = SessionStemFromArtifact(name);
-    if (stem.empty()) {
-      ++result.skipped_unrelated;
-      continue;
-    }
-
     SessionGroup& group = groups[stem];
     group.stem = stem;
     if (!active_stem.empty() && stem == active_stem) {
@@ -308,7 +319,7 @@ RetentionResult EnforceLogRetention(const std::filesystem::path& logs_dir,
 
   // First process .discard markers for non-active, non-crash logs without paired dumps.
   for (const std::filesystem::path& marker : discard_markers) {
-    const std::string stem = SessionStemFromArtifact(marker.filename().string());
+    const std::string stem = SessionStemFromArtifact(PathUtf8(marker.filename()));
     if (!active_stem.empty() && stem == active_stem) {
       continue;
     }
@@ -356,6 +367,13 @@ RetentionResult EnforceLogRetention(const std::filesystem::path& logs_dir,
       } else {
         ++result.kept_normal;
       }
+      continue;
+    }
+    if (!group.is_crash && std::all_of(group.log_files.begin(), group.log_files.end(),
+                                       [](const auto& file) {
+                                         std::error_code size_error;
+                                         return std::filesystem::file_size(file, size_error) == 0;
+                                       })) {
       continue;
     }
     if (group.is_crash) {

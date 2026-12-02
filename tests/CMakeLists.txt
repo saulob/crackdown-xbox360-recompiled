@@ -61,6 +61,13 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
     crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
 
+    include(../cmake/crackdown_launcher.cmake)
+    crackdown_add_headless_runtime_test(crackdown_bug_report_imgui_tests bug_report_imgui_tests.cpp)
+    target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp)
+    target_include_directories(crackdown_bug_report_imgui_tests PRIVATE "${CRACKDOWN_SRC_DIR}")
+    target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
+    target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
+
     add_executable(crackdown_lote8_sdl_input_tests
         lote8_sdl_input_tests.cpp
         ../src/controller_db.cpp
@@ -112,6 +119,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/diagnostics.cpp
         ../src/lifecycle.cpp
         ../src/log_filter.cpp
+        ../src/log_path.cpp
         ../src/log_retention.cpp
         ../src/privacy.cpp
         ../src/session_log.cpp

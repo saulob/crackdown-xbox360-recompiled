@@ -30,6 +30,10 @@ crackdown_add_test(lote9_launcher_parity_tests
     SOURCES
         lote9_launcher_parity_tests.cpp
         ../src/launcher_bug_report.cpp
+        ../src/launcher_bug_report_client.cpp
+        ../src/log_path.cpp
+        ../src/log_retention.cpp
+        ../src/updater/json.cpp
         ../src/launcher_l10n.cpp
         ../src/page_icons.cpp
         ../src/build_diagnostics.cpp
