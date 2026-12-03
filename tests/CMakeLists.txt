@@ -155,6 +155,8 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     # Title and Settings() users: setting_access.cpp resolves the settings the runtime registers.
     crackdown_add_headless_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
     target_sources(crackdown_title_thread_shutdown_tests PRIVATE ../src/setting_access.cpp)
+    crackdown_add_headless_runtime_test(crackdown_guest_memory_shutdown_tests guest_memory_shutdown_tests.cpp)
+    target_sources(crackdown_guest_memory_shutdown_tests PRIVATE ../src/setting_access.cpp ../src/audio_pcm_firewall.cpp)
     crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
 
     # These two use rex::kernel::APU, XMADecoder, StateOf/TitleState and rex::xam::SocketObject, which the v0.12 shared

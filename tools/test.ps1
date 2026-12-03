@@ -264,6 +264,8 @@ function Build-TestCatalog {
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
     $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote1', 'lote3', 'lote4', 'lote5') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'audio hook guest memory while the runtime shuts down (headless runtime)' -Exe 'crackdown_guest_memory_shutdown_tests' `
+        -Target 'crackdown_guest_memory_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'shutdown', 'lote3') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 1 runtime hardening tests (patches 0105-0112)' -Exe 'crackdown_lote1_runtime_tests' `
         -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 3 audio, XMA and mixer runtime tests (patches 0119-0123)' -Exe 'crackdown_lote3_audio_runtime_tests' `
