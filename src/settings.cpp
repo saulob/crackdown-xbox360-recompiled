@@ -59,7 +59,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "resolution_scale",
       "internal_render_scale",
       "swap_post_effect",
-      "crackdown_msaa_compatibility",
+      kMultisamplingSetting,
       "crackdown_detailed_logging",
       "anisotropic_override",
       "mnk_mode",
@@ -217,6 +217,9 @@ void ApplyPlayerSettingsFile(const std::filesystem::path& path) {
 }  // namespace
 
 void LoadPlayerSettings(const std::filesystem::path& path) {
+  if (MigratePlayerSettings(path, MigrateLegacyMsaaSetting)) {
+    REXLOG_INFO("Player settings: the Multisampling choice moved to {}", kMultisamplingSetting);
+  }
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {
@@ -415,7 +418,13 @@ void GameSettings::ApplyDisplayMode() const {
 }
 
 void ApplyMultisampling(rex::SettingLayer layer) {
-  SetSettingText("native_2x_msaa", Native2xMsaaFor(Settings().msaa_compatibility.Get()) ? "true" : "false", layer);
+  const Multisampling mode = ParseMultisampling(Settings().msaa_mode.Get());
+  SetSettingText("native_2x_msaa", Native2xMsaaFor(mode) ? "true" : "false", layer);
+  if (!SetSettingText("single_sample_surfaces", SingleSampleSurfacesFor(mode) ? "true" : "false", layer)) {
+    return;
+  }
+  REXLOG_INFO("Multisampling: requested {}, host samples for 2x/4x guest surfaces {}/{}", MultisamplingText(mode),
+              HostSampleCount(mode, 2, true), HostSampleCount(mode, 4, true));
 }
 
 // ReXGlue takes the guest video mode from the window cvars while a video_mode cvar holds its default. The window has

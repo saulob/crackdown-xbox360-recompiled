@@ -106,6 +106,25 @@ bool WriteFileAtomic(const std::filesystem::path& file, std::string_view text, s
   return true;
 }
 
+bool MigratePlayerSettings(const std::filesystem::path& file, std::string (*migrate)(const std::string&)) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(file, ec)) {
+    return false;
+  }
+  const uintmax_t size = std::filesystem::file_size(file, ec);
+  std::string text;
+  if (ec || size > kMaxSettingsBytes || !ReadFile(file, text)) {
+    return false;
+  }
+  const std::string migrated = migrate(text);
+  if (migrated == text) {
+    return false;
+  }
+  const std::filesystem::path backup = BackupPath(file, ".bak");
+  std::filesystem::copy_file(file, backup, std::filesystem::copy_options::overwrite_existing, ec);
+  return !ec && WriteFileAtomic(file, migrated);
+}
+
 SettingsFileResult CheckPlayerSettings(const std::filesystem::path& file) {
   SettingsFileResult result;
   std::error_code ec;

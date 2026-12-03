@@ -80,6 +80,8 @@
 #include "platform.h"
 #include "presentation_setting.h"
 #include "setting_access.h"
+#include "multisampling.h"
+#include "updater/update_platform.h"
 #include "settings.h"
 #include "ui_texture.h"
 #include "update_config.h"
@@ -1398,10 +1400,11 @@ class LauncherDialog final : public rex::ui::DialogBase {
              {{"100", "100% Native"}, {"75", "75% Performance"}, {"50", "50% Low-end"}});
     ui.Choice("Anti-aliasing", "Smooths jagged edges after the frame is drawn. Extreme is softer but cleaner.",
               "swap_post_effect", "none", {{"none", "Off"}, {"fxaa", "FXAA"}, {"fxaa_extreme", "FXAA Extreme"}});
-    ui.Toggle("Multisampling",
-              "The game draws parts of the scene with multisampling, which cannot be turned off. 2\xC3\x97 MSAA is "
-              "fastest; try 4\xC3\x97 only if the 2\xC3\x97 parts show graphics problems.",
-              "crackdown_msaa_compatibility", false, "2\xC3\x97 MSAA", "4\xC3\x97 MSAA (Compatibility)");
+    ui.Combo("Multisampling",
+             "Disable multisampling for better performance, use the original 2x MSAA, or select 4x MSAA for "
+             "compatibility.",
+             kMultisamplingSetting, "2x",
+             {{"off", "Off"}, {"2x", "2\xC3\x97 MSAA"}, {"4x", "4\xC3\x97 MSAA (Compatibility)"}});
     ui.Choice("Texture filtering",
               "Anisotropic filtering keeps textures sharp at oblique angles. Game leaves it to the game.",
               "anisotropic_override", "3",
@@ -2811,7 +2814,7 @@ void UpdateLauncherFonts(float density) {
 }
 
 bool ShouldShowLauncher(const std::filesystem::path& game_dir, bool content_ready) {
-  g_skipped_once = Settings().skip_launcher.Get();
+  g_skipped_once = Settings().skip_launcher.Get() || ArgumentsSkipLauncher(trg::update::CurrentProcessArguments());
   ResetSetting("crackdown_skip_launcher");
   return LauncherWanted(CheckAndLogGameFiles(game_dir).state == GameFiles::kReady && content_ready, g_skipped_once,
                         ShiftHeld(), Settings().launcher.Get());

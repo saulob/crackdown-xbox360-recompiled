@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "user_data.h"
 
@@ -61,6 +62,17 @@ inline bool LauncherWanted(bool game_ready, bool skip_once, bool shift_held, boo
     return true;
   }
   return !skip_once && (shift_held || enabled);
+}
+
+// The relaunch after a window change carries the skip on its command line, which the SDK applies only after the app
+// has configured, so the launcher decision has to read it from the arguments.
+inline bool ArgumentsSkipLauncher(const std::vector<std::string>& arguments) {
+  for (const std::string& argument : arguments) {
+    if (argument == "--crackdown_skip_launcher=true" || argument == "--crackdown.skip_launcher=true") {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Shown when the game files are not ready, when Shift is held, or unless the player turned it off. Not shown on the

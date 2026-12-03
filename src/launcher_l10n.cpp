@@ -132,10 +132,10 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Suaviza bordas serrilhadas ap\xC3\xB3s o quadro ser desenhado. Extremo \xC3\xA9 mais suave e limpo."},
       {"FXAA Extreme", "FXAA Extremo"},
       {"Multisampling", "Multisampling"},
-      {"The game draws parts of the scene with multisampling, which cannot be turned off. 2\xC3\x97 MSAA is "
-       "fastest; try 4\xC3\x97 only if the 2\xC3\x97 parts show graphics problems.",
-       "O jogo desenha partes da cena com multisampling. 2\xC3\x97 MSAA \xC3\xA9 mais r\xC3\xA1pido; tente 4\xC3\x97 apenas se "
-       "houver artefatos gr\xC3\xA1""ficos."},
+      {"Disable multisampling for better performance, use the original 2x MSAA, or select 4x MSAA for "
+       "compatibility.",
+       "Desative a multiamostragem para melhorar o desempenho, utilize o MSAA 2x original ou selecione MSAA 4x para "
+       "compatibilidade."},
       {"4\xC3\x97 MSAA (Compatibility)", "4\xC3\x97 MSAA (Compatibilidade)"},
       {"Texture filtering", "Filtragem de textura"},
       {"Anisotropic filtering keeps textures sharp at oblique angles. Game leaves it to the game.",

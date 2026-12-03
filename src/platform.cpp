@@ -259,8 +259,8 @@ const char* GraphicsBackendName() {
 #endif
 }
 
-void InstallCrashReports() {
-  const std::filesystem::path file = ActiveLogFile();
+void InstallCrashReports(const std::filesystem::path& log_file) {
+  const std::filesystem::path file = log_file.empty() ? ActiveLogFile() : log_file;
   if (file.empty()) {
     REXLOG_WARN("Crash reporting disabled: the current log file could not be resolved");
     return;

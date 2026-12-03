@@ -1,0 +1,1 @@
+crackdown_add_test(launcher_handoff_tests SOURCES launcher_handoff_tests.cpp SDK_HEADERS)

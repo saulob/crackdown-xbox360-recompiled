@@ -190,8 +190,8 @@ and `Test-RexglueV012Candidate`. Nothing here was run on a GPU, with audio, or w
 | Pending | 0 |
 | **Original patches decided** | **146** |
 
-The candidate directory holds 137 patches: 84 shared, 33 Windows only and 20 Linux only. The Windows series applies
-117 patches and the Linux series 104. Counts are derived from the directories and the decision rows, and the tests
+The candidate directory holds 138 patches: 85 shared, 33 Windows only and 20 Linux only. The Windows series applies
+118 patches and the Linux series 105. Counts are derived from the directories and the decision rows, and the tests
 recompute them.
 
 ### Stage 1 classification corrections
@@ -400,6 +400,7 @@ gives the application the capability back, and none is an upstream fix. 0164 and
 | `0171-present-thread-redraws-overlays-without-title-frames.patch` | `src/gpu/present_thread.cpp` | The present thread waits 16 ms instead of 100 ms for a frame while an overlay drew in the previous turn, so the launcher and overlays stay at display rate when the title produces no frames. Shared. |
 | `0172-content-and-file-request-diagnostics.patch` | `src/xam/xam_content.cpp`, `src/xam/xam_ui.cpp`, `src/kernel/xboxkrnl/xboxkrnl_io.cpp` | Diagnostics only. `XamContentCreate` logs each request and its outcome, `XamContentClose`, `XamContentDelete` and `XamShowDeviceSelectorUI` log their result, and `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` log a failed request or any request on a content mount, up to a fixed count. No result changes. Shared. |
 | `0173-nt-file-io-reports-pending-on-async-handles.patch` | `src/kernel/xboxkrnl/xboxkrnl_io.cpp`, `tests/unit/kernel/files_test.cpp` | `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` return `STATUS_PENDING` for every successful request on a non-synchronous handle, as v0.10.0 did, instead of only for unbuffered ones. Status block, byte count and event are unchanged, and failed or end-of-file requests return their own status. Crackdown's ReadFile/WriteFile wrappers accept a nonzero return only when the last error is 997, so an immediate success on a buffered overlapped handle sent the save state machine to its error state. The SDK tests cover the 20 byte `Crackdown.sav` read and write. Shared. |
+| `0174-single-sample-surfaces.patch` | `src/gpu/xenos/draw_state.h`, `src/gpu/xenos/draw_state.cpp`, `src/gpu/xenos/xenos_settings.h`, `src/gpu/xenos/command_processor.cpp`, `src/gpu/xenos/pipeline/render_target/cache.cpp`, `src/base/settings/aliases.cpp`, `src/gpu/xenos/command_processor.cpp`, `src/gpu/xenos/d3d12/command_processor.cpp`, `src/gpu/xenos/d3d12/pipeline_cache.cpp`, `src/gpu/xenos/d3d12/render_target_cache.cpp`, `src/gpu/xenos/draw_extent_estimator.cpp`, `src/gpu/xenos/vulkan/command_processor.cpp`, `src/gpu/xenos/vulkan/pipeline_cache.cpp`, `src/gpu/xenos/vulkan/render_target_cache.cpp`, `tests/unit/gpu/draw_state_test.cpp` | `gpu.xenos.single_sample_surfaces`: `draw_state::GetSurfaceInfo` returns RB_SURFACE_INFO with the sample count reported as 1x while the setting is on, and the render target cache, resolve, draw extent, pipeline keys and Vulkan render pass read it instead of the register, so no multisampled host render target exists. The guest register is not rewritten. Read once at command processor setup, restart required. Shared. |
 
 ## Legacy setting aliases
 

@@ -29,8 +29,10 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(bool, show_fps, true, "Show the frame rate in the window title");
   REX_SETTING(bool, show_render_resolution, false, "Show the render resolution in the window title");
   REX_SETTING(bool, show_frame_counter, false, "Show the frame rate in the corner (F2 toggles it while playing)");
-  REX_SETTING(bool, msaa_compatibility, false,
-              "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose native 2x MSAA misrenders");
+  REX_SETTING(std::string, msaa_mode, "2x",
+              "Multisampling: off (single-sample render targets), 2x, or 4x (draws the game's 2x targets with 4x MSAA "
+              "for GPUs or drivers whose native 2x MSAA misrenders)",
+              rex::Allowed("off", "2x", "4x"));
   REX_SETTING(rex::i32, log_max_file_size_mb, 30,
               "Size at which a session log stops taking routine lines, 0 for no limit", rex::Range{0, 1024});
   REX_SETTING(bool, detailed_logging, true, "Keep logs for normal sessions (crash logs are always preserved)");
@@ -91,7 +93,7 @@ void SyncSavedCheats();
 // Makes the file loadable (ReXGlue discards a whole file for one invalid line), then loads it.
 void LoadPlayerSettings(const std::filesystem::path& path);
 
-// Sets gpu.xenos.native_2x_msaa from the launcher's Multisampling choice.
+// Sets gpu.xenos.native_2x_msaa and gpu.xenos.single_sample_surfaces from the launcher's Multisampling choice.
 void ApplyMultisampling(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
 // Sets the guest video mode to the Aspect Ratio's canvas, whatever the window size. 16:9 Original sets none. The video

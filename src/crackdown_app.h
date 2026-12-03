@@ -162,7 +162,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     shipped_config_ = port_folder / "crackdown.toml";
     if (const auto inherited = crackdown::TakeInheritedSessionLog()) {
       inherited_log_ = *inherited;
-      crackdown::InstallCrashReports();
+      crackdown::InstallCrashReports(inherited_log_);
     }
     ChooseUserData();
     const std::filesystem::path user_root = startup_.user_data.root;
@@ -195,13 +195,15 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     // changes one of them.
     derived_settings_ = rex::Bind([this](const auto&...) { ApplyDerivedSettings(); }, crackdown::Settings().aspect_ratio,
                                   crackdown::Settings().graphics_adapter, crackdown::Settings().resolution_scale,
-                                  crackdown::Settings().language, crackdown::Settings().msaa_compatibility);
+                                  crackdown::Settings().language, crackdown::Settings().msaa_mode);
 
     crackdown::ApplyDetailedLogging();
     AttachLog(user_root);
     crackdown::SetCrashSessionContext(crackdown::CurrentSessionId().c_str(), crackdown::BuildConfigurationName(),
                                       crackdown::GraphicsBackendName());
-    crackdown::InstallCrashReports();
+    if (inherited_log_.empty()) {
+      crackdown::InstallCrashReports();
+    }
 
     const std::filesystem::path game_root = GameRoot();
     show_launcher_ = crackdown::ShouldShowLauncher(game_root, !crackdown::content::UnsafeContent(startup_.content));
@@ -247,6 +249,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     }
     crackdown::ApplyDetailedLogging();
     ApplyPipelineWorkerLimit();
+    crackdown::ApplyMultisampling(rex::SettingLayer::kFile);
     crackdown::InstallSessionLogCleanup();
     REXLOG_INFO("Crackdown port {} ({}, {}, ReXGlue SDK {})", CRACKDOWN_PORT_VERSION, crackdown::ArchitectureName(),
                 crackdown::GraphicsBackendName(), REXGLUE_VERSION_STRING);
@@ -263,6 +266,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     game_settings_.CaptureLateRegistered();
 
     void* handle = WindowNativeHandle(ui);
+    (void)crackdown::Settings().skip_launcher.Reset();
     if (crackdown::Settings().launcher_handoff.Get()) {
       (void)crackdown::Settings().launcher_handoff.Reset();
       crackdown::CompleteLauncherHandoff(handle);
@@ -698,6 +702,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     summary.graphics_config = "aspect=" + crackdown::Settings().aspect_ratio.Get() +
                               " | render_scale=" + crackdown::SettingText("resolution_scale") +
                               " | internal_scale=" + crackdown::SettingText("internal_render_scale") +
+                              " | msaa=" + crackdown::Settings().msaa_mode.Get() +
                               " | fullscreen=" + crackdown::SettingText("fullscreen");
     summary.audio_config = "backend=" + crackdown::SettingText("apu") +
                            " | max_queued_frames=" + crackdown::SettingText("apu_max_queued_frames");

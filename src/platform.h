@@ -26,7 +26,8 @@ std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::stri
 
 // Windows: caches the current run's log file and installs the unhandled exception filter that appends
 // a CRASH REPORT block and writes a paired minidump. A no-op on Linux.
-void InstallCrashReports();
+// Installs crash reporting for `log_file`, or for the active log when it is empty.
+void InstallCrashReports(const std::filesystem::path& log_file = {});
 void ShutdownCrashReports();
 
 // The architecture this build runs as ("x86-64", "arm64", ...), for the startup log line.

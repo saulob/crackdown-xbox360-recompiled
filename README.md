@@ -136,7 +136,7 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 - **Render resolution**: Original (1280x720 at 16:9), 2x (recommended for 1440p), 3x or 4x
 - **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end
 - **Anti-aliasing**: Off, FXAA or FXAA Extreme
-- **Multisampling**: 2x MSAA (default), or 4x MSAA (Compatibility) if 2x shows graphics problems on your GPU or driver
+- **Multisampling**: 2x MSAA (default), Off (single-sample render targets, for performance), or 4x MSAA (Compatibility) if 2x shows graphics problems on your GPU or driver. Applies at the next start; an earlier Compatibility choice is kept as 4x MSAA
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x
 
 ### Gameplay
