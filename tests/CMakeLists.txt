@@ -22,8 +22,17 @@ set(CRACKDOWN_PATCH_DIR "${CRACKDOWN_REPO_ROOT}/patches/${CRACKDOWN_SDK_STACK}")
 file(STRINGS "${CRACKDOWN_PATCH_DIR}/baseline.env" _crackdown_version_line REGEX "^SDK_VERSION=")
 string(REGEX REPLACE "^SDK_VERSION=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_VERSION "${_crackdown_version_line}")
 
-# The patched ReXGlue source tree the build prepares from the baseline; its src/ holds the private headers.
-set(CRACKDOWN_SDK_SRC_DIR "${CRACKDOWN_REPO_ROOT}/out/rexglue-sdk-src" CACHE PATH "Patched ReXGlue source tree")
+# The patched ReXGlue source tree the build prepares from the baseline; its src/ holds the private headers. tools/test.ps1
+# passes the workspace it resolved; the default is the folder tools/sdk-workspace.ps1 names for the baseline.
+file(STRINGS "${CRACKDOWN_PATCH_DIR}/baseline.env" _crackdown_commit_line REGEX "^SDK_COMMIT=")
+string(REGEX REPLACE "^SDK_COMMIT=([^\r\n]*).*" "\\1" _crackdown_sdk_commit "${_crackdown_commit_line}")
+string(SUBSTRING "${_crackdown_sdk_commit}" 0 12 _crackdown_sdk_commit_short)
+if(DEFINED ENV{CRACKDOWN_SDK_SOURCE} AND NOT "$ENV{CRACKDOWN_SDK_SOURCE}" STREQUAL "")
+    set(_crackdown_sdk_default "$ENV{CRACKDOWN_SDK_SOURCE}")
+else()
+    set(_crackdown_sdk_default "${CRACKDOWN_REPO_ROOT}/out/rexglue-sdk-${CRACKDOWN_SDK_VERSION}-${_crackdown_sdk_commit_short}")
+endif()
+set(CRACKDOWN_SDK_SRC_DIR "${_crackdown_sdk_default}" CACHE PATH "Patched ReXGlue source tree")
 set(CRACKDOWN_SDK_SRC_READY OFF)
 if(EXISTS "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/include/rex/kernel/heap.h")
     file(READ "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" _crackdown_sdk_cmake)
@@ -50,7 +59,7 @@ function(crackdown_add_test name)
     target_compile_options(${name} PRIVATE -Wall -Wextra)
     if(ARG_SDK_HEADERS)
         if(CRACKDOWN_SDK_SRC_READY)
-            target_include_directories(${name} BEFORE SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
+            target_include_directories(${name} SYSTEM BEFORE PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
         endif()
         target_include_directories(${name} SYSTEM PRIVATE "${CRACKDOWN_SDK_DIR}/include")
     endif()
@@ -62,7 +71,7 @@ endfunction()
 # patch folder of the active stack. Only for targets created while CRACKDOWN_SDK_SRC_READY.
 function(crackdown_use_pinned_sdk_source target)
     # Patches 0158-0163 change public headers, so the patched include comes before the stock installed one.
-    target_include_directories(${target} BEFORE SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
+    target_include_directories(${target} SYSTEM BEFORE PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
     target_include_directories(${target} SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/src" "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/tomlplusplus/include")
     target_compile_definitions(${target} PRIVATE
         CRACKDOWN_PATCH_DIR="${CRACKDOWN_PATCH_DIR}"
@@ -193,6 +202,15 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/setting_access.cpp
     )
     target_compile_definitions(crackdown_lote11_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
+
+    crackdown_add_runtime_exe(crackdown_cache_device_tests
+        cache_device_tests.cpp
+        ../src/cache_device.cpp
+        ../src/save_compat.cpp
+    )
+    target_compile_definitions(crackdown_cache_device_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
+
+    crackdown_add_runtime_exe(crackdown_guest_stop_tests guest_stop_tests.cpp)
 
     crackdown_add_runtime_exe(crackdown_settings_migration_tests settings_migration_tests.cpp ../src/setting_access.cpp)
 

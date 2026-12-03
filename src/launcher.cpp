@@ -1629,12 +1629,19 @@ class LauncherDialog final : public rex::ui::DialogBase {
     return text;
   }
 
+  // Hang blocks go first: the size limit cuts the end of the text, and a hang stack is useless when shortened.
+  std::string LogTextWithHangBlocks(const std::filesystem::path& log, const std::string& diagnostic) const {
+    std::string text = ReadHangReportBlocks(log, LocalSanitizeRoots());
+    text += diagnostic.empty() ? ReadSanitizedLogTail(log, LocalSanitizeRoots()) : diagnostic;
+    return text;
+  }
+
   std::string BugReportLogText(bool* clipped) const {
     std::string text;
     if (selected_bug_log_ >= 0 && selected_bug_log_ < int(bug_logs_.size())) {
       const std::filesystem::path& log = bug_logs_[size_t(selected_bug_log_)].path;
       const std::string diagnostic = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
-      text = diagnostic.empty() ? ReadSanitizedLogTail(log, LocalSanitizeRoots()) : diagnostic;
+      text = LogTextWithHangBlocks(log, diagnostic);
     }
     return FinalizeLogText(std::move(text), clipped);
   }
@@ -1703,7 +1710,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     if (!report.log_file.empty()) {
       const std::filesystem::path log = paths_.logs_dir / report.log_file;
       const std::string diagnostic = ReadLatestDiagnosticBlock(log, LocalSanitizeRoots());
-      text = diagnostic.empty() ? ReadSanitizedLogTail(log, LocalSanitizeRoots()) : diagnostic;
+      text = LogTextWithHangBlocks(log, diagnostic);
     }
     payload.log_text = FinalizeLogText(std::move(text), &payload.log_clipped);
     return payload;

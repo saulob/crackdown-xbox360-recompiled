@@ -29,6 +29,7 @@ find_package(Threads REQUIRED)
 crackdown_add_test(lote9_launcher_parity_tests
     SOURCES
         lote9_launcher_parity_tests.cpp
+        ../src/hang_report.cpp
         ../src/launcher_bug_report.cpp
         ../src/launcher_bug_report_client.cpp
         ../src/log_path.cpp

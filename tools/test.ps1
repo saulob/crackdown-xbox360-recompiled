@@ -161,6 +161,7 @@ $pureGroupMap = @{
     lote11_saves_profiles_achievements_tests = @('pure', 'save', 'content', 'launcher', 'patches', 'lote11')
     log_path_tests                   = @('pure', 'updater', 'diagnostics', 'lote4')
     crash_report_tests               = @('pure', 'updater', 'diagnostics', 'lote4', 'lote15')
+    hang_report_tests                = @('pure', 'diagnostics', 'lote4', 'lote15', 'lote17_5')
     massive_server_guard_tests       = @('pure', 'guest')
     mouse_look_tests                 = @('pure', 'input', 'lote1', 'lote8')
     nan_guard_rules_tests            = @('pure', 'graphics', 'gpu', 'lote6')
@@ -180,14 +181,24 @@ $pureGroupMap = @{
     xaudio_barrier_tests             = @('pure', 'audio', 'lote3')
 }
 
-# Conditional pure-logic tests whose CMake target requires headers from out\rexglue-sdk-src.
+# Conditional pure-logic tests whose CMake target requires files of the pinned SDK source workspace.
 $conditionalHeaders = @{
-    save_recovery_tests         = 'out\rexglue-sdk-src\include\rex\kernel\guest_page_recovery.h'
-    guest_fault_region_tests    = 'out\rexglue-sdk-src\include\rex\kernel\guest_fault_region.h'
-    expected_miss_tests         = 'out\rexglue-sdk-src\include\rex\filesystem\expected_miss.h'
-    invalid_fetch_log_tests     = 'out\rexglue-sdk-src\src\gpu\xenos\pipeline\texture\invalid_fetch_log.h'
-    lote2_gpu_hardening_tests   = 'out\rexglue-sdk-src\src\gpu\xenos\device_loss.h'
-    lote6_gpu_performance_tests = 'out\rexglue-sdk-src\include\rex\bit.h'
+    save_recovery_tests         = 'include\rex\kernel\guest_page_recovery.h'
+    guest_fault_region_tests    = 'include\rex\kernel\guest_fault_region.h'
+    expected_miss_tests         = 'include\rex\filesystem\expected_miss.h'
+    invalid_fetch_log_tests     = 'src\gpu\xenos\pipeline\texture\invalid_fetch_log.h'
+    lote2_gpu_hardening_tests   = 'src\gpu\xenos\device_loss.h'
+    lote6_gpu_performance_tests = 'include\rex\bit.h'
+}
+
+$script:SdkSourceDir = ''
+$sdkSourceWorkspace = Get-ReadySdkWorkspace $script:RepoRoot (Get-RexglueLayout $script:RepoRoot 'Release').Baseline
+if ($sdkSourceWorkspace) { $script:SdkSourceDir = $sdkSourceWorkspace.Path }
+
+function Test-SdkSourceCacheCurrent($Cache) {
+    $configured = if ($Cache.ContainsKey('CRACKDOWN_SDK_SRC_DIR')) { $Cache['CRACKDOWN_SDK_SRC_DIR'] } else { '' }
+    if (-not $script:SdkSourceDir) { return $true }
+    return Test-SamePath $configured $script:SdkSourceDir
 }
 
 function Get-DiscoveredPureTargets {
@@ -209,8 +220,8 @@ function Build-TestCatalog {
     foreach ($target in (Get-DiscoveredPureTargets)) {
         $groups = if ($pureGroupMap.ContainsKey($target)) { $pureGroupMap[$target] } else { @('pure') }
         $reqRel = if ($conditionalHeaders.ContainsKey($target)) { $conditionalHeaders[$target] } else { '' }
-        if ($reqRel -and -not (Test-Path -LiteralPath (Join-Path $script:RepoRoot $reqRel) -PathType Leaf)) {
-            $reason = "requires patched SDK source tree ($reqRel)"
+        if ($reqRel -and -not ($script:SdkSourceDir -and (Test-Path -LiteralPath (Join-Path $script:SdkSourceDir $reqRel) -PathType Leaf))) {
+            $reason = "requires the pinned SDK source workspace ($reqRel); tools\build.ps1 fetches it"
             $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups $groups -Key $target -SkipReason $reason -Nominal 0))
             continue
         }
@@ -238,11 +249,13 @@ function Build-TestCatalog {
         -Script 'tests\lote16_incremental_build_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'lote16_incremental_build_tests' -Quiet -Nominal 12))
     $catalog.Add((Test-Step 'Lote 16 release scanner, SHA-256 and packaging transaction safety tests' `
         -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'SDK source workspace resolution and automatic runtime rebuild selection tests' `
+        -Script 'tests\sdk_workspace_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote17_5') -Key 'sdk_workspace_tests' -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 17.5 ReXGlue v0.12.0 migration ledger and baseline readiness tests' `
         -Script 'tests\lote17_5_migration_ledger_tests.ps1' -Kind 'script' -Groups @('patches', 'lote17_5') -Key 'lote17_5_migration_ledger_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'ReXGlue v0.12.0 candidate replay and source checks (Windows + Linux)' -Kind 'script' `
         -Groups @('lote17_5') -Key 'rexglue-v012-candidate' -Capture -Block {
-            Test-RexglueV012Candidate $script:RepoRoot $env:CRACKDOWN_REXGLUE_V012_SOURCE
+            Test-RexglueV012Candidate $script:RepoRoot $script:SdkSourceDir
         } -Nominal 15))
     $catalog.Add((Test-Step 'bug-report Worker tests (server\crackdown-bug-reports, node --test)' `
         -Script 'tests\worker_node_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14') -Key 'worker_node_tests' -Quiet -Nominal 45))
@@ -261,6 +274,10 @@ function Build-TestCatalog {
         -Target 'crackdown_lote8_sdl_input_tests' -Kind 'runtime' -Groups @('runtime', 'input', 'lote8') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 11 XDBF, AchievementManager and UserProfile runtime tests (patches 0148-0152)' -Exe 'crackdown_lote11_runtime_tests' `
         -Target 'crackdown_lote11_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'cache device, legacy save layout and filesystem containment (headless runtime)' -Exe 'crackdown_cache_device_tests' `
+        -Target 'crackdown_cache_device_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11', 'lote17_5') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'guest stop request reaches a thread waiting in a hook (headless runtime)' -Exe 'crackdown_guest_stop_tests' `
+        -Target 'crackdown_guest_stop_tests' -Kind 'runtime' -Groups @('runtime', 'shutdown', 'lote17_5') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `
@@ -336,6 +353,7 @@ function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$
     $needsConfigure = -not (Test-Path -LiteralPath $ninjaFile -PathType Leaf) -or
         $cache['CMAKE_BUILD_TYPE'] -ne $BuildType -or
         $cacheRuntime -ne $runtimeWant -or
+        -not (Test-SdkSourceCacheCurrent $cache) -or
         -not (Test-SamePath $cache['CMAKE_CXX_COMPILER'] $Toolchain.ClangXX) -or
         -not (Test-SamePath $cache['CMAKE_LINKER'] $Toolchain.LldLink)
     if (-not $needsConfigure) { return }
@@ -350,6 +368,7 @@ function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)",
         "-DCRACKDOWN_BUILD_RUNTIME_TESTS=$runtimeWant"
     )
+    if ($script:SdkSourceDir) { $cmakeArgs += "-DCRACKDOWN_SDK_SRC_DIR=$($script:SdkSourceDir.Replace('\', '/'))" }
     & $Toolchain.CMake @cmakeArgs | Out-Host
     if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
 }

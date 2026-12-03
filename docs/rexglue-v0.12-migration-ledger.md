@@ -190,8 +190,8 @@ and `Test-RexglueV012Candidate`. Nothing here was run on a GPU, with audio, or w
 | Pending | 0 |
 | **Original patches decided** | **146** |
 
-The candidate directory holds 129 patches: 76 shared, 33 Windows only and 20 Linux only. The Windows series applies
-109 patches and the Linux series 96. Counts are derived from the directories and the decision rows, and the tests
+The candidate directory holds 137 patches: 84 shared, 33 Windows only and 20 Linux only. The Windows series applies
+117 patches and the Linux series 104. Counts are derived from the directories and the decision rows, and the tests
 recompute them.
 
 ### Stage 1 classification corrections
@@ -377,7 +377,7 @@ The Stage 1 classes were hypotheses. These patches ended Stage 2 with a differen
 ## Added candidate patches
 
 Patches in the candidate series that have no original. 0156 and 0157 exist because v0.12 changed how settings are
-named. 0158 to 0163 restore behavior the application lost with the v0.12 API change; each is the smallest change that
+named. 0158 to 0163, 0166, 0169, 0170 and 0171 restore behavior the application lost with the v0.12 API change; each is the smallest change that
 gives the application the capability back, and none is an upstream fix. 0164 and 0165 are Windows build fixes: they stop lld-link and CMake from reporting options and modules the Windows build does not use.
 
 | Candidate patch | v0.12.0 source paths | Purpose |
@@ -392,6 +392,14 @@ gives the application the capability back, and none is an upstream fix. 0164 and
 | `0163-host-provider-reserved-device-names.patch` | `src/filesystem/host_provider.h`, `src/filesystem/host_provider.cpp`, `tests/unit/filesystem/providers_test.cpp` | Refuses Windows device names (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with extensions, trailing spaces, any case, superscript digits, CONIN$ and CONOUT$) in host provider lookups and child creation; the classification is by name and never touches the host. Also refuses names made only of dots on every platform, and on Windows names ending in a dot or a space. Shared; the device name and trailing dot or space refusals apply only on Windows. |
 | `0164-sdl3-skip-elf-linker-options-for-msvc-targets.windows.patch` | `thirdparty/sdl3/CMakeLists.txt`, `thirdparty/sdl3/cmake/macros.cmake` | Clang targeting MSVC links with lld-link, which does not reject `-Wl,--version-script` or `-Wl,--no-undefined` but warns that it ignores them. The support check and the `--no-undefined` option now skip targets whose `CMAKE_C_SIMULATE_ID` is MSVC. Windows only; the Linux options are unchanged. |
 | `0165-glslang-find-python3.windows.patch` | `thirdparty/glslang/CMakeLists.txt` | `FindPythonInterp` is removed (CMP0148 warning); glslang now uses `find_package(Python3 ... Interpreter)` and keeps `PYTHON_EXECUTABLE` for its build-info commands. Windows only. |
+| `0166-xam-content-create-opens-undeletable-content.patch` | `src/xam/xam_content.cpp`, `tests/unit/kernel/files_test.cpp` | `XamContentCreate` with CREATE_ALWAYS or TRUNCATE_EXISTING opens the existing content when it cannot be deleted, as the v0.10.0 runtime did, instead of failing with X_ERROR_ACCESS_DENIED; content that is gone after the delete is created again. Shared. |
+| `0167-content-delete-logs-refusal-reason.patch` | `src/xam/content_manager.cpp` | `ContentManager::DeleteContent` logs a warning with the package name and the reason when it refuses: content still open, host removal refused (with the host error text), or the folder left behind. Diagnostics only, no behavior change. Shared. |
+| `0168-ui-serve-posts-dispatches-window-events.patch` | `src/ui/ui_system.cpp` | `UISystem::ServePosts` waits on the window's event queue in slices of at most 10 ms while the window is open and requests the close when the window is gone, so the thread that waits for the title to stop keeps answering the close button. Shared. |
+| `0169-nt-file-io-writes-status-block-on-error.patch` | `src/kernel/xboxkrnl/xboxkrnl_io.cpp` | `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` write the IO_STATUS_BLOCK status and a zero count when the file reports an error, as the v0.10.0 runtime did; the event and the completion routine stay unsignalled. Shared. |
+| `0170-sdl3-input-pump-does-not-wait-for-ui-thread.patch` | `src/hid/sdl3/sdl3_input_driver.cpp` | The SDL3 input pump posts `SDL_PumpEvents` to the UI thread without waiting for it and keeps at most one pump queued, so a caller that holds the input system mutex never blocks on a UI thread that wants the same mutex. Shared. |
+| `0171-present-thread-redraws-overlays-without-title-frames.patch` | `src/gpu/present_thread.cpp` | The present thread waits 16 ms instead of 100 ms for a frame while an overlay drew in the previous turn, so the launcher and overlays stay at display rate when the title produces no frames. Shared. |
+| `0172-content-and-file-request-diagnostics.patch` | `src/xam/xam_content.cpp`, `src/xam/xam_ui.cpp`, `src/kernel/xboxkrnl/xboxkrnl_io.cpp` | Diagnostics only. `XamContentCreate` logs each request and its outcome, `XamContentClose`, `XamContentDelete` and `XamShowDeviceSelectorUI` log their result, and `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` log a failed request or any request on a content mount, up to a fixed count. No result changes. Shared. |
+| `0173-nt-file-io-reports-pending-on-async-handles.patch` | `src/kernel/xboxkrnl/xboxkrnl_io.cpp`, `tests/unit/kernel/files_test.cpp` | `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` return `STATUS_PENDING` for every successful request on a non-synchronous handle, as v0.10.0 did, instead of only for unbuffered ones. Status block, byte count and event are unchanged, and failed or end-of-file requests return their own status. Crackdown's ReadFile/WriteFile wrappers accept a nonzero return only when the last error is 997, so an immediate success on a buffered overlapped handle sent the save state machine to its error state. The SDK tests cover the 20 byte `Crackdown.sav` read and write. Shared. |
 
 ## Legacy setting aliases
 

@@ -32,6 +32,7 @@
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
+#include "guest_stop.h"
 
 #if defined(_WIN32) || defined(__linux__)
 
@@ -199,6 +200,7 @@ void BlockUntilWordWritten(size_t site, WaitState& wait) {
 }  // namespace
 
 void crackdown::hooks::GpuFence(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  ThrowIfStopRequested(ctx);
   t_wait = {};
   original(ctx, base);
   t_wait = {};
@@ -207,6 +209,7 @@ void crackdown::hooks::GpuFence(PPCContext& ctx, uint8_t* base, GuestFunction or
 // Returns nonzero while the wait should go on. The first call for a wait only reads the word, so a block always
 // follows a check of the word by the guest.
 void crackdown::hooks::GpuPoll(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  ThrowIfStopRequested(ctx);
   const uint32_t object = ctx.r3.u32;
   const size_t site = SiteIndex(uint32_t(ctx.lr));
   original(ctx, base);

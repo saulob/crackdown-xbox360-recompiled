@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "build_diagnostics.h"
+#include "hang_report.h"
 #include "launcher_bug_report.h"
 #include "launcher_l10n.h"
 #include "launcher_pages.h"
@@ -216,7 +217,32 @@ void TestBugReportDiagnosticBlockRetrieval() {
 
 }  // namespace
 
+void TestBugReportKeepsWholeHangBlocks() {
+  check::TempDir temp;
+  const std::filesystem::path log = temp.path() / "crackdown_001.log";
+  crackdown::HangReport report;
+  report.reason = "window stopped answering";
+  crackdown::HangThreadReport thread;
+  thread.id = 7;
+  thread.name = "UI";
+  for (int i = 0; i < 48; ++i) thread.frames.push_back("00007FF600000000 crackdown!Frame" + std::to_string(i));
+  for (int i = 0; i < 40; ++i) report.threads.push_back(thread);
+  const std::string block = crackdown::FormatHangReport(report);
+  check::WriteText(log, "start
+" + block + std::string(20000, 'x') + "
+end
+");
+
+  const std::string text = crackdown::ReadHangReportBlocks(log, {});
+  CHECK(text.find(crackdown::kHangReportBegin) != std::string::npos);
+  CHECK(text.find(crackdown::kHangReportEnd) != std::string::npos);
+  CHECK(text.find("Frame47") != std::string::npos);
+  CHECK(text.size() >= block.size() - 2);
+  CHECK(crackdown::ReadHangReportBlocks(temp.path() / "missing.log", {}).empty());
+}
+
 int main() {
+  TestBugReportKeepsWholeHangBlocks();
   TestPageIconsAtPhysicalDpiSizes();
   TestLocalizationEnAndPtBr();
   TestBugReportSanitizationAndDiscovery();

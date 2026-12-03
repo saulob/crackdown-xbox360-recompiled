@@ -414,7 +414,7 @@ void TestDirectStartWithSkipLauncherStillShowsTheLauncher() {
   CHECK(check::ReadText(fs::path(CRACKDOWN_SRC_DIR) / "launcher.cpp").find("CheckAndLogGameFiles(game_dir).state == GameFiles::kReady && content_ready") !=
         std::string::npos);
   CHECK(check::ReadText(fs::path(CRACKDOWN_SRC_DIR) / "crackdown_app.h")
-            .find("ShouldShowLauncher(game_data_root(), !crackdown::content::UnsafeContent(startup_.content))") !=
+            .find("ShouldShowLauncher(game_root, !crackdown::content::UnsafeContent(startup_.content))") !=
         std::string::npos);
 }
 

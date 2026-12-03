@@ -9,6 +9,7 @@
 #include <map>
 
 #include "build_diagnostics.h"
+#include "hang_report.h"
 #include "log_retention.h"
 #include "launcher_bug_report_client.h"
 
@@ -174,7 +175,7 @@ std::vector<BugReportLogEntry> DiscoverBugReportLogs(const fs::path& logs_dir,
       log.crashed |= fs::symlink_status(dump, dump_error).type() == fs::file_type::regular;
     }
     log.crashed |= has("[GUEST_FAULT]") || has("Exception code:") || has("CRASH REPORT") ||
-                   has("GPU DEVICE LOST") || has("STARTUP FAILURE");
+                   has("GPU DEVICE LOST") || has("STARTUP FAILURE") || has(kHangReportBegin);
     const bool gameplay = gameplay_sessions.at(SessionStemFromArtifact(log.name));
     if (candidate.running) {
       log.role = gameplay ? LogRole::kCurrentGameplay : LogRole::kCurrentLauncher;
@@ -284,6 +285,27 @@ std::string ReadLatestDiagnosticBlock(const std::filesystem::path& log_path,
     return {};
   }
   return SanitizeBugReportText(block, local_roots);
+}
+
+std::string ReadHangReportBlocks(const std::filesystem::path& log_path,
+                                 const std::vector<std::filesystem::path>& local_roots, size_t max_blocks,
+                                 size_t max_bytes) {
+  std::error_code ec;
+  const uintmax_t size = fs::file_size(log_path, ec);
+  if (ec || size == 0) {
+    return {};
+  }
+  constexpr uintmax_t kMaxRead = 16u << 20;
+  std::ifstream in(log_path, std::ios::binary);
+  if (!in) {
+    return {};
+  }
+  if (size > kMaxRead) {
+    in.seekg(std::streamoff(size - kMaxRead), std::ios::beg);
+  }
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string blocks = ExtractHangBlocks(text, max_blocks, max_bytes);
+  return blocks.empty() ? std::string() : SanitizeBugReportText(blocks, local_roots);
 }
 
 std::string FormatBugReportMarkdown(const BugReportFacts& facts, std::string_view log_name,

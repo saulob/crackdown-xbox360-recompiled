@@ -1,4 +1,5 @@
 #include "session_log.h"
+#include "hang_report.h"
 
 #include <atomic>
 #include <chrono>
@@ -68,7 +69,8 @@ bool LogContainsCrashReport(const std::filesystem::path& file) {
     window.append(buffer, static_cast<size_t>(in.gcount()));
     if (window.find("CRASH REPORT") != std::string::npos ||
         window.find("GPU DEVICE LOST") != std::string::npos ||
-        window.find("STARTUP FAILURE") != std::string::npos) {
+        window.find("STARTUP FAILURE") != std::string::npos ||
+        window.find(kHangReportBegin) != std::string::npos) {
       return true;
     }
     if (window.size() > kNeedle) {

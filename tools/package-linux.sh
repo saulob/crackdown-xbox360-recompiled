@@ -126,7 +126,7 @@ grep -qF "set(PACKAGE_VERSION \"$SDK_VERSION\")" "$SDK/lib/cmake/rexglue/rexglue
 echo "== Patched ReXGlue runtime"
 PATCHED="$ROOT/tools/build-patched-rexruntime.sh"
 if ! bash "$PATCHED" --check "$SDK" >/dev/null 2>&1; then
-  bash "$PATCHED" "$SDK" "$WORK/rexglue-sdk-src"
+  bash "$PATCHED" "$SDK" "${CRACKDOWN_SDK_SOURCE:-$WORK/$(rexglue_sdk_workspace_name "$BASELINE")}"
 fi
 bash "$PATCHED" --check "$SDK"
 

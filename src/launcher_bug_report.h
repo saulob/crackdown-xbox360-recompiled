@@ -53,6 +53,12 @@ std::string ReadSanitizedLogTail(const std::filesystem::path& log_path,
 std::string ReadLatestDiagnosticBlock(const std::filesystem::path& log_path,
                                       const std::vector<std::filesystem::path>& local_roots);
 
+// The newest complete hang report blocks in `log_path`, sanitized. A block is never shortened; the oldest are dropped
+// whole to fit `max_bytes`. Empty when the log has none.
+std::string ReadHangReportBlocks(const std::filesystem::path& log_path,
+                                 const std::vector<std::filesystem::path>& local_roots, size_t max_blocks = 3,
+                                 size_t max_bytes = 48 * 1024);
+
 // Builds a sanitized Markdown bug report suitable for pasting into GitHub Issues.
 std::string FormatBugReportMarkdown(const BugReportFacts& facts, std::string_view log_name,
                                     std::string_view sanitized_excerpt);

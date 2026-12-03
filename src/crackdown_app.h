@@ -246,6 +246,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
       REXLOG_INFO("{}", crackdown::RedactSensitivePath(message.text));
     }
     crackdown::ApplyDetailedLogging();
+    ApplyPipelineWorkerLimit();
     crackdown::InstallSessionLogCleanup();
     REXLOG_INFO("Crackdown port {} ({}, {}, ReXGlue SDK {})", CRACKDOWN_PORT_VERSION, crackdown::ArchitectureName(),
                 crackdown::GraphicsBackendName(), REXGLUE_VERSION_STRING);
@@ -283,7 +284,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
          [this](const std::string& title) { (void)GetUI().GetSettings().title.Set(title); },
          [this](std::function<void()> fn) { GetUI().PostTask(std::move(fn)); }});
     crackdown::CheckWindowDisplay(handle, GetUI().GetSettings().monitor.Get());
-    crackdown::StartHangWatchdog(handle, LogsDir(user_root));
+    crackdown::StartHangWatchdog(handle);
     crackdown::mouse_look::Install(ui, GetInput());
     crackdown::mouse_look::Configure();
     crackdown::CreateFrameCounter(ui);
@@ -454,6 +455,13 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::ApplyInternalRenderPath(kLayer);
     crackdown::ApplyMultisampling(kLayer);
     crackdown::ApplyGraphicsAdapter(kLayer);
+    ApplyPipelineWorkerLimit();
+  }
+
+  // The D3D12 backend registers its settings after the app configures, so the limit is also applied once the
+  // runtime is up and before the title creates its pipeline workers.
+  void ApplyPipelineWorkerLimit() {
+    constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
     const char* worker_setting = crackdown::PipelineWorkerCvarName();
     const crackdown::PhysicalMemoryInfo mem = crackdown::QueryPhysicalMemory();
     const uint64_t total_ram_mib = mem.total_bytes / (1024ull * 1024ull);

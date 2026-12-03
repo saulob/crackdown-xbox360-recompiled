@@ -226,15 +226,15 @@ void TestSdkPatchGuards0148To0152() {
   const auto p151 = check::ReadText(dir / "0151-local-user-display-names.patch");
   const auto p152 = check::ReadText(dir / "0152-xam-offline-live-services.patch");
 
-  CHECK(p148.find("virtual ~Setting() = default;") != std::string::npos);
-  CHECK(p148.find("setting.data.binary.ptr && binary_size") != std::string::npos);
+  CHECK(p148.find("setting_count > 32 || !setting_ids") != std::string::npos);
+  CHECK(p148.find("*buffer_size_ptr = needed_size;") != std::string::npos);
   CHECK(p149.find("IsSafeContentFileName") != std::string::npos);
   CHECK(p149.find("MOVEFILE_REPLACE_EXISTING") != std::string::npos);
-  CHECK(p150.find("entry_used > entry_count") != std::string::npos);
+  CHECK(p150.find("data_size < sizeof(XDBFHeader)") != std::string::npos);
   CHECK(p151.find("local_player_1_name") != std::string::npos);
-  CHECK(p151.find("profile_id()") != std::string::npos);
+  CHECK(p151.find("local_player_4_name") != std::string::npos);
   CHECK(p152.find("XamUserCreateStatsEnumerator_entry") != std::string::npos);
-  CHECK(p152.find("X_ERROR_NOT_LOGGED_ON") != std::string::npos);
+  CHECK(p152.find("Xbox Marketplace unavailable offline") != std::string::npos);
   CHECK(p152.find("XamShowMarketplaceUI_entry") != std::string::npos);
 }
 

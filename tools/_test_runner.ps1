@@ -496,7 +496,8 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
             $lines.Add("Runtime fingerprint ($RuntimeConfig): $($fp1.Substring(0, 12)) (invalidation verified)")
         }
 
-        $sdkSrc = Join-Path $RepoRoot 'out\rexglue-sdk-src'
+        $sdkWorkspace = Get-ReadySdkWorkspace $RepoRoot $layout.Baseline
+        $sdkSrc = if ($sdkWorkspace) { $sdkWorkspace.Path } else { Join-Path $RepoRoot ('out\' + (Get-SdkWorkspaceFolderName $layout.Baseline)) }
         $tempRoot = [IO.Path]::GetTempPath()
         $blocked = $false
         foreach ($pair in @(@('windows', $winPatches), @('linux', $linPatches))) {
@@ -526,7 +527,7 @@ function Test-RexglueV012Candidate([string]$RepoRoot, [string]$SourceRepo) {
     $code = 0
     if (-not $SourceRepo) {
         $code = 78
-        $lines.Add('Set CRACKDOWN_REXGLUE_V012_SOURCE to the pinned upstream checkout to replay the candidate.')
+        $lines.Add('No SDK source workspace at the pinned commit was found; tools\build.ps1 fetches it.')
     } else {
         $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk-v0.12'
         $baseline = '80d48f47ea2e68a5edcc8aec8ba758d8de07fefe'

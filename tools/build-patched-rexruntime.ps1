@@ -17,7 +17,7 @@
   .\tools\build-patched-rexruntime.ps1 -Codegen  # build the codegen tool from the codegen patches (tools\codegen.ps1 runs this)
 #>
 param(
-    [string]$WorkDir,  # ReXGlue source and build folder; default: out\rexglue-sdk-src
+    [string]$WorkDir,  # ReXGlue source and build folder; default: out\rexglue-sdk-<version>-<commit>, fetched by the build
     [switch]$Check,
     [string]$Staged,  # with -Check: a build folder whose DLLs must be the installed ones
     [switch]$Restore,
@@ -42,6 +42,7 @@ function Invoke-Native([string]$What, [scriptblock]$Command) {
 
 # Windows checks out libmspack's symlinks as text files; the build needs the files they point to.
 function Repair-SymlinkCopies([string]$Folder) {
+    if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return }
     foreach ($line in (git -C $Folder ls-files -s)) {
         if ($line -notmatch '^120000 \S+ \d\t(.+)$') { continue }
         $file = Join-Path $Folder $Matches[1]
@@ -52,17 +53,26 @@ function Repair-SymlinkCopies([string]$Folder) {
     }
 }
 
-function Initialize-RexglueSource($Layout, [string]$Src, $Patches) {
+function Initialize-RexglueSource($Layout, $Workspace, $Patches) {
     $baseline = $Layout.Baseline
-    if (-not (Test-Path -LiteralPath (Join-Path $Src '.git'))) {
-        Write-Host "Fetching ReXGlue $($baseline['SDK_TAG']) from $($baseline['SDK_REPO']) (network)..."
+    $Src = $Workspace.Path
+    $problem = Get-SdkWorkspaceProblem $Workspace $baseline
+    if ($problem) { throw $problem }
+    if ($Workspace.State -ne 'ready') {
+        Write-Host "Fetching ReXGlue $($baseline['SDK_TAG']) from $($baseline['SDK_REPO']) into $Src (network)..."
         New-Item -ItemType Directory -Force (Split-Path $Src) | Out-Null
         Invoke-Native 'git clone' { git clone --branch $baseline['SDK_TAG'] --depth 1 --recurse-submodules --shallow-submodules --jobs 8 $baseline['SDK_REPO'] $Src }
+        $commit = Get-SdkWorkspaceHead $Src
+        if ($commit -ne $baseline['SDK_COMMIT']) {
+            throw "$($baseline['SDK_REPO']) $($baseline['SDK_TAG']) is $commit; expected $($baseline['SDK_COMMIT']). $Src was left as fetched."
+        }
     }
-    $commit = "$(git -C $Src rev-parse HEAD)".Trim()
-    if ($commit -ne $baseline['SDK_COMMIT']) {
-        throw "$Src is at $commit; expected $($baseline['SDK_TAG']) $($baseline['SDK_COMMIT']) (delete the folder to fetch it again)"
+    $series = Get-SdkPatchSeriesStamp $baseline $Patches
+    if (Test-SdkWorkspacePatched $Src $series) {
+        Write-Host "ReXGlue source $Src already has the patch series applied"
+        return
     }
+    $times = Get-SdkWorkspaceFileTimes $Src
     # The build tree lives in out\ and is kept; everything else untracked or modified is reset to the pinned commit.
     Invoke-Native 'git checkout' { git -C $Src checkout -- . }
     # Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
@@ -74,6 +84,8 @@ function Initialize-RexglueSource($Layout, [string]$Src, $Patches) {
         if ($LASTEXITCODE) { throw "patches\$($Layout.StackName)\$($patch.Name) no longer applies to ReXGlue $($baseline['SDK_TAG'])" }
         Invoke-Native "git apply $($patch.Name)" { git -C $Src apply $patch.Path }
     }
+    Restore-SdkWorkspaceFileTimes $times
+    Write-SdkWorkspaceStamp $Src $series
 }
 
 function Build-RexglueRuntime($Layout, [string]$Src, $Toolchain, [int]$Jobs) {
@@ -185,14 +197,16 @@ if ($Check) {
 }
 
 $patches = @(Get-RexglueRuntimePatches $Layout.PatchDir)
-$src = if (-not $WorkDir) { Join-Path $Root 'out\rexglue-sdk-src' } elseif ([IO.Path]::IsPathRooted($WorkDir)) { $WorkDir } else { Join-Path $Root $WorkDir }
+$workspace = Resolve-SdkWorkspace $Root $Layout.Baseline $WorkDir
+$src = $workspace.Path
+Write-Host "ReXGlue source: $src ($($workspace.Origin), $($workspace.State))"
 
 if ($Codegen) {
     $identity = Get-CodegenToolIdentity $Root
     if ($identity -eq 'stock') { throw "No patch in patches\$($Layout.StackName) changes the codegen tool" }
     $toolchain = Get-BuildToolchain
     Import-BuildEnvironment $toolchain
-    Initialize-RexglueSource $Layout $src $patches
+    Initialize-RexglueSource $Layout $workspace $patches
     Build-RexglueCodegen $Layout $src $toolchain $Jobs (Get-PatchedCodegenPath $Root $identity)
     exit 0
 }
@@ -206,6 +220,6 @@ $toolchain = Get-BuildToolchain
 $inputs = Get-RexglueRuntimeInputs $Layout 'patched'
 Import-BuildEnvironment $toolchain
 Remove-Item -LiteralPath $Layout.StampFile -ErrorAction SilentlyContinue
-Initialize-RexglueSource $Layout $src $patches
+Initialize-RexglueSource $Layout $workspace $patches
 Build-RexglueRuntime $Layout $src $toolchain $Jobs
 Install-RexglueRuntime $Layout $src (Get-RexglueBuiltFiles $Layout $src) $inputs

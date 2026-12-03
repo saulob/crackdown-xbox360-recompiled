@@ -15,7 +15,7 @@
 # --check verifies the patched libraries in SDK_DIR and, with --staged, that DIR holds the SDK's runtime libraries of
 # CONFIG (Debug, RelWithDebInfo or Release; default Release). The Debug libraries stay stock, so for Debug only the
 # staged copies are checked. A stack whose runtime has not been built yet is reported as such, never as current.
-# WORK_DIR holds the fetched source and its build (default: out/rexglue-sdk-src in this repository). Needs git, clang-20,
+# WORK_DIR holds the fetched source and its build (default: out/rexglue-sdk-<version>-<commit> in this repository; CRACKDOWN_SDK_SOURCE is an optional override). Needs git, clang-20,
 # clang++-20, cmake 3.25+, ninja, binutils and the packages installed by tools/setup-linux-build-env.sh. --stress and
 # --loader-test run crackdown_physical_heap_stress and crackdown_renderdoc_detect_tests from an already configured
 # Release project build in BUILD_DIR, beside the installed runtime; --loader-test also runs its test against the stock
@@ -379,7 +379,7 @@ fi
 SDK="${1:-}"
 [ -n "$SDK" ] && [ -d "$SDK/lib/cmake/rexglue" ] ||
   fail "usage: $0 SDK_DIR [WORK_DIR] (SDK_DIR is the extracted linux-amd64 SDK)"
-SRC="${2:-$ROOT/out/rexglue-sdk-src}"
+SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE" "${2:-}")" || exit 1
 
 for tool in git "$CC" "$CXX" cmake ninja sha256sum readelf nm; do
   command -v "$tool" >/dev/null || fail "$tool not found"
@@ -389,13 +389,17 @@ if [ "$MODULAR" = 1 ]; then
   [ -z "$identity" ] || { echo "$identity" >&2; fail "$SDK is not the ReXGlue $SDK_VERSION SDK this stack builds against"; }
 fi
 
+if [ -e "$SRC" ] && [ ! -d "$SRC/.git" ] && [ -n "$(ls -A "$SRC" 2>/dev/null)" ]; then
+  fail "$SRC is not empty and is not a git checkout; nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override"
+fi
 if [ ! -d "$SRC/.git" ]; then
   echo "== Fetching ReXGlue $SDK_TAG from $SDK_REPO (network) into $SRC"
   mkdir -p "$(dirname "$SRC")"
   git clone --branch "$SDK_TAG" --depth 1 --recurse-submodules --shallow-submodules --jobs 8 "$SDK_REPO" "$SRC"
 fi
 COMMIT="$(git -C "$SRC" rev-parse HEAD)"
-[ "$COMMIT" = "$SDK_COMMIT" ] || fail "$SRC is at $COMMIT; expected $SDK_TAG $SDK_COMMIT (delete the folder to fetch it again)"
+[ "$COMMIT" = "$SDK_COMMIT" ] ||
+  fail "$SRC is at $COMMIT; expected $SDK_TAG $SDK_COMMIT. Nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override so the build uses its own workspace under out/"
 
 echo "== Patch ($(patch_names))"
 # Another branch may have left other patches in the tree, in any tracked file.

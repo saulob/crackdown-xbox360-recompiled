@@ -324,3 +324,5 @@ function Test-BuildGraphRunsCodegen([string]$BuildDir) {
     return (Test-Path -LiteralPath $ninja -PathType Leaf) -and
         [bool](Select-String -LiteralPath $ninja -Pattern 'rexglue(\.exe)?["'']?\s+codegen\b' -Quiet)
 }
+
+. (Join-Path $PSScriptRoot 'sdk-workspace.ps1')

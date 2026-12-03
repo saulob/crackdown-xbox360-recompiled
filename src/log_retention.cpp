@@ -1,4 +1,5 @@
 #include "log_retention.h"
+#include "hang_report.h"
 
 #include "log_path.h"
 
@@ -132,7 +133,8 @@ bool FileContainsCrashMarker(const std::filesystem::path& file) {
     window.append(buffer, got);
     if (window.find("CRASH REPORT") != std::string::npos ||
         window.find("GPU DEVICE LOST") != std::string::npos ||
-        window.find("STARTUP FAILURE") != std::string::npos) {
+        window.find("STARTUP FAILURE") != std::string::npos ||
+        window.find(kHangReportBegin) != std::string::npos) {
       return true;
     }
     if (window.size() > kWindowTail) {
