@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-  Builds ReXGlue's rexruntime and Xenos GPU plugin from the pinned SDK source with the patches in
-  patches\rexglue-sdk, and installs the requested configuration into tools\rexglue\win-amd64.
+  Builds the ReXGlue runtime (the modular libraries of v0.12.0, or rexruntime and the Xenos GPU plugin of v0.10.0) from
+  the pinned SDK source with the patches of the active stack (patches\rexglue-sdk-stack.env), and installs the requested
+  configuration into tools\rexglue\win-amd64.
 
 .DESCRIPTION
   tools\build.ps1 runs this by itself when the installed files are not current. Run it by hand only to diagnose
@@ -64,16 +65,20 @@ function Initialize-RexglueSource($Layout, [string]$Src, $Patches) {
     }
     # The build tree lives in out\ and is kept; everything else untracked or modified is reset to the pinned commit.
     Invoke-Native 'git checkout' { git -C $Src checkout -- . }
+    # Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
+    Invoke-Native 'git submodule checkout' { git -C $Src submodule foreach --quiet --recursive 'git checkout -- .' }
     Invoke-Native 'git clean' { git -C $Src clean -fdq -e out }
     Repair-SymlinkCopies (Join-Path $Src 'thirdparty\libmspack')
     foreach ($patch in $Patches) {
         & git -C $Src apply --check $patch.Path
-        if ($LASTEXITCODE) { throw "patches\rexglue-sdk\$($patch.Name) no longer applies to ReXGlue $($baseline['SDK_TAG'])" }
+        if ($LASTEXITCODE) { throw "patches\$($Layout.StackName)\$($patch.Name) no longer applies to ReXGlue $($baseline['SDK_TAG'])" }
         Invoke-Native "git apply $($patch.Name)" { git -C $Src apply $patch.Path }
     }
 }
 
 function Build-RexglueRuntime($Layout, [string]$Src, $Toolchain, [int]$Jobs) {
+    $targets = @(Get-RexglueBuildTargets $Layout)
+    $extra = @(if ($Layout.Modular) { '-DREXGLUE_BUILD_TESTS=OFF' })
     $flags = "$RexglueRuntimeBuildFlags -ffile-prefix-map=$($Src.Replace('\', '/'))=."
     $pgo = Get-RexglueRuntimePgo $Layout.Root
     $parallel = @(if ($Jobs -gt 0) { '--parallel', $Jobs } else { '--parallel' })
@@ -84,17 +89,17 @@ function Build-RexglueRuntime($Layout, [string]$Src, $Toolchain, [int]$Jobs) {
                 "-DCMAKE_C_COMPILER:FILEPATH=$($Toolchain.Clang)" "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)" `
                 "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)" `
                 "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" `
-                "-DREXGPU_PGO_USE=$($pgo.Profile.Replace('\', '/'))"
+                "-DREXGPU_PGO_USE=$($pgo.Profile.Replace('\', '/'))" @extra
         }
         foreach ($config in @($Layout.Config)) {
             Invoke-Native "ReXGlue build ($config)" {
-                & $Toolchain.CMake --build "out/build/$RexglueRuntimePreset" --config $config --target $RexglueRuntimeTargets @parallel
+                & $Toolchain.CMake --build "out/build/$RexglueRuntimePreset" --config $config --target $targets @parallel
             }
         }
     } finally { Pop-Location }
 }
 
-function Build-RexglueCodegen([string]$Src, $Toolchain, [int]$Jobs, [string]$Dest) {
+function Build-RexglueCodegen($Layout, [string]$Src, $Toolchain, [int]$Jobs, [string]$Dest) {
     $flags = "$RexglueRuntimeBuildFlags -ffile-prefix-map=$($Src.Replace('\', '/'))=."
     $parallel = @(if ($Jobs -gt 0) { '--parallel', $Jobs } else { '--parallel' })
     Push-Location $Src
@@ -111,8 +116,8 @@ function Build-RexglueCodegen([string]$Src, $Toolchain, [int]$Jobs, [string]$Des
     } finally { Pop-Location }
     $destDir = Split-Path $Dest
     New-Item -ItemType Directory -Force $destDir | Out-Null
-    # rexglue.exe imports rexruntime.dll, so the matching build goes next to it. The exe goes last: it marks the install.
-    foreach ($name in @('rexruntime.dll', 'rexglue.exe')) {
+    # rexglue.exe imports the runtime, so the matching build goes next to it. The exe goes last: it marks the install.
+    foreach ($name in @(Get-RexglueCodegenFiles $Layout)) {
         $built = Join-Path $Src "out\win-amd64\Release\$name"
         if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "ReXGlue build output is missing: $built" }
         $target = Join-Path $destDir $name
@@ -126,7 +131,7 @@ function Build-RexglueCodegen([string]$Src, $Toolchain, [int]$Jobs, [string]$Des
 # The build outputs of every managed file, checked against the stock files and for embedded build paths.
 function Get-RexglueBuiltFiles($Layout, [string]$Src) {
     $built = @{}
-    foreach ($file in @(Get-RexglueManagedFiles $Layout.Config)) {
+    foreach ($file in @(Get-RexglueManagedFiles $Layout)) {
         $path = Join-Path $Src ('out\win-amd64\{0}\{1}' -f $file.Config, (Split-Path $file.Leaf -Leaf))
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "ReXGlue build output is missing: $path" }
         $stock = $Layout.Baseline["SHA256_$($file.Leaf)"]
@@ -135,7 +140,7 @@ function Get-RexglueBuiltFiles($Layout, [string]$Src) {
         }
         $built[$file.Leaf] = $path
     }
-    foreach ($file in @(Get-RexglueManagedFiles $Layout.Config | Where-Object { $_.Config -eq 'Release' -and $_.Leaf -like 'bin/*' })) {
+    foreach ($file in @(Get-RexglueManagedFiles $Layout | Where-Object { $_.Config -eq 'Release' -and $_.Leaf -like 'bin/*' })) {
         $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($built[$file.Leaf]))
         foreach ($needle in @($Src, $Src.Replace('\', '/'))) {
             if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
@@ -146,8 +151,8 @@ function Get-RexglueBuiltFiles($Layout, [string]$Src) {
     return $built
 }
 
-function Install-RexglueRuntime($Layout, $Built, $Inputs) {
-    foreach ($file in @(Get-RexglueManagedFiles $Layout.Config)) {
+function Install-RexglueRuntime($Layout, [string]$Src, $Built, $Inputs) {
+    foreach ($file in @(Get-RexglueManagedFiles $Layout)) {
         $dest = Join-Path $Layout.SdkDir $file.Leaf
         Copy-Item -LiteralPath $Built[$file.Leaf] -Destination "$dest.tmp" -Force
         if ((Get-FileSha256 "$dest.tmp") -ne (Get-FileSha256 $Built[$file.Leaf])) {
@@ -155,10 +160,19 @@ function Install-RexglueRuntime($Layout, $Built, $Inputs) {
         }
         Move-InstalledFile "$dest.tmp" $dest
     }
+    # The headers the patches change, so the project compiles against what the runtime was built with.
+    foreach ($leaf in @(Get-RexglueHeaderLeaves $Layout)) {
+        $source = Join-Path $Src $leaf
+        $dest = Join-Path $Layout.SdkDir $leaf
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "The patched header is missing in the source tree: $leaf" }
+        New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+        Copy-Item -LiteralPath $source -Destination "$dest.tmp" -Force
+        Move-InstalledFile "$dest.tmp" $dest
+    }
     Write-RexglueStamp $Layout $Inputs
     $problems = @(Get-RexglueInstallProblems $Layout 'patched')
-    if ($problems.Count) { throw "The installed runtime and GPU plugin do not match patches\rexglue-sdk: $($problems -join '; ')" }
-    Write-Host "Patched ReXGlue runtime and GPU plugin installed ($(Get-RexglueSummary $Layout))."
+    if ($problems.Count) { throw "The installed runtime does not match patches\$($Layout.StackName): $($problems -join '; ')" }
+    Write-Host "Patched ReXGlue runtime installed ($(Get-RexglueSummary $Layout))."
 }
 
 if ($Check) {
@@ -175,11 +189,11 @@ $src = if (-not $WorkDir) { Join-Path $Root 'out\rexglue-sdk-src' } elseif ([IO.
 
 if ($Codegen) {
     $identity = Get-CodegenToolIdentity $Root
-    if ($identity -eq 'stock') { throw 'No patch in patches\rexglue-sdk changes the codegen tool' }
+    if ($identity -eq 'stock') { throw "No patch in patches\$($Layout.StackName) changes the codegen tool" }
     $toolchain = Get-BuildToolchain
     Import-BuildEnvironment $toolchain
     Initialize-RexglueSource $Layout $src $patches
-    Build-RexglueCodegen $src $toolchain $Jobs (Get-PatchedCodegenPath $Root $identity)
+    Build-RexglueCodegen $Layout $src $toolchain $Jobs (Get-PatchedCodegenPath $Root $identity)
     exit 0
 }
 
@@ -194,4 +208,4 @@ Import-BuildEnvironment $toolchain
 Remove-Item -LiteralPath $Layout.StampFile -ErrorAction SilentlyContinue
 Initialize-RexglueSource $Layout $src $patches
 Build-RexglueRuntime $Layout $src $toolchain $Jobs
-Install-RexglueRuntime $Layout (Get-RexglueBuiltFiles $Layout $src) $inputs
+Install-RexglueRuntime $Layout $src (Get-RexglueBuiltFiles $Layout $src) $inputs

@@ -3,8 +3,8 @@
 
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/system/kernel_state.h>
+#include <rex/ppc/hook.h>
+#include <rex/kernel/object/kernel_thread.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
@@ -38,6 +38,5 @@ void crackdown::hooks::AudioReleaseHandle(PPCContext& ctx, uint8_t* base, GuestF
 // Codegen hook at the spin of the XAudio rendezvous, also polled by the host rendezvous in audio_guest_sync.cpp. The audio workers wait there for each other without a kernel wait, so one whose partner
 // already stopped for title termination would wait forever.
 bool crackdown_audio_barrier_escape() {
-  const auto* kernel = rex::system::kernel_state();
-  return kernel && kernel->is_terminating_title();
+  return rex::kernel::KernelThread::IsStopPending();
 }

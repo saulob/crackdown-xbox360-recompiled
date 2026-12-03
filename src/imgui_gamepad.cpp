@@ -8,7 +8,7 @@
 #include <imgui.h>
 #include <SDL3/SDL.h>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #include "controller_glyphs.h"
 #include "input_focus.h"

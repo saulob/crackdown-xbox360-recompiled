@@ -39,6 +39,7 @@ param(
     [switch]$Lote14,
     [switch]$Lote15,
     [switch]$Lote16,
+    [switch]$Lote17_5,
     [switch]$Patches,
     [switch]$ListGroups,
     [int]$Jobs = 0,
@@ -59,18 +60,19 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_test_history.ps1')
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
+. (Join-Path $PSScriptRoot 'rexglue-migration-ledger.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
-$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Lote14, $Lote15, $Lote16, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+$switchCount = @($RuntimeTests, $Lote1, $Lote2, $Lote3, $Lote4, $Lote5, $Lote6, $Lote7, $Lote8, $Lote9, $Lote10, $Lote11, $Lote12, $Lote13, $Lote14, $Lote15, $Lote16, $Lote17_5, $Patches) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 if ($requestedGroup -and $switchCount -gt 0) {
-    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1..-Lote16, -Patches, not both.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify either -Group or one of -RuntimeTests, -Lote1..-Lote16, -Lote17_5, -Patches, not both.' -ForegroundColor Red
     exit 1
 }
 if ($switchCount -gt 1) {
-    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1..-Lote16, -Patches.' -ForegroundColor Red
+    Write-Host 'ERROR: Specify only one of -RuntimeTests, -Lote1..-Lote16, -Lote17_5, -Patches.' -ForegroundColor Red
     exit 1
 }
 if (-not $requestedGroup) {
@@ -91,6 +93,7 @@ if (-not $requestedGroup) {
     elseif ($Lote14) { $requestedGroup = 'lote14' }
     elseif ($Lote15) { $requestedGroup = 'lote15' }
     elseif ($Lote16) { $requestedGroup = 'lote16' }
+    elseif ($Lote17_5) { $requestedGroup = 'lote17_5' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     else { $requestedGroup = 'pure' }
 }
@@ -135,8 +138,9 @@ $pureGroupMap = @{
     lote13_install_ownership_tests   = @('pure', 'content', 'updater', 'lote13')
     lote14_bug_report_client_tests   = @('pure', 'launcher', 'diagnostics', 'lote14', 'lote15')
     lote15_linux_vulkan_parity_tests = @('pure', 'graphics', 'gpu', 'display', 'launcher', 'patches', 'lote15')
-    lote16_cpu_compat_tests          = @('pure', 'cpu', 'guest', 'lote16')
-    lote16_shader_cache_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote16')
+    lote16_cpu_compat_tests          = @('pure', 'cpu', 'guest', 'lote16', 'lote17_5')
+    windows_build_fixes_tests        = @('pure', 'patches', 'launcher', 'lote17_5')
+    lote16_shader_cache_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote16', 'lote17_5')
     invalid_fetch_log_tests          = @('pure', 'guest', 'gpu', 'lote6')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'lote9', 'lote11')
@@ -178,13 +182,12 @@ $pureGroupMap = @{
 
 # Conditional pure-logic tests whose CMake target requires headers from out\rexglue-sdk-src.
 $conditionalHeaders = @{
-    save_recovery_tests         = 'out\rexglue-sdk-src\include\rex\system\guest_page_recovery.h'
-    guest_fault_region_tests    = 'out\rexglue-sdk-src\include\rex\system\guest_fault_region.h'
+    save_recovery_tests         = 'out\rexglue-sdk-src\include\rex\kernel\guest_page_recovery.h'
+    guest_fault_region_tests    = 'out\rexglue-sdk-src\include\rex\kernel\guest_fault_region.h'
     expected_miss_tests         = 'out\rexglue-sdk-src\include\rex\filesystem\expected_miss.h'
-    invalid_fetch_log_tests     = 'out\rexglue-sdk-src\include\rex\graphics\pipeline\texture\invalid_fetch_log.h'
-    lote2_gpu_hardening_tests   = 'out\rexglue-sdk-src\include\rex\graphics\device_loss.h'
-    lote3_audio_hardening_tests = 'out\rexglue-sdk-src\include\rex\audio\callback_pacer.h'
-    lote6_gpu_performance_tests = 'out\rexglue-sdk-src\include\rex\math.h'
+    invalid_fetch_log_tests     = 'out\rexglue-sdk-src\src\gpu\xenos\pipeline\texture\invalid_fetch_log.h'
+    lote2_gpu_hardening_tests   = 'out\rexglue-sdk-src\src\gpu\xenos\device_loss.h'
+    lote6_gpu_performance_tests = 'out\rexglue-sdk-src\include\rex\bit.h'
 }
 
 function Get-DiscoveredPureTargets {
@@ -235,6 +238,12 @@ function Build-TestCatalog {
         -Script 'tests\lote16_incremental_build_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'lote16_incremental_build_tests' -Quiet -Nominal 12))
     $catalog.Add((Test-Step 'Lote 16 release scanner, SHA-256 and packaging transaction safety tests' `
         -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'Lote 17.5 ReXGlue v0.12.0 migration ledger and baseline readiness tests' `
+        -Script 'tests\lote17_5_migration_ledger_tests.ps1' -Kind 'script' -Groups @('patches', 'lote17_5') -Key 'lote17_5_migration_ledger_tests' -Quiet -Nominal 2))
+    $catalog.Add((Test-Step 'ReXGlue v0.12.0 candidate replay and source checks (Windows + Linux)' -Kind 'script' `
+        -Groups @('lote17_5') -Key 'rexglue-v012-candidate' -Capture -Block {
+            Test-RexglueV012Candidate $script:RepoRoot $env:CRACKDOWN_REXGLUE_V012_SOURCE
+        } -Nominal 15))
     $catalog.Add((Test-Step 'bug-report Worker tests (server\crackdown-bug-reports, node --test)' `
         -Script 'tests\worker_node_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14') -Key 'worker_node_tests' -Quiet -Nominal 45))
 
@@ -256,6 +265,8 @@ function Build-TestCatalog {
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `
         -Target 'crackdown_log_filter_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 8))
+    $catalog.Add((Test-Step 'frame rate title before a title runtime exists (headless runtime)' -Exe 'crackdown_frame_rate_prelaunch_tests' `
+        -Target 'crackdown_frame_rate_prelaunch_tests' -Kind 'runtime' -Groups @('runtime', 'launcher', 'lote17_5') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'Bug Report ImGui frames and present effect compatibility (headless runtime)' `
         -Exe 'crackdown_bug_report_imgui_tests' -Target 'crackdown_bug_report_imgui_tests' -Kind 'runtime' `
         -Groups @('runtime', 'launcher', 'display', 'lote14') -Quiet -Nominal 3))
@@ -376,7 +387,7 @@ try {
         $runtimeLayout = Get-RexglueLayout $script:RepoRoot $RuntimeConfig
         $runtimeProblems = @(Get-RexglueInstallProblems $runtimeLayout)
         if ($runtimeProblems.Count -gt 0) {
-            throw "Installed ReXGlue runtime ($RuntimeConfig) is not current with patches\rexglue-sdk: $($runtimeProblems -join '; '). Rebuild it with .\tools\build-patched-rexruntime.ps1 -Config $RuntimeConfig"
+            throw "Installed ReXGlue runtime ($RuntimeConfig) is not current with patches\$($runtimeLayout.StackName): $($runtimeProblems -join '; '). Rebuild it with .\tools\build-patched-rexruntime.ps1 -Config $RuntimeConfig"
         }
         Write-Host "ReXGlue runtime ($RuntimeConfig): current ($(Get-RexglueSummary $runtimeLayout))" -ForegroundColor DarkGray
     }

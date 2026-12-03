@@ -1,5 +1,5 @@
-// Headless runtime regression tests for Lote 1 hardening patches (0105-0112).
-// Exercises real rexruntime code paths: physical heap release/protect/watches, 0xE0000000 4 KiB
+// Headless runtime regression tests for Lote 1 hardening patches.
+// Exercises real SDK code paths: physical heap release/protect/watches, 0xE0000000 4 KiB
 // physical offset, host FP exception masks, kernel object refs/sockets, and guest thread shutdown.
 
 #include <atomic>
@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -18,18 +19,20 @@
 #include <immintrin.h>
 #endif
 
-#include <rex/image_info.h>
-#include <rex/kernel/init.h>
-#include <rex/logging/api.h>
+#include <rex/app/app.h>
+#include <rex/cli.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/object/kernel_thread.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/kernel/types/thread.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xsocket.h>
-#include <rex/system/xthread.h>
+#include <rex/ppc/image.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include "setting_access.h"
+#include "xam/socket_object.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -47,9 +50,11 @@
 extern char** environ;
 #endif
 
-extern "C" void __imp__KfAcquireSpinLock(PPCContext& ctx, uint8_t* base);
-extern "C" void __imp__ObReferenceObject(PPCContext& ctx, uint8_t* base);
-extern "C" void __imp__ObDereferenceObject(PPCContext& ctx, uint8_t* base);
+extern "C" {
+REX_FUNC(__imp__KfAcquireSpinLock);
+REX_FUNC(__imp__ObReferenceObject);
+REX_FUNC(__imp__ObDereferenceObject);
+}
 
 namespace {
 
@@ -65,13 +70,12 @@ void Expect(bool cond, const char* expr, int line) {
 
 #define EXPECT(expr) Expect(static_cast<bool>(expr), #expr, __LINE__)
 
-using rex::X_STATUS;
-using rex::system::object_ref;
-using rex::system::XEvent;
-using rex::system::XHostThread;
-using rex::system::XObject;
-using rex::system::XSocket;
-using rex::system::XThread;
+using rex::kernel::KernelThread;
+using rex::kernel::TitleRuntime;
+using rex::kernel::X_HANDLE;
+
+constexpr uint32_t kReserveCommit = rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit;
+constexpr uint32_t kReadWrite = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
 
 std::atomic<int> g_watch_hits{0};
 
@@ -80,9 +84,48 @@ std::pair<uint32_t, uint32_t> CountWatchHit(void*, uint32_t, uint32_t, bool) {
   return {0, UINT32_MAX};
 }
 
+class HostApp final : public rex::app::App {
+ public:
+  HostApp() : App("crackdown_lote1_runtime_tests") {}
+};
+
+rex::ppc::PPCImage MakeImage(const PPCFuncMapping* mappings) {
+  rex::ppc::PPCImage image{};
+  image.code_base = 0x82000000;
+  image.code_size = 0x1000;
+  image.image_base = 0x82000000;
+  image.image_size = 0x10000;
+  image.func_mappings = mappings;
+  return image;
+}
+
+bool StartApp(HostApp& app, const std::filesystem::path& user_data) {
+  std::filesystem::create_directories(user_data);
+  const std::string root_argument = "--app.root=" + user_data.string();
+  if (!app.Init(rex::CLIArgList::Parse(std::vector<std::string>{root_argument}))) {
+    return false;
+  }
+  return crackdown::SetSettingText("title.entry", "");
+}
+
+// Runs the body on a kernel host thread, which has a guest context for the exports, and waits for it.
+bool RunOnKernelThread(TitleRuntime& runtime, std::function<void()> body) {
+  auto thread = std::make_unique<KernelThread>(runtime, 64 * 1024, 0, [&body]() -> int {
+    body();
+    return 0;
+  });
+  auto launched = runtime.GetThreadRegistry().Launch(std::move(thread));
+  if (!launched) {
+    return false;
+  }
+  runtime.GetThreadRegistry().GetObjectWaiter().WaitGuestObject(*launched, 0, 0, 0, nullptr);
+  rex::kernel::CloseOwned(runtime.GetObjectTable(), *launched);
+  return true;
+}
+
 void TestPhysicalHeapReleaseAndProtect() {
   std::printf("[1] PhysicalHeap release failure paths, Protect watch preservation, 0xE0000000 offset\n");
-  rex::memory::Memory memory;
+  rex::kernel::GuestAddressSpace memory;
   EXPECT(memory.Initialize());
 
   auto* heap_a0 = memory.LookupHeap(0xA0000000);
@@ -93,10 +136,7 @@ void TestPhysicalHeapReleaseAndProtect() {
 
   // Release failure paths: double release, non-start address, out-of-bounds.
   uint32_t addr = 0;
-  EXPECT(heap_a0->Alloc(0x20000, 0x10000,
-                        rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                        rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
-                        &addr));
+  EXPECT(heap_a0->Alloc(0x20000, 0x10000, kReserveCommit, kReadWrite, false, &addr));
   EXPECT(!heap_a0->Release(addr + 0x10000, nullptr));
   EXPECT(!heap_a0->Release(0x9FFF0000, nullptr));
   EXPECT(heap_a0->Release(addr, nullptr));
@@ -104,29 +144,23 @@ void TestPhysicalHeapReleaseAndProtect() {
 
   // PhysicalHeap::Protect with an invalid/uncommitted range must NOT clear active write watches.
   uint32_t watched = 0;
-  EXPECT(heap_a0->Alloc(0x10000, 0x10000,
-                        rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                        rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
-                        &watched));
+  EXPECT(heap_a0->Alloc(0x10000, 0x10000, kReserveCommit, kReadWrite, false, &watched));
   void* cb = memory.RegisterPhysicalMemoryInvalidationCallback(CountWatchHit, nullptr);
   g_watch_hits.store(0);
   const uint32_t phys = memory.GetPhysicalAddress(watched);
   memory.EnablePhysicalMemoryAccessCallbacks(phys, 0x10000, true, false);
 
   // Spanning past the allocated region into uncommitted space must fail and preserve the watch.
-  EXPECT(!heap_a0->Protect(watched, 0x20000,
-                           rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite));
+  EXPECT(!heap_a0->Protect(watched, 0x20000, kReadWrite));
   EXPECT(g_watch_hits.load() == 0);
 
   // Zero size must fail and preserve the watch.
-  EXPECT(!heap_a0->Protect(watched, 0,
-                           rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite));
+  EXPECT(!heap_a0->Protect(watched, 0, kReadWrite));
   EXPECT(g_watch_hits.load() == 0);
 
   // Real write fault on the watched page must still trigger the invalidation callback.
-  auto* phys_heap_a0 = static_cast<rex::memory::PhysicalHeap*>(heap_a0);
-  EXPECT(phys_heap_a0->TriggerCallbacks(rex::thread::global_critical_region::AcquireDirect(),
-                                        watched, 1, true, false));
+  auto* phys_heap_a0 = static_cast<rex::kernel::PhysicalHeap*>(heap_a0);
+  EXPECT(phys_heap_a0->TriggerCallbacks(watched, 1, true, false));
   EXPECT(g_watch_hits.load() == 1);
 
   memory.UnregisterPhysicalMemoryInvalidationCallback(cb);
@@ -134,12 +168,9 @@ void TestPhysicalHeapReleaseAndProtect() {
 
   // 0xE0000000 4 KiB physical view offset consistency across page boundaries.
   uint32_t e0_block = 0;
-  EXPECT(heap_e0->Alloc(0x2000, 0x1000,
-                        rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                        rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
-                        &e0_block));
+  EXPECT(heap_e0->Alloc(0x2000, 0x1000, kReserveCommit, kReadWrite, false, &e0_block));
   EXPECT(e0_block >= 0xE0000000u);
-  uint8_t* vbase = memory.virtual_membase();
+  uint8_t* vbase = memory.GetVirtualMembase();
   const uint32_t e0_phys = memory.GetPhysicalAddress(e0_block);
   for (uint32_t off : {0u, 0xFFFu, 0x1000u, 0x1FFFu}) {
     const uint32_t gaddr = e0_block + off;
@@ -156,103 +187,110 @@ void TestPhysicalHeapReleaseAndProtect() {
 }
 
 void TestHostFpExceptionMasksAndKernelObjects() {
-  std::printf("[2] Host FP exception masks, XHostThread, ObReferenceObject, XSocket, partial init\n");
+  std::printf("[2] Host FP exception masks, host threads, ObReferenceObject, sockets, partial init\n");
   const auto user_data = std::filesystem::temp_directory_path() / "crackdown_lote1_runtime_tests";
-  std::filesystem::create_directories(user_data);
 
-  // Partial initialization failure / unsetup Runtime destruction must not crash.
+  HostApp app;
+  EXPECT(StartApp(app, user_data));
+  static const PPCFuncMapping kEmptyMappings[] = {{0, nullptr}};
+
+  // An unloaded runtime must tolerate repeated Unload and destruction.
   {
-    rex::Runtime unsetup(std::filesystem::path{}, user_data);
-    unsetup.Shutdown();
-    unsetup.Shutdown();
+    TitleRuntime unloaded(MakeImage(kEmptyMappings));
+    unloaded.Unload();
+    unloaded.Unload();
   }
 
-  auto runtime = std::make_unique<rex::Runtime>(std::filesystem::path{}, user_data);
-  rex::RuntimeConfig config;
-  config.kernel_init = rex::kernel::InitializeKernel;
-  rex::PPCImageInfo image{};
-  image.code_base = 0x82000000;
-  image.code_size = 0x1000;
-  image.image_base = 0x82000000;
-  image.image_size = 0x10000;
-  static const PPCFuncMapping kEmptyMappings[] = {{0, nullptr}};
-  image.func_mappings = kEmptyMappings;
-  EXPECT(runtime->Setup(image, std::move(config)) == X_STATUS_SUCCESS);
+  // A failed Load reports an error, leaves nothing loaded or mapped, and a later runtime loads cleanly.
+  {
+    EXPECT(crackdown::SetSettingText("title.entry", "missing_default.xex"));
+    TitleRuntime failing(MakeImage(kEmptyMappings));
+    const auto failed = failing.Load();
+    EXPECT(!failed);
+    EXPECT(!failing.IsLoaded());
+    failing.Unload();
+    failing.Unload();
+    EXPECT(crackdown::SetSettingText("title.entry", ""));
+  }
 
-  auto* kernel = runtime->kernel_state();
-  auto* memory = runtime->memory();
+  auto runtime = std::make_unique<TitleRuntime>(MakeImage(kEmptyMappings));
+  EXPECT(runtime->Load());
+  if (!runtime->IsLoaded()) {
+    return;
+  }
+  auto& table = runtime->GetObjectTable();
 
 #if defined(__x86_64__) || defined(_M_X64)
-  // XHostThread callback must start with host FP exception masks set.
+  // The host thread callback must start with host FP exception masks set.
   std::atomic<uint32_t> host_thread_mxcsr{0};
-  {
-    auto host_thread = object_ref<XHostThread>(
-        new XHostThread(kernel, 64 * 1024, 0, [&host_thread_mxcsr]() -> int {
-          host_thread_mxcsr.store(_mm_getcsr(), std::memory_order_release);
-          return 0;
-        }));
-    EXPECT(host_thread->Create() == X_STATUS_SUCCESS);
-    host_thread->Wait(0, 0, 0, nullptr);
-  }
+  EXPECT(RunOnKernelThread(*runtime, [&host_thread_mxcsr] {
+    host_thread_mxcsr.store(_mm_getcsr(), std::memory_order_release);
+  }));
   constexpr uint32_t kAllExceptionMasks = 0x1F80u;
   EXPECT((host_thread_mxcsr.load() & kAllExceptionMasks) == kAllExceptionMasks);
 #endif
 
   // ObReferenceObject retains a registered guest object across handle release, ignores invalid addresses.
   {
-    auto ev = object_ref<XEvent>(new XEvent(kernel));
-    ev->Initialize(true, false);
-    const uint32_t guest_ev = memory->SystemHeapAlloc(sizeof(rex::system::X_DISPATCH_HEADER));
+    auto added = table.AddEvent(true, false);
+    EXPECT(added);
+    if (!added) {
+      return;
+    }
+    const X_HANDLE handle = *added;
+    const uint32_t guest_ev = table.Get(handle).GetGuestAddress();
     EXPECT(guest_ev != 0);
-    auto* hdr = memory->TranslateVirtual<rex::system::X_DISPATCH_HEADER*>(guest_ev);
-    std::memset(hdr, 0, sizeof(*hdr));
-    hdr->wait_list_flink = rex::system::kXObjSignature;
-    hdr->wait_list_blink = ev->handle();
 
-    PPCContext ctx{};
-    uint8_t* base = memory->virtual_membase();
-    // Invalid / null / unregistered addresses must not crash or create objects.
-    ctx.r3.u32 = 0;
-    __imp__ObReferenceObject(ctx, base);
-    __imp__ObDereferenceObject(ctx, base);
-    ctx.r3.u32 = 0xDEADF00D;
-    __imp__ObReferenceObject(ctx, base);
-    const uint32_t bogus = memory->SystemHeapAlloc(sizeof(rex::system::X_DISPATCH_HEADER));
-    std::memset(memory->TranslateVirtual(bogus), 0, sizeof(rex::system::X_DISPATCH_HEADER));
-    ctx.r3.u32 = bogus;
-    __imp__ObReferenceObject(ctx, base);
-    memory->SystemHeapFree(bogus);
+    EXPECT(RunOnKernelThread(*runtime, [&] {
+      PPCContext ctx{};
+      uint8_t* base = runtime->GetMembase().GetBase();
+      // Invalid / null / unregistered addresses must not crash or create objects.
+      ctx.r3.u32 = 0;
+      __imp__ObReferenceObject(ctx, base);
+      __imp__ObDereferenceObject(ctx, base);
+      ctx.r3.u32 = 0xDEADF00D;
+      __imp__ObReferenceObject(ctx, base);
+      const uint32_t bogus = runtime->GetGuestHeap().SystemHeapAlloc(32);
+      std::memset(runtime->GetMembase().TranslateVirtual(bogus), 0, 32);
+      ctx.r3.u32 = bogus;
+      __imp__ObReferenceObject(ctx, base);
+      runtime->GetGuestHeap().SystemHeapFree(bogus);
 
-    // Valid registered object: ObReferenceObject adds a handle ref, surviving one ReleaseHandle.
-    ctx.r3.u32 = guest_ev;
-    __imp__ObReferenceObject(ctx, base);
-    const rex::X_HANDLE handle = ev->handle();
-    ev.reset();
-    EXPECT(kernel->object_table()->ReleaseHandle(handle) == X_STATUS_SUCCESS);
-    EXPECT(kernel->object_table()->LookupObject<XObject>(handle) != nullptr);
-    ctx.r3.u32 = guest_ev;
-    __imp__ObDereferenceObject(ctx, base);
-    EXPECT(kernel->object_table()->LookupObject<XObject>(handle) == nullptr);
-    memory->SystemHeapFree(guest_ev);
+      // Valid registered object: ObReferenceObject adds a reference, surviving one handle close.
+      ctx.r3.u32 = guest_ev;
+      __imp__ObReferenceObject(ctx, base);
+      EXPECT(table.Close(handle));
+      EXPECT(static_cast<bool>(table.GetByAddress(guest_ev)));
+      ctx.r3.u32 = guest_ev;
+      __imp__ObDereferenceObject(ctx, base);
+      EXPECT(!table.GetByAddress(guest_ev));
+    }));
   }
 
-  // Concurrent XObject::GetNativeObject lookups (already_locked path).
+  // Concurrent lookups by guest address resolve the object the handle names.
   {
-    auto ev = object_ref<XEvent>(new XEvent(kernel));
-    ev->Initialize(true, true);
-    const uint32_t guest_ev = memory->SystemHeapAlloc(sizeof(rex::system::X_DISPATCH_HEADER));
-    auto* hdr = memory->TranslateVirtual<rex::system::X_DISPATCH_HEADER*>(guest_ev);
-    std::memset(hdr, 0, sizeof(*hdr));
-    hdr->wait_list_flink = rex::system::kXObjSignature;
-    hdr->wait_list_blink = ev->handle();
+    auto added = table.AddEvent(true, true);
+    EXPECT(added);
+    if (!added) {
+      return;
+    }
+    const X_HANDLE handle = *added;
+    auto expected = table.Get(handle);
+    EXPECT(static_cast<bool>(expected));
+    const uint32_t guest_ev = expected.GetGuestAddress();
+    const rex::kernel::KernelObject* expected_object = &expected.GetKernelObject();
 
     std::atomic<int> lookup_failures{0};
     std::vector<std::thread> workers;
     for (int t = 0; t < 4; ++t) {
       workers.emplace_back([&] {
         for (int i = 0; i < 2000; ++i) {
-          auto ref = XObject::GetNativeObject<XObject>(kernel, hdr);
-          if (!ref || ref->handle() != ev->handle()) {
+          auto ref = table.GetByAddress(guest_ev);
+          if (!ref || ref.GetGuestAddress() != guest_ev || &ref.GetKernelObject() != expected_object) {
+            lookup_failures.fetch_add(1, std::memory_order_relaxed);
+          }
+          auto by_handle = table.Get(handle);
+          if (!by_handle || &by_handle.GetKernelObject() != expected_object) {
             lookup_failures.fetch_add(1, std::memory_order_relaxed);
           }
         }
@@ -260,32 +298,75 @@ void TestHostFpExceptionMasksAndKernelObjects() {
     }
     for (auto& w : workers) w.join();
     EXPECT(lookup_failures.load() == 0);
-    kernel->object_table()->ReleaseHandle(ev->handle());
-    memory->SystemHeapFree(guest_ev);
+    expected = {};
+    EXPECT(table.Close(handle));
   }
 
-  // XSocket::Close double-close safety.
+  // Concurrent first-use resolution of a guest dispatch header creates one object for every thread.
   {
-    auto sock = object_ref<XSocket>(new XSocket(kernel));
-    EXPECT(sock->Close() == X_STATUS_SUCCESS);
-    EXPECT(sock->Close() == X_STATUS_SUCCESS);
-    sock->ReleaseHandle();
+    const uint32_t header_addr = runtime->GetGuestHeap().SystemHeapAlloc(sizeof(rex::kernel::X_DISPATCH_HEADER));
+    EXPECT(header_addr != 0);
+    if (header_addr == 0) {
+      return;
+    }
+    auto* header = runtime->GetMembase().TranslateVirtual<rex::kernel::X_DISPATCH_HEADER*>(header_addr);
+    std::memset(header, 0, sizeof(*header));
+    header->type = rex::kernel::kDispatcherManualResetEvent;
+    header->signal_state = 1;
+
+    std::atomic<const rex::kernel::KernelObject*> first{nullptr};
+    std::atomic<int> resolve_failures{0};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < 4; ++t) {
+      workers.emplace_back([&] {
+        for (int i = 0; i < 2000; ++i) {
+          auto ref = table.ResolveObject(header_addr, -1);
+          if (!ref) {
+            resolve_failures.fetch_add(1, std::memory_order_relaxed);
+            continue;
+          }
+          const rex::kernel::KernelObject* seen = &ref.GetKernelObject();
+          const rex::kernel::KernelObject* none = nullptr;
+          if (!first.compare_exchange_strong(none, seen) && none != seen) {
+            resolve_failures.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      });
+    }
+    for (auto& w : workers) w.join();
+    EXPECT(resolve_failures.load() == 0);
+    EXPECT(first.load() != nullptr);
+    table.ForgetAddress(header_addr);
+    EXPECT(!table.GetByAddress(header_addr));
+    runtime->GetGuestHeap().SystemHeapFree(header_addr);
   }
 
-  // Repeated Runtime::Shutdown() must be idempotent.
-  runtime->Shutdown();
-  runtime->Shutdown();
+  // Socket double-close safety: the second cancel is refused and nothing throws or touches freed state.
+  {
+    rex::xam::SocketObject sock(rex::xam::SocketAddressFamily::kXAFInet, rex::xam::kXSockStream,
+                                rex::xam::kXIPProtoTCP);
+    EXPECT(!sock.closed.load());
+    EXPECT(sock.Cancel());
+    EXPECT(sock.closed.load());
+    EXPECT(!sock.Cancel());
+    EXPECT(!sock.Cancel());
+    EXPECT(sock.closed.load());
+  }
+
+  // Repeated Unload must be idempotent.
+  runtime->Unload();
+  runtime->Unload();
   runtime.reset();
 }
 
-// Child process tests for guest thread shutdown (0105 self-suspend, 0106 spinlock).
+// Child process tests for guest thread shutdown (self-suspend, spinlock).
 constexpr uint32_t kCodeBase = 0x82000000;
 constexpr uint32_t kSelfSuspendEntry = kCodeBase + 0x100;
 constexpr uint32_t kSpinlockEntry = kCodeBase + 0x200;
 constexpr uint32_t kMainEntry = kCodeBase + 0x300;
 
 struct ShutdownChildState {
-  rex::Runtime* runtime = nullptr;
+  TitleRuntime* runtime = nullptr;
   uint32_t spinlock_addr = 0;
   std::atomic<bool> worker_ready{false};
   std::atomic<bool> worker_past_wait{false};
@@ -294,10 +375,8 @@ struct ShutdownChildState {
 ShutdownChildState g_child;
 
 REX_FUNC(SelfSuspendWorker) {
-  static_cast<void>(ctx);
-  static_cast<void>(base);
   g_child.worker_ready.store(true, std::memory_order_release);
-  XThread::GetCurrentThread()->Suspend(nullptr);
+  KernelThread::GetCallingThread()->Suspend(nullptr);
   g_child.worker_past_wait.store(true, std::memory_order_release);
 }
 
@@ -309,13 +388,11 @@ REX_FUNC(SpinlockWorker) {
 }
 
 REX_FUNC(ShutdownMain) {
-  static_cast<void>(ctx);
-  static_cast<void>(base);
   while (!g_child.worker_ready.load(std::memory_order_acquire)) {
-    XThread::GetCurrentThread()->Delay(0, 0, uint64_t(-1 * 10000));
+    KernelThread::GetCallingThread()->Delay(0, 0, uint64_t(-1 * 10000));
   }
-  XThread::GetCurrentThread()->Delay(0, 0, uint64_t(-30 * 10000));
-  g_child.runtime->kernel_state()->TerminateTitle();
+  KernelThread::GetCallingThread()->Delay(0, 0, uint64_t(-30 * 10000));
+  g_child.runtime->GetTitleExit().TerminateTitle();
 }
 
 const PPCFuncMapping kChildMappings[] = {
@@ -325,46 +402,43 @@ const PPCFuncMapping kChildMappings[] = {
     {0, nullptr},
 };
 
+X_HANDLE StartThread(TitleRuntime& runtime, uint32_t entry, bool main) {
+  auto thread = std::make_unique<KernelThread>(runtime, 64 * 1024, 0, entry, 0, 0, true, main);
+  auto launched = runtime.GetThreadRegistry().Launch(std::move(thread));
+  return launched ? *launched : 0;
+}
+
 int RunShutdownChild(bool test_spinlock) {
-  rex::InitLoggingEarly();
   g_child.test_spinlock = test_spinlock;
   const auto user_data = std::filesystem::temp_directory_path() / "crackdown_lote1_shutdown_child";
-  std::filesystem::create_directories(user_data);
 
-  auto runtime = std::make_unique<rex::Runtime>(std::filesystem::path{}, user_data);
+  HostApp app;
+  if (!StartApp(app, user_data)) {
+    return 2;
+  }
+  auto runtime = std::make_unique<TitleRuntime>(MakeImage(kChildMappings));
   g_child.runtime = runtime.get();
-  rex::RuntimeConfig config;
-  config.kernel_init = rex::kernel::InitializeKernel;
-  rex::PPCImageInfo image{};
-  image.code_base = kCodeBase;
-  image.code_size = 0x1000;
-  image.image_base = kCodeBase;
-  image.image_size = 0x10000;
-  image.func_mappings = kChildMappings;
-  if (runtime->Setup(image, std::move(config)) != X_STATUS_SUCCESS) {
+  if (!runtime->Load()) {
     return 2;
   }
 
-  auto* kernel = runtime->kernel_state();
   if (test_spinlock) {
-    g_child.spinlock_addr = runtime->memory()->SystemHeapAlloc(16);
+    g_child.spinlock_addr = runtime->GetGuestHeap().SystemHeapAlloc(16);
     // Mark spinlock owned by a non-zero dummy PCR so SpinlockWorker spins until TerminateTitle.
-    *runtime->memory()->TranslateVirtual<rex::be<uint32_t>*>(g_child.spinlock_addr) = 0xDEAD0001u;
+    *runtime->GetMembase().TranslateVirtual<rex::be_u32*>(g_child.spinlock_addr) = 0xDEAD0001u;
   }
 
-  object_ref<XThread> worker(
-      new XThread(kernel, 64 * 1024, 0, test_spinlock ? kSpinlockEntry : kSelfSuspendEntry, 0, 0,
-                  true, false));
-  object_ref<XThread> main_thread(
-      new XThread(kernel, 64 * 1024, 0, kMainEntry, 0, 0, true, true));
-  if (worker->Create() != X_STATUS_SUCCESS || main_thread->Create() != X_STATUS_SUCCESS) {
+  const X_HANDLE worker = StartThread(*runtime, test_spinlock ? kSpinlockEntry : kSelfSuspendEntry, false);
+  const X_HANDLE main_thread = StartThread(*runtime, kMainEntry, true);
+  if (!worker || !main_thread) {
     return 2;
   }
 
-  main_thread->Wait(0, 0, 0, nullptr);
-  main_thread.reset();
-  worker.reset();
+  runtime->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(main_thread, 0, 0, 0, nullptr);
+  rex::kernel::CloseOwned(runtime->GetObjectTable(), main_thread);
+  rex::kernel::CloseOwned(runtime->GetObjectTable(), worker);
   runtime.reset();
+  app.Shutdown();
   return g_child.worker_past_wait.load() ? 3 : 0;
 }
 
@@ -420,7 +494,6 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  rex::InitLoggingEarly();
   TestPhysicalHeapReleaseAndProtect();
   TestHostFpExceptionMasksAndKernelObjects();
 

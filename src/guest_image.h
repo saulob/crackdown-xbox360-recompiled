@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rex/image_info.h>
+#include <rex/ppc/image.h>
 
 #include "guest_build.h"
 #include "guest_hooks.h"
@@ -12,7 +12,7 @@ namespace crackdown {
 struct GuestImage {
   content::GuestBuild build;
   const char* name;
-  const rex::PPCImageInfo* image;
+  const rex::ppc::PPCImage* image;
   const hooks::GuestCalls* calls;
 };
 

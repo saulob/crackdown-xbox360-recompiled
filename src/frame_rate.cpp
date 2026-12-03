@@ -8,26 +8,9 @@
 #include <optional>
 #include <string>
 
-#include <rex/hook.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/ppc.h>
-#include <rex/ui/window.h>
-#include <rex/ui/windowed_app_context.h>
-
-#include "guest_hooks.h"
-#include "guest_layout.h"
 #include "platform.h"
 #include "settings.h"
 #include "window_title.h"
-
-// The SDK's VdSwap body, exported by rexruntime.dll. The SDK has no header for it.
-namespace rex::kernel::xboxkrnl {
-
-void VdSwap_entry(mapped_void buffer_ptr, mapped_void fetch_ptr, mapped_void unk2, mapped_void unk3,
-                  mapped_void unk4, mapped_u32 frontbuffer_ptr, mapped_u32 texture_format_ptr,
-                  mapped_u32 color_space_ptr, mapped_u32 width, mapped_u32 height);
-
-}  // namespace rex::kernel::xboxkrnl
 
 namespace crackdown {
 namespace {
@@ -37,8 +20,7 @@ constexpr double kSampleSeconds = 1.0;
 using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> g_active{false};
-rex::ui::Window* g_window = nullptr;
-rex::ui::WindowedAppContext* g_app_context = nullptr;
+FrameRateWindow g_window;
 
 std::mutex g_sample_mutex;
 std::optional<Clock::time_point> g_sample_start;
@@ -52,10 +34,9 @@ std::string g_shown_title;
 
 // The guest video mode is the picture the game draws; Render resolution multiplies it.
 WindowSize RenderResolution() {
-  rex::system::X_VIDEO_MODE mode{};
-  rex::kernel::xboxkrnl::VdQueryVideoMode(&mode);
-  const int scale = std::max(1, std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str()));
-  return {int(uint32_t(mode.display_width)) * scale, int(uint32_t(mode.display_height)) * scale};
+  const auto [width, height] = g_window.video_size();
+  const int scale = std::max(1, int(crackdown::Settings().resolution_scale.Get()));
+  return {int(width) * scale, int(height) * scale};
 }
 
 // Rebuilds the whole title, so each update keeps the parts it does not change.
@@ -64,17 +45,17 @@ void UpdateTitle() {
     return;
   }
   std::optional<WindowSize> render_resolution;
-  if (REXCVAR_GET(crackdown_show_render_resolution)) {
+  if (crackdown::Settings().show_render_resolution.Get()) {
     render_resolution = RenderResolution();
   }
   std::optional<double> frame_rate;
-  if (REXCVAR_GET(crackdown_show_fps)) {
+  if (crackdown::Settings().show_fps.Get()) {
     frame_rate = g_shown_frame_rate;
   }
   const std::string title = ComposeWindowTitle(kWindowTitle, render_resolution, frame_rate);
   if (title != g_shown_title) {
     g_shown_title = title;
-    g_window->SetTitle(title);
+    g_window.set_title(title);
   }
 }
 
@@ -82,6 +63,8 @@ void ShowFps(double fps) {
   g_shown_frame_rate = fps;
   UpdateTitle();
 }
+
+}  // namespace
 
 void CountGuestFrame() {
   if (!g_active.load(std::memory_order_relaxed)) {
@@ -103,16 +86,13 @@ void CountGuestFrame() {
   g_stats = {fps, elapsed * 1000.0 / g_sample_frames, g_total_frames};
   g_sample_start = now;
   g_sample_frames = 0;
-  g_app_context->CallInUIThread([fps] { ShowFps(fps); });
+  g_window.post_to_ui([fps] { ShowFps(fps); });
 }
 
-}  // namespace
-
-void AttachFrameRate(rex::ui::Window* window, rex::ui::WindowedAppContext& app_context) {
-  g_window = window;
-  g_app_context = &app_context;
+void AttachFrameRate(FrameRateWindow window) {
+  g_window = std::move(window);
   g_active.store(true, std::memory_order_relaxed);
-  app_context.CallInUIThread(UpdateTitle);
+  g_window.post_to_ui(UpdateTitle);
 }
 
 void DetachFrameRate() {
@@ -125,25 +105,3 @@ GuestFrameStats GetGuestFrameStats() {
 }
 
 }  // namespace crackdown
-
-namespace {
-
-// The D3D thread presents the last frame again after 30 ms without a swap; that swap is no new frame.
-thread_local bool t_repeat_present = false;
-
-}  // namespace
-
-// The swap builder; its call to VdSwap is the only one.
-void crackdown::hooks::SwapBuilder(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  t_repeat_present = uint32_t(ctx.lr) == crackdown::Layout().repeat_present_return;
-  original(ctx, base);
-  t_repeat_present = false;
-}
-
-// Named like the SDK's export, so REX_EXTERN would call this hook again: the original is called by its entry point.
-REX_HOOK_RAW(__imp__VdSwap) {
-  rex::ppc::HostToGuestFunction<rex::kernel::xboxkrnl::VdSwap_entry>(ctx, base);
-  if (!t_repeat_present) {
-    crackdown::CountGuestFrame();
-  }
-}

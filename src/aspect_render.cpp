@@ -3,8 +3,7 @@
 #include <cstring>
 #include <optional>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
 
 #include "aspect_ratio.h"
 #include "guest_hooks.h"
@@ -27,7 +26,7 @@ void StoreBEFloat(uint8_t* base, uint32_t addr, float value) {
 void crackdown::hooks::CameraConstructed(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   original(ctx, base);
   const std::optional<double> aspect =
-      crackdown::CameraAspectOverride(crackdown::ParseAspectRatio(REXCVAR_GET(crackdown_aspect_ratio)));
+      crackdown::CameraAspectOverride(crackdown::ParseAspectRatio(crackdown::Settings().aspect_ratio.Get()));
   if (aspect) {
     crackdown::StoreBEFloat(base, crackdown::Layout().camera_aspect, float(*aspect));
   }

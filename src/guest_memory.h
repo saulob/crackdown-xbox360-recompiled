@@ -4,13 +4,20 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/ppc.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/memory/mapped_ptr.h>
 
 namespace crackdown::guest {
 
 // Guest pointers below this are never objects.
 inline constexpr uint32_t kMinObjectAddress = 0x10000;
 inline constexpr uint32_t kMaxObjectAddress = 0xE0000000;
+
+// The guest memory base of the running title; null before the runtime has loaded it and after it shuts down.
+inline uint8_t* Membase() {
+  rex::kernel::TitleRuntime* runtime = REX_RUNTIME();
+  return runtime ? runtime->GetMembase().GetBase() : nullptr;
+}
 
 inline bool Plausible(uint32_t address) {
   return address >= kMinObjectAddress && address < kMaxObjectAddress && (address & 3) == 0;

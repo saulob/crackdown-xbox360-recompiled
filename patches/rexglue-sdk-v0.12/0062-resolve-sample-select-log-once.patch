@@ -1,0 +1,35 @@
+diff --git a/src/gpu/xenos/draw_state.cpp b/src/gpu/xenos/draw_state.cpp
+index dca214c2..14d988ee 100644
+--- a/src/gpu/xenos/draw_state.cpp
++++ b/src/gpu/xenos/draw_state.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ 
+ #include <rex/assert.h>
+@@ -628,11 +629,17 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
+   xenos::CopySampleSelect sample_select = SanitizeCopySampleSelect(
+       rb_copy_control.copy_sample_select, rb_surface_info.msaa_samples, is_depth);
+   if (rb_copy_control.copy_sample_select != sample_select) {
+-    REXGPU_WARN(
+-        "Incorrect resolve sample selected for {}-sample {} ({}), treating like "
+-        "{}",
+-        1 << static_cast<u32>(rb_surface_info.msaa_samples), is_depth ? "depth" : "color",
+-        static_cast<u32>(rb_copy_control.copy_sample_select), static_cast<u32>(sample_select));
++    static std::atomic<u64> logged_sample_selects;
++    const u64 log_bit = u64(1) << ((static_cast<u32>(rb_surface_info.msaa_samples) & 3) << 4 |
++                                   static_cast<u32>(is_depth) << 3 |
++                                   (static_cast<u32>(rb_copy_control.copy_sample_select) & 7));
++    if (!(logged_sample_selects.fetch_or(log_bit) & log_bit)) {
++      REXGPU_WARN(
++          "Incorrect resolve sample selected for {}-sample {} ({}), treating like "
++          "{} (logged once per combination)",
++          1 << static_cast<u32>(rb_surface_info.msaa_samples), is_depth ? "depth" : "color",
++          static_cast<u32>(rb_copy_control.copy_sample_select), static_cast<u32>(sample_select));
++    }
+   }
+   info_out.copy_dest_coordinate_info.copy_sample_select = sample_select;
+   auto rb_copy_dest_info = regs.Get<xenos::reg::RB_COPY_DEST_INFO>();

@@ -1,0 +1,42 @@
+Profile-guided optimization of the GPU plugin in Release on Windows: REXGPU_PGO_USE names a merged profile to optimize
+it with. tools\rexruntime-patch.ps1 sets it to patches\rexglue-sdk-pgo\rexgpu-xenos.profdata when that file exists.
+
+diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
+index 46554735..6689b027 100644
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -174,6 +174,17 @@ if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+   target_compile_options(rexgpu-xenos-base PRIVATE $<$<CONFIG:Release>:-flto=thin>)
+ endif ()
+ 
++set(REXGPU_PGO_USE "" CACHE FILEPATH "Merged profile to optimize the GPU plugin with (Release)")
++if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND REXGPU_PGO_USE)
++  target_compile_options(
++    rexgpu-xenos-base
++    PRIVATE $<$<CONFIG:Release>:-fprofile-use=${REXGPU_PGO_USE}>
++            $<$<CONFIG:Release>:-Wno-profile-instr-unprofiled>
++            $<$<CONFIG:Release>:-Wno-profile-instr-out-of-date>
++            $<$<CONFIG:Release>:-Wno-profile-instr-missing>
++  )
++endif ()
++
+ rexgpu_xenos_library(
+   rexgpu-xenos-null gpu-xenos-null "ReXGlue null Xenos GPU" null/null_xenos_provider.cpp
+   null/null_xenos_graphics_driver.cpp null/null_command_processor.cpp
+@@ -212,6 +223,16 @@ if (REXGLUE_GPU_D3D12)
+     target_compile_options(rexgpu-xenos-d3d12 PRIVATE $<$<CONFIG:Release>:-flto=thin>)
+     target_link_options(rexgpu-xenos-d3d12 PRIVATE $<$<CONFIG:Release>:-flto=thin> $<$<CONFIG:Release>:LINKER:/opt:lldlto=3>)
+   endif ()
++  if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND REXGPU_PGO_USE)
++    target_compile_options(
++      rexgpu-xenos-d3d12
++      PRIVATE $<$<CONFIG:Release>:-fprofile-use=${REXGPU_PGO_USE}>
++              $<$<CONFIG:Release>:-Wno-profile-instr-unprofiled>
++              $<$<CONFIG:Release>:-Wno-profile-instr-out-of-date>
++              $<$<CONFIG:Release>:-Wno-profile-instr-missing>
++    )
++    target_link_options(rexgpu-xenos-d3d12 PRIVATE $<$<CONFIG:Release>:-fprofile-use=${REXGPU_PGO_USE}>)
++  endif ()
+   target_link_libraries(
+     rexgpu-xenos-d3d12
+     PRIVATE rexgpu-xenos-base

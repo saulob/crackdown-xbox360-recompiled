@@ -20,9 +20,8 @@
 #include <windows.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "frame_pacing.h"
 #include "frame_timing.h"
@@ -32,10 +31,6 @@
 #include "hang_watchdog.h"
 #include "lifecycle.h"
 #include "settings.h"
-
-REXCVAR_DEFINE_INT32(crackdown_debug_frame_dips, 0, "Crackdown",
-                     "Developer test of uneven frame rates: 0 off, else the maximum extra delay in ms (up to 100) added "
-                     "before frames, sweeping from none to full every 6 s with random jitter and rare stalls of twice it");
 
 namespace {
 
@@ -84,7 +79,7 @@ crackdown::FrameStep ConsolePacedStep(int rate, double interval) {
 
 // Set by the launcher before the title starts.
 int FrameRate() {
-  return crackdown::NormalizeFrameRate(REXCVAR_GET(crackdown_frame_rate));
+  return crackdown::NormalizeFrameRate(crackdown::Settings().frame_rate.Get());
 }
 
 bool HighFrameRate(int rate) {
@@ -151,7 +146,7 @@ void SelectVariableStep(uint8_t* base, int rate) {
 // crackdown_debug_frame_dips: delays the frame's start, so the pacing below measures it as a late frame exactly like
 // one the GPU could not finish in time.
 void DebugFrameDip() {
-  const int max_ms = REXCVAR_GET(crackdown_debug_frame_dips);
+  const int max_ms = crackdown::Settings().debug_frame_dips.Get();
   static int logged_ms = 0;
   if (max_ms != logged_ms) {
     logged_ms = max_ms;

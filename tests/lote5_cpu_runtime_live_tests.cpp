@@ -12,12 +12,11 @@
 #include <thread>
 #include <vector>
 
-#include <rex/chrono/clock.h>
+#include <rex/chrono.h>
+#include <rex/kernel/heap.h>
+#include <rex/platform/sync.h>
+#include <rex/platform/timer.h>
 #include <rex/ppc/context.h>
-#include <rex/system/xmemory.h>
-#include <rex/thread.h>
-#include <rex/thread/mutex.h>
-#include <rex/thread/timer_queue.h>
 
 #include "../generated/default/crackdown_pch.h"
 
@@ -36,19 +35,19 @@ void Expect(bool cond, const char* expr, int line) {
 #define EXPECT(expr) Expect(static_cast<bool>(expr), #expr, __LINE__)
 
 using namespace std::chrono_literals;
-using rex::chrono::Clock;
-using rex::thread::Event;
-using rex::thread::Semaphore;
-using rex::thread::Timer;
-using rex::thread::WaitAll;
-using rex::thread::WaitAny;
-using rex::thread::WaitHandle;
-using rex::thread::WaitResult;
+using rex::Clock;
+using rex::platform::Event;
+using rex::platform::Semaphore;
+using rex::platform::Timer;
+using rex::platform::WaitAll;
+using rex::platform::WaitAny;
+using rex::platform::WaitHandle;
+using rex::platform::WaitResult;
 
 void TestGuestClockMonotonicityAndConcurrency() {
   std::printf("[1] Lock-free guest clock monotonicity, concurrency, scaling, and throughput\n");
-  Clock::set_guest_tick_frequency(50000000);
-  Clock::set_guest_time_scalar(1.0);
+  Clock::SetGuestTickFrequency(50000000);
+  Clock::SetGuestTimeScalar(1.0);
 
   // Sequential monotonicity + single-thread throughput measurement.
   constexpr int kSeqIters = 100000;
@@ -102,12 +101,12 @@ void TestGuestClockMonotonicityAndConcurrency() {
   start_mix.store(true, std::memory_order_release);
   const double scalars[] = {1.0, 2.0, 0.5, 1.0};
   for (int round = 0; round < 4; ++round) {
-    Clock::set_guest_time_scalar(scalars[round]);
+    Clock::SetGuestTimeScalar(scalars[round]);
     std::this_thread::sleep_for(2ms);
   }
   stop_writer.store(true, std::memory_order_release);
   reader.join();
-  Clock::set_guest_time_scalar(1.0);
+  Clock::SetGuestTimeScalar(1.0);
   EXPECT(mix_invalid.load() == 0);
 
   // Scaling & system time continuity.
@@ -115,10 +114,10 @@ void TestGuestClockMonotonicityAndConcurrency() {
   EXPECT(Clock::ScaleGuestDurationMillis(0) == 0);
   EXPECT(Clock::ScaleGuestDurationMillis(UINT32_MAX) == UINT32_MAX);
   const uint64_t sys1 = Clock::QueryGuestSystemTime();
-  const uint32_t up1 = Clock::QueryGuestUptimeMillis();
+  const uint32_t up1 = Clock::GetGuestUptimeMillis();
   std::this_thread::sleep_for(5ms);
   const uint64_t sys2 = Clock::QueryGuestSystemTime();
-  const uint32_t up2 = Clock::QueryGuestUptimeMillis();
+  const uint32_t up2 = Clock::GetGuestUptimeMillis();
   EXPECT(sys2 >= sys1);
   EXPECT(up2 >= up1);
 
@@ -127,7 +126,7 @@ void TestGuestClockMonotonicityAndConcurrency() {
 }
 
 void TestTimerQueueBlockingAndOrdering() {
-  std::printf("[2] Timer queue blocking wait (0015), ordering, cancellation, and periodic timers\n");
+  std::printf("[2] Timer queue blocking wait (upstream 0015), ordering, cancellation, and periodic timers\n");
 
   // Exercise production TimerQueue (BlockingWaitStrategy): earlier timer inserted after later timer fires first.
   std::atomic<int> first_fired{0};
@@ -136,15 +135,15 @@ void TestTimerQueueBlockingAndOrdering() {
   EXPECT(done_early && done_late);
   if (!done_early || !done_late) return;
 
-  const auto now = rex::thread::TimerQueueWaitItem::clock::now();
-  auto late_item = rex::thread::QueueTimerOnce(
+  const auto now = rex::platform::TimerQueueWaitItem::clock::now();
+  auto late_item = rex::platform::QueueTimerOnce(
       [&](void*) {
         int expected = 0;
         first_fired.compare_exchange_strong(expected, 2);
         done_late->Set();
       },
       nullptr, now + 120ms);
-  auto early_item = rex::thread::QueueTimerOnce(
+  auto early_item = rex::platform::QueueTimerOnce(
       [&](void*) {
         int expected = 0;
         first_fired.compare_exchange_strong(expected, 1);
@@ -153,15 +152,15 @@ void TestTimerQueueBlockingAndOrdering() {
       nullptr, now + 25ms);
   EXPECT(!late_item.expired() && !early_item.expired());
 
-  EXPECT(rex::thread::Wait(done_early.get(), false, 2000ms) == WaitResult::kSuccess);
-  EXPECT(rex::thread::Wait(done_late.get(), false, 2000ms) == WaitResult::kSuccess);
+  EXPECT(rex::platform::Wait(done_early.get(), false, 2000ms) == WaitResult::kSuccess);
+  EXPECT(rex::platform::Wait(done_late.get(), false, 2000ms) == WaitResult::kSuccess);
   EXPECT(first_fired.load() == 1);
 
   // Cancellation before expiration prevents callback.
   std::atomic<int> cancel_hits{0};
-  auto cancel_item = rex::thread::QueueTimerOnce(
+  auto cancel_item = rex::platform::QueueTimerOnce(
       [&](void*) { cancel_hits.fetch_add(1); }, nullptr,
-      rex::thread::TimerQueueWaitItem::clock::now() + 60ms);
+      rex::platform::TimerQueueWaitItem::clock::now() + 60ms);
   if (auto locked = cancel_item.lock()) {
     locked->Disarm();
   }
@@ -171,15 +170,15 @@ void TestTimerQueueBlockingAndOrdering() {
   // Periodic timer fires multiple times and stops after Disarm().
   std::atomic<int> ticks{0};
   auto reached = Event::CreateAutoResetEvent(false);
-  auto periodic_item = rex::thread::QueueTimerRecurring(
+  auto periodic_item = rex::platform::QueueTimerRecurring(
       [&](void*) {
         if (ticks.fetch_add(1) + 1 >= 3) {
           reached->Set();
         }
       },
-      nullptr, rex::thread::TimerQueueWaitItem::clock::now() + 15ms, 15ms);
+      nullptr, rex::platform::TimerQueueWaitItem::clock::now() + 15ms, 15ms);
   EXPECT(!periodic_item.expired());
-  EXPECT(rex::thread::Wait(reached.get(), false, 2000ms) == WaitResult::kSuccess);
+  EXPECT(rex::platform::Wait(reached.get(), false, 2000ms) == WaitResult::kSuccess);
   if (auto locked = periodic_item.lock()) {
     locked->Disarm();
   }
@@ -278,8 +277,8 @@ std::pair<uint32_t, uint32_t> CountWatchCallback(void*, uint32_t, uint32_t, bool
 }
 
 void TestMmioWriteWatchCallbackFirstAndContention() {
-  std::printf("[4] MMIO write-watch callback-first (0125) and polling global lock (0126)\n");
-  rex::memory::Memory memory;
+  std::printf("[4] MMIO write-watch callback-first (0125) and contended watch lock\n");
+  rex::kernel::GuestAddressSpace memory;
   EXPECT(memory.Initialize());
   auto* heap = memory.LookupHeap(0xA0000000);
   EXPECT(heap != nullptr);
@@ -287,10 +286,10 @@ void TestMmioWriteWatchCallbackFirstAndContention() {
 
   uint32_t guest_addr = 0;
   EXPECT(heap->Alloc(0x10000, 0x10000,
-                     rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                     rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
+                     rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
+                     rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite, false,
                      &guest_addr));
-  auto* phys_heap = static_cast<rex::memory::PhysicalHeap*>(heap);
+  auto* phys_heap = static_cast<rex::kernel::PhysicalHeap*>(heap);
   const uint32_t phys_addr = memory.GetPhysicalAddress(guest_addr);
   EXPECT(phys_addr != UINT32_MAX);
   uint8_t* host_ptr = memory.TranslateVirtual(guest_addr);
@@ -311,11 +310,11 @@ void TestMmioWriteWatchCallbackFirstAndContention() {
   EXPECT(g_watch_hits.load(std::memory_order_acquire) == kFaultIters);
   EXPECT(host_ptr[0] == static_cast<uint8_t>((kFaultIters - 1) & 0xFF));
 
-  // Contended write-watch faults while another thread briefly holds global_critical_region.
+  // Contended write-watch faults while another thread briefly holds the watch lock.
   std::atomic<bool> stop_contender{false};
   std::thread contender([&]() {
     while (!stop_contender.load(std::memory_order_acquire)) {
-      auto lock = rex::thread::global_critical_region::AcquireDirect();
+      auto lock = memory.LockWatches();
       std::this_thread::yield();
     }
   });
@@ -358,10 +357,10 @@ void TestGuestInterruptLockThreadState() {
   std::thread holder([&]() {
     REX_ENTER_GLOBAL_LOCK();
     entered->Set();
-    rex::thread::Wait(release.get(), false, 2000ms);
+    rex::platform::Wait(release.get(), false, 2000ms);
     REX_LEAVE_GLOBAL_LOCK();
   });
-  EXPECT(rex::thread::Wait(entered.get(), false, 2000ms) == WaitResult::kSuccess);
+  EXPECT(rex::platform::Wait(entered.get(), false, 2000ms) == WaitResult::kSuccess);
   other_msr_while_held.store(REX_CHECK_GLOBAL_LOCK(), std::memory_order_release);
   EXPECT(other_msr_while_held.load() == 0x8000ULL);  // lock-free per-thread MSR
 

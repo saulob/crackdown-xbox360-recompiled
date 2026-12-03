@@ -12,35 +12,28 @@
 #include <thread>
 #include <vector>
 
-#include <rex/audio/callback_pacer.h>
-#include <rex/audio/conversion.h>
-#include <rex/audio/downmix.h>
-#include <rex/audio/xma/context.h>
-#include <rex/audio/xma/helpers.h>
+#include <apu/mix.h>
+#include <kernel/xma/context.h>
+#include <kernel/xma/packet.h>
 
 #include "audio_pcm_firewall.h"
 #include "check.h"
 
 namespace {
 
-using rex::audio::CallbackPacer;
-using rex::audio::StereoFold;
-using rex::audio::SurroundMix;
-using rex::audio::XMA_CONTEXT_DATA;
-namespace conv = rex::audio::conversion;
-namespace xma = rex::audio::xma;
+using rex::apu::StereoWeights;
+using rex::apu::SurroundWeights;
+using rex::kernel::XMA_CONTEXT_DATA;
+namespace xma = rex::kernel::xma;
 
 constexpr uint32_t kBytesPerPacket = 2048;
 constexpr uint32_t kBitsPerPacket = kBytesPerPacket * 8;
+static_assert(xma::kBitsPerPacket == kBitsPerPacket);
 constexpr uint32_t kHeaderBits = 32;
 constexpr uint32_t kNoFrame = 0x7FFF;
 
 bool Near(float a, float b, float eps = 1e-5f) {
   return std::isfinite(a) && std::isfinite(b) && std::fabs(a - b) <= eps;
-}
-
-float ToBEFloat(float v) {
-  return std::bit_cast<float>(std::byteswap(std::bit_cast<uint32_t>(v)));
 }
 
 void WriteXmaHeader(uint8_t* packet, uint32_t frame_count, uint32_t first_frame_bit, uint32_t skip,
@@ -60,89 +53,17 @@ std::string ReadPatch(const char* prefix) {
   return {};
 }
 
-// 1. Callback pacing: steady intervals, no burst after stalls, independent clients, clock jumps.
-void TestCallbackPacerNormalAndLateWakes() {
-  using Clock = CallbackPacer<8>::Clock;
-  using Us = std::chrono::microseconds;
-  using Ns = std::chrono::nanoseconds;
-
-  CallbackPacer<8> pacer;
-  const auto interval = pacer.interval();
-  const auto interval_ns = std::chrono::duration_cast<Ns>(interval);
-  const auto t0 = Clock::time_point(Us(1000000));
-
-  CHECK(pacer.DelayBefore(0, t0).count() == 0);
-  pacer.RecordDispatch(0, t0);
-  CHECK(pacer.next_due(0) == t0 + interval);
-
-  // Immediate re-poll must wait the full interval.
-  CHECK(pacer.DelayBefore(0, t0) == interval_ns);
-
-  // On-time wake advances steadily by interval.
-  const auto t1 = t0 + interval;
-  CHECK(pacer.DelayBefore(0, t1).count() == 0);
-  pacer.RecordDispatch(0, t1);
-  CHECK(pacer.next_due(0) == t0 + interval * 2);
-
-  // Slightly late wake (+0.2 * interval) preserves the long-term cadence.
-  const auto t2 = t0 + interval * 2 + Us(1000);
-  CHECK(pacer.DelayBefore(0, t2).count() == 0);
-  pacer.RecordDispatch(0, t2);
-  CHECK(pacer.next_due(0) == t0 + interval * 3);
-}
-
-void TestCallbackPacerNoBurstAfterStall() {
-  using Clock = CallbackPacer<8>::Clock;
-  using Us = std::chrono::microseconds;
-  using Ns = std::chrono::nanoseconds;
-
-  CallbackPacer<8> pacer;
-  const auto interval = pacer.interval();
-  const auto t0 = Clock::time_point(Us(1000000));
-
-  pacer.RecordDispatch(0, t0);
-  // 250 ms host stall: must NOT catch up in a burst of zero-delay callbacks.
-  const auto after_stall = t0 + Us(250000);
-  CHECK(pacer.DelayBefore(0, after_stall).count() == 0);
-  pacer.RecordDispatch(0, after_stall);
-  CHECK(pacer.next_due(0) == after_stall + interval / 2);
-
-  const auto next_wait = pacer.DelayBefore(0, after_stall);
-  CHECK(next_wait == std::chrono::duration_cast<Ns>(interval / 2));
-}
-
-void TestCallbackPacerClientIsolationAndClockDiscontinuity() {
-  using Clock = CallbackPacer<8>::Clock;
-  using Us = std::chrono::microseconds;
-  using Ns = std::chrono::nanoseconds;
-
-  CallbackPacer<8> pacer;
-  const auto interval = pacer.interval();
-  const auto interval_ns = std::chrono::duration_cast<Ns>(interval);
-  const auto t0 = Clock::time_point(Us(5000000));
-
-  pacer.RecordDispatch(0, t0);
-  pacer.RecordDispatch(1, t0 + Us(2000));
-
-  // Stalling client 0 leaves client 1 untouched.
-  pacer.RecordDispatch(0, t0 + Us(200000));
-  CHECK(pacer.next_due(1) == t0 + Us(2000) + interval);
-
-  // Resetting client 0 does not affect client 1.
-  pacer.ResetClient(0);
-  CHECK(pacer.DelayBefore(0, t0).count() == 0);
-  CHECK(pacer.next_due(1) == t0 + Us(2000) + interval);
-
-  // Backward clock jump is bounded by interval and re-anchored on RecordDispatch.
-  const auto jumped_back = t0 - Us(500000);
-  CHECK(pacer.DelayBefore(1, jumped_back) == interval_ns);
-  pacer.RecordDispatch(1, jumped_back);
-  CHECK(pacer.next_due(1) == jumped_back + interval);
-
-  // Out-of-bounds client index is a safe no-op.
-  CHECK(pacer.DelayBefore(99, t0).count() == 0);
-  pacer.RecordDispatch(99, t0);
-  pacer.ResetClient(99);
+// 1. Callback pacing: the worker spaces client callbacks just under the frame duration, never catches up in a burst
+// after a stall, keeps one schedule per client, and revalidates the client before dispatching.
+void TestCallbackPacingSchedule() {
+  const std::string apu = check::ReadText(std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/kernel/apu.cpp");
+  CHECK(!apu.empty());
+  CHECK(apu.find("constexpr auto kCallbackInterval = std::chrono::microseconds(5333 * 39 / 40);") != std::string::npos);
+  CHECK(apu.find("std::array<std::chrono::steady_clock::time_point, kMaxClients> next_callback{};") != std::string::npos);
+  CHECK(apu.find("std::max(next_callback[index] + kCallbackInterval, now + kCallbackInterval / 2)") != std::string::npos);
+  CHECK(apu.find("if (now < next_callback[index])") != std::string::npos);
+  CHECK(apu.find("next_callback[index] = {};") != std::string::npos);
+  CHECK(apu.find("callback_pacing.Get()") != std::string::npos);
 }
 
 // 2. XMA packet continuity, cross-buffer interleaved skips, and atomic context word updates.
@@ -170,7 +91,7 @@ void TestXmaStreamPacketContinuity() {
   CHECK(xma::GetPacketFrameCount(buf1.data() + 2 * kBytesPerPacket) == 3);
   CHECK(xma::GetPacketFrameOffset(buf1.data() + 2 * kBytesPerPacket) == 64);
   CHECK(xma::GetPacketSkipCount(buf1.data() + 2 * kBytesPerPacket) == 1);
-  CHECK(xma::IsPacketXma2Type(buf1.data() + 2 * kBytesPerPacket));
+  CHECK(xma::IsPacketXMA2Type(buf1.data() + 2 * kBytesPerPacket));
 
   const uint32_t sym_counts[2] = {4, 4};
   auto frame_offset_of = [&](uint8_t b, uint32_t p) -> uint32_t {
@@ -230,26 +151,26 @@ void TestXmaContextAtomicWordUpdatesAndLayout() {
   host_writer.join();
   guest_writer.join();
 
-  const uint32_t final_w0 = XMA_CONTEXT_DATA::LoadWord(raw.data(), 0);
-  CHECK((final_w0 >> 27) == (3999u & 31u));
-  CHECK((final_w0 & 0xFFFu) == (3999u & 0xFFFu));
+  const XMA_CONTEXT_DATA final_snapshot(raw.data());
+  CHECK(final_snapshot.output_buffer_write_offset == (3999u & 31u));
+  CHECK(final_snapshot.input_buffer_0_packet_count == (3999u & 0xFFFu));
 }
 
 // 3. Downmix & channel handling: channel order, known vectors, gain, clipping, excluded NaN, PCM firewall.
 void TestDownmixVectorsAndExcludedChannels() {
   constexpr size_t kSamples = 16;
-  std::array<float, 6 * kSamples> input_be{};
+  std::array<float, 6 * kSamples> input{};
   std::array<float, 2 * kSamples> out_stereo{};
   std::array<float, 6 * kSamples> out_51{};
 
   // Impulse on each channel at distinct sample indices to verify fl, fr, fc, lf, bl, br ordering.
   const float ch_vals[6] = {0.5f, -0.5f, 0.4f, 0.9f, 0.3f, -0.3f};
   for (size_t c = 0; c < 6; ++c) {
-    input_be[c * kSamples + c] = ToBEFloat(ch_vals[c]);
+    input[c * kSamples + c] = (ch_vals[c]);
   }
 
-  const StereoFold fold{};
-  conv::sequential_6_BE_to_interleaved_2_LE(out_stereo.data(), input_be.data(), kSamples, fold, 1.0f);
+  const StereoWeights fold{};
+  rex::apu::MixStereo(out_stereo.data(), input.data(), kSamples, fold, 1.0f);
 
   // Sample 0: fl only.
   CHECK(Near(out_stereo[0], 0.5f * fold.scale));
@@ -271,8 +192,8 @@ void TestDownmixVectorsAndExcludedChannels() {
   CHECK(Near(out_stereo[11], -0.3f * fold.surround * fold.scale));
 
   // 5.1 passthrough with unity SurroundMix and 0.5 gain.
-  const SurroundMix unity{};
-  conv::sequential_6_BE_to_interleaved_6_LE(out_51.data(), input_be.data(), kSamples, unity, 0.5f);
+  const SurroundWeights unity{};
+  rex::apu::MixSurround(out_51.data(), input.data(), kSamples, unity, 0.5f);
   for (size_t c = 0; c < 6; ++c) {
     CHECK(Near(out_51[c * 6 + c], ch_vals[c] * 0.5f));
   }
@@ -280,21 +201,21 @@ void TestDownmixVectorsAndExcludedChannels() {
   // Excluded channels carrying NaN/Inf must NOT poison output in stereo fold or 5.1 passthrough.
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
-  input_be.fill(ToBEFloat(0.0f));
+  input.fill((0.0f));
   for (size_t i = 0; i < kSamples; ++i) {
-    input_be[0 * kSamples + i] = ToBEFloat(0.25f);
-    input_be[1 * kSamples + i] = ToBEFloat(-0.25f);
-    input_be[3 * kSamples + i] = ToBEFloat(i % 2 == 0 ? nan : inf);
+    input[0 * kSamples + i] = (0.25f);
+    input[1 * kSamples + i] = (-0.25f);
+    input[3 * kSamples + i] = (i % 2 == 0 ? nan : inf);
   }
-  conv::sequential_6_BE_to_interleaved_2_LE(out_stereo.data(), input_be.data(), kSamples, fold, 1.0f);
+  rex::apu::MixStereo(out_stereo.data(), input.data(), kSamples, fold, 1.0f);
   for (size_t i = 0; i < kSamples; ++i) {
     CHECK(Near(out_stereo[i * 2], 0.25f * fold.scale));
     CHECK(Near(out_stereo[i * 2 + 1], -0.25f * fold.scale));
   }
 
-  SurroundMix drop_lfe{};
+  SurroundWeights drop_lfe{};
   drop_lfe.lfe = 0.0f;
-  conv::sequential_6_BE_to_interleaved_6_LE(out_51.data(), input_be.data(), kSamples, drop_lfe, 1.0f);
+  rex::apu::MixSurround(out_51.data(), input.data(), kSamples, drop_lfe, 1.0f);
   for (size_t i = 0; i < kSamples; ++i) {
     CHECK(Near(out_51[i * 6 + 0], 0.25f));
     CHECK(Near(out_51[i * 6 + 1], -0.25f));
@@ -302,7 +223,7 @@ void TestDownmixVectorsAndExcludedChannels() {
   }
 
   // Clipping prevention at high gain.
-  conv::sequential_6_BE_to_interleaved_6_LE(out_51.data(), input_be.data(), kSamples, drop_lfe, 10.0f);
+  rex::apu::MixSurround(out_51.data(), input.data(), kSamples, drop_lfe, 10.0f);
   CHECK(Near(out_51[0], 1.0f));
   CHECK(Near(out_51[1], -1.0f));
 
@@ -321,9 +242,14 @@ void TestDownmixVectorsAndExcludedChannels() {
   CHECK(counts.sanitized_nan == 1 && counts.sanitized_inf == 1);
   CHECK(counts.clamped_high == 1 && counts.clamped_low == 1);
 
+  std::array<float, 6 * 256> planar{};
+  for (size_t i = 0; i < planar.size(); ++i) {
+    uint32_t word;
+    std::memcpy(&word, guest_frame.data() + i * sizeof(word), sizeof(word));
+    planar[i] = std::bit_cast<float>(std::byteswap(word));
+  }
   std::array<float, 2 * 256> mixed{};
-  conv::sequential_6_BE_to_interleaved_2_LE(
-      mixed.data(), reinterpret_cast<const float*>(guest_frame.data()), 256, fold, 1.0f);
+  rex::apu::MixStereo(mixed.data(), planar.data(), 256, fold, 1.0f);
   bool all_finite = true;
   for (float s : mixed) all_finite &= std::isfinite(s) && s >= -1.0f && s <= 1.0f;
   CHECK(all_finite);
@@ -342,21 +268,22 @@ void TestAudioConfigAndPatchGuards() {
   const std::string p0121 = ReadPatch("0121-");
   const std::string p0122 = ReadPatch("0122-");
   const std::string p0123 = ReadPatch("0123-");
-  CHECK(!p0119.empty() && p0119.find("const bool submitted = SDL_PutAudioStreamData") != std::string::npos);
-  CHECK(p0119.find("driver->semaphore_->Release(1, nullptr)") != std::string::npos);
+  CHECK(!p0119.empty() && p0119.find("SDL_PutAudioStreamData(stream, scratch_.data()") != std::string::npos);
+  CHECK(p0119.find("REXAPU_ERROR(\"SDL_PutAudioStreamData() failed: {}\", SDL_GetError());") != std::string::npos);
   CHECK(!p0120.empty() && p0120.find("audio_sdl_device_sample_frames, 0,") != std::string::npos);
   CHECK(p0120.find("period {} frames") != std::string::npos);
-  CHECK(!p0121.empty() && p0121.find("RaiseAudioThreadPriority()") != std::string::npos);
+  CHECK(!p0121.empty() && p0121.find("SetCurrentThreadPriority(rex::platform::ThreadPriority::kHighest)") != std::string::npos);
   CHECK(p0121.find("value == 15 || value == 16") != std::string::npos);
   CHECK(!p0122.empty() && p0122.find("WaitForCallbackExit") != std::string::npos);
-  CHECK(p0122.find("DrainSemaphore(client_semaphore)") != std::string::npos);
+  CHECK(p0122.find("clients_[index].callback = 0;") != std::string::npos && p0122.find("running_client_.store(static_cast<i32>(index)") != std::string::npos);
   CHECK(!p0123.empty() && p0123.find("IsContinuationPending") != std::string::npos);
   CHECK(p0123.find("AdvanceToPacket") != std::string::npos);
 
-  // Verify patched SDK source preserves upstream v0.10.0 XMA loop/reuse fixes and Lote 3 additions.
-  const std::filesystem::path sdk_xma = root / "out/rexglue-sdk-src/src/audio/xma_context.cpp";
-  if (std::filesystem::exists(sdk_xma)) {
+  // The pinned v0.12 XMA context keeps the upstream loop/reuse fixes and the Lote 3 additions.
+  const std::filesystem::path sdk_xma = std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/kernel/xma/context.cpp";
+  {
     const std::string src = check::ReadText(sdk_xma);
+    CHECK(!src.empty());
     CHECK(src.find("ResetDecoderState()") != std::string::npos);
     CHECK(src.find("is_loop_end_frame") != std::string::npos);
     CHECK(src.find("kDecoderStartPadding") != std::string::npos);
@@ -367,9 +294,7 @@ void TestAudioConfigAndPatchGuards() {
 }  // namespace
 
 int main() {
-  TestCallbackPacerNormalAndLateWakes();
-  TestCallbackPacerNoBurstAfterStall();
-  TestCallbackPacerClientIsolationAndClockDiscontinuity();
+  TestCallbackPacingSchedule();
   TestXmaStreamPacketContinuity();
   TestXmaContextAtomicWordUpdatesAndLayout();
   TestDownmixVectorsAndExcludedChannels();

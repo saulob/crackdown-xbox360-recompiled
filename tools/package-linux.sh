@@ -9,7 +9,8 @@
 # Needs clang-20, clang++-20, lld-20, cmake 3.25+, ninja, rsync, git, wget or curl, unzip or python3, binutils and the
 # GCC 13+ C++ runtime. Release builds are made on Ubuntu 20.04 (tools/setup-linux-build-env.sh prepares one): the AppImage
 # needs the build machine's glibc.
-# The ReXGlue runtime and Vulkan GPU plugin are built from source with the project's patches
+# The ReXGlue runtime libraries (the modular libraries of the active stack, patches/rexglue-sdk-stack.env) are built
+# from source with the project's patches
 # (tools/build-patched-rexruntime.sh) the first time and whenever the patches change, which also needs network
 # access and the packages tools/setup-linux-build-env.sh installs.
 # The AppImage runtime (the part that mounts the AppImage before AppRun runs) is built from the pinned AppImage/type2-runtime
@@ -26,8 +27,13 @@ WORK="${CRACKDOWN_WORK:-$HOME/crackdown-linux-build}"
 PRESET=linux-amd64-release
 MAX_GLIBC=2.31
 
-BASELINE="$ROOT/patches/rexglue-sdk/baseline.env"
-baseline() { sed -n "s|^$1=||p" "$BASELINE" | tr -d '\r'; }
+# shellcheck source=rexglue-stack.sh
+. "$ROOT/tools/rexglue-stack.sh"
+STACK="$(rexglue_stack_name "$ROOT")" || exit 1
+BASELINE="$ROOT/patches/$STACK/baseline.env"
+baseline() { rexglue_baseline "$BASELINE" "$1"; }
+# The Release runtime libraries that sit next to crackdown, and the ones in the AppImage.
+mapfile -t RUNTIME_LIBS < <(rexglue_staged_names "$BASELINE" Release)
 SDK_VERSION="$(baseline SDK_VERSION)"
 SDK_SHA256="$(baseline SDK_LINUX_ZIP_SHA256 | tr 'A-F' 'a-f')"
 APPIMAGETOOL_VERSION=1.9.1
@@ -91,7 +97,7 @@ bash "$ROOT/tools/check-guest-code.sh" "$ROOT" tu6 ||
 
 echo "== Source -> $WORK"
 mkdir -p "$WORK/third_party" "$WORK/tools"
-for f in CMakeLists.txt CMakePresets.json crackdown_manifest.toml LICENSE tools/build-patched-rexruntime.sh; do
+for f in CMakeLists.txt CMakePresets.json crackdown_manifest.toml LICENSE tools/build-patched-rexruntime.sh tools/rexglue-stack.sh; do
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
 for d in assets cmake config src tests generated packaging patches third_party/trg-launcher tools/dump_image; do
@@ -117,7 +123,7 @@ fi
 grep -qF "set(PACKAGE_VERSION \"$SDK_VERSION\")" "$SDK/lib/cmake/rexglue/rexglueConfigVersion.cmake" ||
   fail "tools/rexglue/linux-amd64 is not ReXGlue $SDK_VERSION"
 
-echo "== Patched ReXGlue runtime and GPU plugin"
+echo "== Patched ReXGlue runtime"
 PATCHED="$ROOT/tools/build-patched-rexruntime.sh"
 if ! bash "$PATCHED" --check "$SDK" >/dev/null 2>&1; then
   bash "$PATCHED" "$SDK" "$WORK/rexglue-sdk-src"
@@ -128,7 +134,7 @@ echo "== Build ($PRESET)"
 BIN="$WORK/out/build/$PRESET"
 [ "$CLEAN" = 1 ] && rm -rf "$BIN"
 (cd "$WORK" && cmake --preset "$PRESET" >/dev/null && cmake --build --preset "$PRESET")
-for f in crackdown librexruntime.so librexgpu-xenos.so crackdown.toml assets/launcher/header-art.png assets/launcher/sponsor-heart.png; do
+for f in crackdown "${RUNTIME_LIBS[@]}" crackdown.toml assets/launcher/header-art.png assets/launcher/sponsor-heart.png; do
   [ -f "$BIN/$f" ] || fail "build output is missing $f"
 done
 bash "$PATCHED" --check "$SDK" --staged "$BIN" || fail "the build folder does not hold the patched ReXGlue libraries"
@@ -138,8 +144,8 @@ APPDIR="$WORK/AppDir"
 DOC="$APPDIR/usr/share/doc/crackdown"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$DOC"
-cp "$BIN/crackdown" "$BIN/librexruntime.so" "$BIN/librexgpu-xenos.so" "$BIN/crackdown.toml" \
-  "$APPDIR/usr/bin/"
+for f in "${RUNTIME_LIBS[@]}"; do cp -L "$BIN/$f" "$APPDIR/usr/bin/$f"; done
+cp "$BIN/crackdown" "$BIN/crackdown.toml" "$APPDIR/usr/bin/"
 mkdir -p "$APPDIR/usr/bin/glyphs"
 cp "$BIN/glyphs/button_glyphs.dds" "$BIN/glyphs/button_glyphs.toml" "$APPDIR/usr/bin/glyphs/"
 mkdir -p "$APPDIR/usr/bin/assets/launcher"
@@ -175,7 +181,7 @@ cp "$ICONS/app-icon.svg" "$THEME/scalable/apps/crackdown.svg"
 cp "$ICONS/app-icon-256.png" "$APPDIR/crackdown.png"
 cp "$ICONS/app-icon-256.png" "$APPDIR/.DirIcon"
 chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/crackdown"
-chmod 644 "$APPDIR/"*.desktop "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so \
+chmod 644 "$APPDIR/"*.desktop "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so* \
   "$APPDIR/usr/bin/crackdown.toml" "$APPDIR/usr/bin/glyphs/"* "$APPDIR/usr/bin/assets/launcher/"* \
   "$APPDIR/usr/lib/"* "$DOC/"*
 find "$THEME" -type f -exec chmod 644 {} +
@@ -216,8 +222,7 @@ usr/bin/crackdown
 usr/bin/crackdown.toml
 usr/bin/glyphs/button_glyphs.dds
 usr/bin/glyphs/button_glyphs.toml
-usr/bin/librexgpu-xenos.so
-usr/bin/librexruntime.so
+$(printf 'usr/bin/%s\n' "${RUNTIME_LIBS[@]}")
 usr/lib/libgcc_s.so.1
 usr/lib/libstdc++.so.6
 usr/share/doc/crackdown/LICENSE
@@ -235,14 +240,15 @@ usr/share/icons/hicolor/512x512/apps/crackdown.png
 usr/share/icons/hicolor/64x64/apps/crackdown.png
 usr/share/icons/hicolor/scalable/apps/crackdown.svg"
 ACTUAL="$(cd "$APPDIR" && find . ! -type d | sed 's|^\./||' | LC_ALL=C sort)"
+EXPECTED="$(printf '%s\n' "$EXPECTED" | LC_ALL=C sort)"
 [ "$ACTUAL" = "$EXPECTED" ] || { problem "unexpected AppDir contents:"; diff <(echo "$EXPECTED") <(echo "$ACTUAL") >&2 || true; }
 grep -qxF "StartupWMClass=$APP_ID" "$APPDIR/$APP_ID.desktop" || problem "StartupWMClass in $APP_ID.desktop is not $APP_ID"
 grep -qaF "$APP_ID" "$APPDIR/usr/bin/crackdown" || problem "crackdown does not contain the application id $APP_ID"
-for f in crackdown librexruntime.so librexgpu-xenos.so; do
+for f in crackdown "${RUNTIME_LIBS[@]}"; do
   if readelf -d "$APPDIR/usr/bin/$f" | grep -i renderdoc >/dev/null; then problem "$f links RenderDoc"; fi
 done
 readelf -d "$APPDIR/usr/bin/crackdown" | grep -q 'R.*PATH.*\[\$ORIGIN\]' || problem "crackdown's RPATH is not \$ORIGIN"
-for f in librexruntime.so librexgpu-xenos.so; do
+for f in "${RUNTIME_LIBS[@]}"; do
   readelf -d "$APPDIR/usr/bin/$f" | grep -q 'R.*PATH.*\[\$ORIGIN' || problem "$f lacks a relative \$ORIGIN RPATH/RUNPATH"
   if readelf -d "$APPDIR/usr/bin/$f" | grep -qE 'R.*PATH.*\[/'; then problem "$f carries an absolute RPATH/RUNPATH"; fi
 done
@@ -252,7 +258,7 @@ missing="$(ldd "$APPDIR/usr/bin/crackdown" | grep 'not found' || true)"
 [ -z "$missing" ] || problem "unresolved libraries in crackdown: $missing"
 [ "$problems" = 0 ] || fail "the AppDir holds files that must not be released"
 echo "  clean"
-  for f in usr/bin/crackdown usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
+  for f in usr/bin/crackdown "${RUNTIME_LIBS[@]/#/usr/bin/}" usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
     glibc="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
     glibcxx="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'GLIBCXX_[0-9.]+' | sort -Vu | tail -1 || true)"
     cxxabi="$(readelf --dyn-syms -W "$APPDIR/$f" | grep -oE 'CXXABI_[0-9.]+' | sort -Vu | tail -1 || true)"
@@ -261,7 +267,7 @@ echo "  clean"
       fail "$f needs $glibc, above the glibc $MAX_GLIBC baseline"
   done
   provided_cxx="$(readelf --version-info -W "$APPDIR/usr/lib/libstdc++.so.6" "$APPDIR/usr/lib/libgcc_s.so.1" | grep -oE '(GLIBCXX|CXXABI)_[0-9.]+' | sort -u)"
-  for f in usr/bin/crackdown usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so; do
+  for f in usr/bin/crackdown "${RUNTIME_LIBS[@]/#/usr/bin/}"; do
     while IFS= read -r ver; do
       [ -z "$ver" ] && continue
       echo "$provided_cxx" | grep -qxF "$ver" ||

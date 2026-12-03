@@ -1,5 +1,5 @@
 // Exit Game shutdown with the real UI loop, window and input drivers: a non-UI thread asks the idle loop to quit,
-// then the teardown runs in ReXApp::OnDestroy's order. Each case runs in a child process, as it can hang or crash.
+// then App::Shutdown tears the drivers, window and modules down. Each case runs in a child process, as it can hang or crash.
 // Run: crackdown_shutdown_order_tests [runs]   (Linux needs a display, e.g. Xvfb, or SDL_VIDEO_DRIVER=offscreen)
 
 #include <algorithm>
@@ -8,15 +8,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 
 #include <SDL3/SDL_events.h>
 
-#include <rex/input/input_system.h>
-#include <rex/logging/api.h>
-#include <rex/ui/window.h>
-#include <rex/ui/windowed_app_context_sdl.h>
+#include <rex/app/app.h>
+#include <rex/cli.h>
+#include <rex/init.h>
+#include <rex/ui/ui_system.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -45,27 +46,32 @@ constexpr auto kChildLimit = std::chrono::seconds(15);
 
 enum ChildExit { kOk = 0, kSetupFailed = 2, kQuitTooSlow = 3 };
 
-// One Exit Game shutdown. `input_first` is CrackdownApp::OnShutdown releasing the input system.
-int RunChild(bool input_first, bool pad_event) {
-  rex::InitLoggingEarly();
-  rex::ui::SDLWindowedAppContext app_context;
-  if (!app_context.Initialize()) {
-    return kSetupFailed;
-  }
-  auto window = rex::ui::Window::Create(app_context, "crackdown_shutdown_order_tests", 320, 180);
-  if (!window || !window->Open()) {
-    return kSetupFailed;
-  }
-  std::unique_ptr<rex::input::InputSystem> input = rex::input::CreateDefaultInputSystem(false);
-  input->Setup();
-  input->AttachWindow(window.get());
+class ShutdownApp final : public rex::app::App {
+ public:
+  ShutdownApp() : App("crackdown_shutdown_order_tests") {}
 
-  // ReXApp's module thread after "Execution complete".
+ protected:
+  rex::AppSysRequirements GetRequirements() const override {
+    rex::AppSysRequirements needs;
+    needs.input = true;
+    needs.ui = true;
+    return needs;
+  }
+};
+
+// One Exit Game shutdown. A non-UI thread requests the quit, App::Shutdown releases the input system, the window
+// and the modules. `modules_first` disconnects the modules before App::Shutdown, the reverse of its order.
+int RunChild(bool modules_first, bool pad_event) {
+  ShutdownApp app;
+  if (!app.Init(rex::CLIArgList::Parse(std::span<const std::string>{})) || !app.GetUI().HasWindow()) {
+    return kSetupFailed;
+  }
+
   Clock::time_point quit_requested;
   std::thread module([&] {
     std::this_thread::sleep_for(kIdleBeforeQuit);
     quit_requested = Clock::now();
-    app_context.CallInUIThread([&app_context] { app_context.QuitFromUIThread(); });
+    rex::app::RequestShutdown(0);
     if (pad_event) {
       SDL_Event event{};
       event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
@@ -74,20 +80,17 @@ int RunChild(bool input_first, bool pad_event) {
       SDL_PushEvent(&event);
     }
   });
-  app_context.RunMainMessageLoop();
+  app.Run();
   const Clock::time_point loop_exited = Clock::now();
   module.join();
   const auto quit_latency = loop_exited - quit_requested;
   std::printf("    quit latency %.1f ms\n", std::chrono::duration<double, std::milli>(quit_latency).count());
   std::fflush(stdout);
 
-  // ReXApp::OnDestroy: OnShutdown, window_.reset(), then runtime_.reset() (Runtime::Shutdown).
-  if (input_first) {
-    input->Shutdown();
+  if (modules_first) {
+    rex::Stop();
   }
-  window.reset();
-  input->Shutdown();
-  input.reset();
+  app.Shutdown();
   return quit_latency < kQuitLimit ? kOk : kQuitTooSlow;
 }
 
@@ -132,8 +135,8 @@ Outcome Spawn(const char* self, const char* order, const char* pad) {
 }
 #else
 Outcome Spawn(const char* self, const char* order, const char* pad) {
-  char* argv[] = {const_cast<char*>(self), const_cast<char*>("child"), const_cast<char*>(order),
-                  const_cast<char*>(pad), nullptr};
+  char* argv[] = {const_cast<char*>(self), const_cast<char*>("child"), const_cast<char*>(order), const_cast<char*>(pad),
+                  nullptr};
   pid_t pid = 0;
   if (posix_spawn(&pid, self, nullptr, nullptr, argv, environ) != 0) {
     return Outcome::kFailed;
@@ -159,23 +162,23 @@ Outcome Spawn(const char* self, const char* order, const char* pad) {
 
 int main(int argc, char** argv) {
   if (argc == 4 && std::strcmp(argv[1], "child") == 0) {
-    return RunChild(std::strcmp(argv[2], "fixed") == 0, std::strcmp(argv[3], "pad") == 0);
+    return RunChild(std::strcmp(argv[2], "modules_first") == 0, std::strcmp(argv[3], "pad") == 0);
   }
   const int runs = argc > 1 ? std::max(1, std::atoi(argv[1])) : 3;
   int failures = 0;
   for (const char* pad : {"nopad", "pad"}) {
     for (int i = 0; i < runs; ++i) {
-      std::printf("fixed order, %s, run %d\n", pad, i + 1);
+      std::printf("%s, run %d\n", pad, i + 1);
       std::fflush(stdout);
-      const Outcome outcome = Spawn(argv[0], "fixed", pad);
+      const Outcome outcome = Spawn(argv[0], "app", pad);
       std::printf("  %s\n", Describe(outcome));
       failures += outcome != Outcome::kOk;
     }
   }
-  // Without the fix the input drivers detach from the destroyed window; reported, not counted.
-  std::printf("stock order (window destroyed before the input drivers), nopad\n");
+  // The reverse order is not a supported path; reported, not counted.
+  std::printf("modules disconnected before App::Shutdown, nopad\n");
   std::fflush(stdout);
-  std::printf("  %s\n", Describe(Spawn(argv[0], "stock", "nopad")));
-  std::printf("%s: %d of %d fixed-order shutdowns failed\n", failures ? "FAIL" : "PASS", failures, runs * 2);
+  std::printf("  %s\n", Describe(Spawn(argv[0], "modules_first", "nopad")));
+  std::printf("%s: %d of %d shutdowns failed\n", failures ? "FAIL" : "PASS", failures, runs * 2);
   return failures ? 1 : 0;
 }

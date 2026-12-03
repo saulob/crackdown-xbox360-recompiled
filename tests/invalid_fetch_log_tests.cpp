@@ -1,10 +1,10 @@
 #include <cstdint>
 
-#include <rex/graphics/pipeline/texture/invalid_fetch_log.h>
+#include <gpu/xenos/pipeline/texture/invalid_fetch_log.h>
 
 #include "check.h"
 
-using namespace rex::graphics;
+using namespace rex::gpu;
 
 namespace {
 

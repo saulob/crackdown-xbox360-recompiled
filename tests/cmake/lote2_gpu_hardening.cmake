@@ -1,7 +1,5 @@
-# Exercises the production device_loss.h policy from patches/rexglue-sdk/0113 and Lote 2 patch guards.
-set(_lote2_sdk_include "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
-if(EXISTS "${_lote2_sdk_include}/rex/graphics/device_loss.h")
-    crackdown_add_test(lote2_gpu_hardening_tests SOURCES lote2_gpu_hardening_tests.cpp)
-    target_include_directories(lote2_gpu_hardening_tests PRIVATE "${_lote2_sdk_include}")
-    target_compile_definitions(lote2_gpu_hardening_tests PRIVATE CRACKDOWN_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../patches/rexglue-sdk")
+# Exercises the production device_loss.h policy (private gpu/xenos header) and the Lote 2 patch guards.
+if(CRACKDOWN_SDK_SRC_READY AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/src/gpu/xenos/device_loss.h")
+    crackdown_add_test(lote2_gpu_hardening_tests SOURCES lote2_gpu_hardening_tests.cpp SDK_HEADERS)
+    crackdown_use_pinned_sdk_source(lote2_gpu_hardening_tests)
 endif()

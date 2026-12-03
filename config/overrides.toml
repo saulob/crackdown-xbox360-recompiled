@@ -23,7 +23,7 @@ return_on_true = true
 [[midasm_hook]]
 address = 0x82AA0A6C
 name = "crackdown_massive_server_count_guard"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 # Keeps the 360x256 AudioCore bit-grid reads of sub_82252150 near their table at 0x82D33F98; a NaN angle converts
@@ -109,7 +109,7 @@ after_instruction = true
 [[midasm_hook]]
 address = 0x823672B0
 name = "crackdown_projectile_probe_dt"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 # Per-update constants that ignore the frame time: the crowd animation clock's 1/30 (f0) and a cosmetic timer's 0.033

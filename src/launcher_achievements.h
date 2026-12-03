@@ -3,12 +3,12 @@
 #include <string>
 #include <vector>
 
-#include <rex/system/achievement_store.h>
+#include <rex/title.h>
 
 namespace crackdown {
 
 struct AchievementEntry {
-  rex::system::AchievementInfo info;
+  rex::Achievement info;
   bool unlocked = false;
 };
 

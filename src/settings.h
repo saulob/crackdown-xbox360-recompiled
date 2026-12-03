@@ -8,42 +8,69 @@
 
 #include <cstdint>
 
-#include <rex/cvar.h>
-
+#include "setting_access.h"
 #include "trg/settings.h"
 
 #include "window_placement.h"
 
-REXCVAR_DECLARE(bool, crackdown_launcher);
-REXCVAR_DECLARE(bool, crackdown_skip_launcher);
-REXCVAR_DECLARE(bool, crackdown_skip_intro);
-REXCVAR_DECLARE(int32_t, crackdown_frame_rate);
-REXCVAR_DECLARE(bool, crackdown_show_fps);
-REXCVAR_DECLARE(bool, crackdown_show_render_resolution);
-REXCVAR_DECLARE(bool, crackdown_show_frame_counter);
-REXCVAR_DECLARE(bool, crackdown_msaa_compatibility);
-REXCVAR_DECLARE(bool, crackdown_detailed_logging);
-REXCVAR_DECLARE(std::string, crackdown_graphics_adapter);
-REXCVAR_DECLARE(std::string, crackdown_aspect_ratio);
-REXCVAR_DECLARE(std::string, crackdown_language);
-REXCVAR_DECLARE(std::string, crackdown_launcher_language);
-REXCVAR_DECLARE(int32_t, crackdown_launcher_x);
-REXCVAR_DECLARE(int32_t, crackdown_launcher_y);
-REXCVAR_DECLARE(int32_t, crackdown_launcher_width);
-REXCVAR_DECLARE(int32_t, crackdown_launcher_height);
-REXCVAR_DECLARE(bool, crackdown_launcher_maximized);
-REXCVAR_DECLARE(bool, crackdown_launcher_fullscreen);
-REXCVAR_DECLARE(bool, cheat_infinite_health);
-REXCVAR_DECLARE(int32_t, cheat_movement_speed);
-REXCVAR_DECLARE(int32_t, cheat_jump_height);
-REXCVAR_DECLARE(bool, cheat_no_fall_damage);
-REXCVAR_DECLARE(bool, cheat_infinite_ammo);
-REXCVAR_DECLARE(bool, cheat_infinite_vehicle_health);
-REXCVAR_DECLARE(int32_t, cheat_vehicle_speed);
-REXCVAR_DECLARE(int32_t, cheat_agility_orbs_on_map);
-REXCVAR_DECLARE(int32_t, cheat_hidden_orbs_on_map);
-
 namespace crackdown {
+
+// The port's own settings. Players' files keep the v0.10 names (crackdown_frame_rate and so on); setting_access.cpp maps
+// them to these.
+class CrackdownSettings : public rex::SettingOwner {
+ public:
+  CrackdownSettings() : SettingOwner("crackdown") {}
+
+  REX_SETTING(bool, launcher, true, "Show the launcher before the game starts (hold Shift at start to force it)");
+  REX_SETTING(bool, skip_launcher, false, "Skip the launcher once (set when the launcher restarts the game)");
+  REX_SETTING(bool, skip_intro, false, "Start directly at the title screen");
+  REX_SETTING(rex::i32, frame_rate, 60,
+              "Frame rate: 30 (the console's), 60, 90, 120, 144, 165, 240, or 0 for unlimited; other values use 60");
+  REX_SETTING(bool, show_fps, true, "Show the frame rate in the window title");
+  REX_SETTING(bool, show_render_resolution, false, "Show the render resolution in the window title");
+  REX_SETTING(bool, show_frame_counter, false, "Show the frame rate in the corner (F2 toggles it while playing)");
+  REX_SETTING(bool, msaa_compatibility, false,
+              "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose native 2x MSAA misrenders");
+  REX_SETTING(rex::i32, log_max_file_size_mb, 30,
+              "Size at which a session log stops taking routine lines, 0 for no limit", rex::Range{0, 1024});
+  REX_SETTING(bool, detailed_logging, true, "Keep logs for normal sessions (crash logs are always preserved)");
+  REX_SETTING(std::string, graphics_adapter, "auto",
+              "Graphics card: the index the backend's adapter setting takes; anything else uses the first adapter");
+  REX_SETTING(std::string, aspect_ratio, "16:9",
+              "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3 or 5:4");
+  REX_SETTING(std::string, language, "en-US", "Game language as a Local folder name, such as en-US or fr-FR");
+  REX_SETTING(std::string, launcher_language, "en", "Launcher UI language: en or pt-BR");
+  REX_SETTING(rex::i32, launcher_x, 0, "Launcher window left edge, written by the launcher");
+  REX_SETTING(rex::i32, launcher_y, 0, "Launcher window top edge, written by the launcher");
+  REX_SETTING(rex::i32, launcher_width, 0, "Launcher window restored width, written by the launcher");
+  REX_SETTING(rex::i32, launcher_height, 0, "Launcher window restored height, written by the launcher");
+  REX_SETTING(bool, launcher_maximized, false, "Launcher window was maximized when closed");
+  REX_SETTING(bool, launcher_fullscreen, false, "Launcher was left in its own F11 fullscreen, written by the launcher");
+  REX_SETTING(bool, launcher_handoff, false, "Process was started via a launcher-to-game handoff");
+  REX_SETTING(rex::i32, relaunch_attempt, 0, "Bounded relaunch attempt counter to prevent relaunch loops");
+  REX_SETTING(std::string, button_prompts, "auto", "Controller button prompts: auto, xbox or playstation",
+              rex::Allowed("auto", "xbox", "playstation"));
+  REX_SETTING(rex::i32, debug_frame_dips, 0, "Debug: milliseconds of artificial frame dips");
+  REX_SETTING(bool, native_audio_mixer_priority, true, "Raise the audio mixer thread priority");
+  REX_SETTING(rex::i32, resolution_scale, 1,
+              "Draw resolution scale applied to both axes of gpu.resolution_scale_x and _y", rex::Range{1, 8},
+              rex::kRequiresRestart);
+  REX_SETTING(bool, cheat_infinite_health, false, "Infinite Health cheat");
+  REX_SETTING(rex::i32, cheat_movement_speed, 0, "Movement Speed cheat: 0 (Off), 2, 4, 6, 8 or 10");
+  REX_SETTING(rex::i32, cheat_jump_height, 0, "Jump Height cheat: 0 (Off), 2, 4, 6, 8 or 10");
+  REX_SETTING(bool, cheat_no_fall_damage, false, "No Fall Damage cheat");
+  REX_SETTING(bool, cheat_infinite_ammo, false, "Infinite Ammo cheat");
+  REX_SETTING(bool, cheat_infinite_vehicle_health, false, "Infinite Vehicle Health cheat");
+  REX_SETTING(rex::i32, cheat_vehicle_speed, 0, "Vehicle Speed cheat: 0 (Off), 2, 4 or 6");
+  REX_SETTING(rex::i32, cheat_agility_orbs_on_map, 0,
+              "Uncollected agility orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
+  REX_SETTING(rex::i32, cheat_hidden_orbs_on_map, 0,
+              "Uncollected hidden orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
+};
+
+// The one instance. The app registers it with the registry in OnConfigure and unregisters it on release.
+CrackdownSettings& Settings();
+
 
 // Allowing tearing is VSync Off. Each platform's presenter has its own setting for it.
 #if defined(_WIN32)
@@ -64,21 +91,20 @@ void SyncSavedCheats();
 // Makes the file loadable (ReXGlue discards a whole file for one invalid line), then loads it.
 void LoadPlayerSettings(const std::filesystem::path& path);
 
-// Sets the Xenos native_2x_msaa cvar from the launcher's Multisampling choice. Call once the GPU plugin has
-// registered its cvars and before emulation starts.
-void ApplyMultisampling();
+// Sets gpu.xenos.native_2x_msaa from the launcher's Multisampling choice.
+void ApplyMultisampling(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Sets the guest video mode to the Aspect Ratio's canvas, whatever the window size. 16:9 Original sets none. Call once
-// the window exists and before emulation starts.
-void ApplyAspectRatio();
+// Sets the guest video mode to the Aspect Ratio's canvas, whatever the window size. 16:9 Original sets none. The video
+// mode is read at start, so a change after the runtime is built applies in the next process.
+void ApplyAspectRatio(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Windows: makes the D3D12 render target path the host one when Internal render resolution is below 100%. Call once
-// the launcher choices are applied and before the command processor is created.
-void ApplyInternalRenderPath();
+// Makes the backend's render target path the host one when Internal render resolution is below 100%. The path is
+// init-only, so call it while the app configures.
+void ApplyInternalRenderPath(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Sets d3d12_adapter from the launcher's Graphics card choice, which becomes the first adapter when it names none that
-// is present. Call once the player settings are loaded and before the graphics device is created.
-void ApplyGraphicsAdapter();
+// Sets the backend's adapter from the launcher's Graphics card choice, which becomes the first adapter when it names none
+// that is present. The adapter is init-only, so call it while the app configures.
+void ApplyGraphicsAdapter(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
 // Caps the requested window size to the display the `monitor` setting names. Call before the window exists.
 void FitWindowToDisplay();

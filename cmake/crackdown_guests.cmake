@@ -26,7 +26,7 @@ function(crackdown_write_guest_symbols id prefix generated_dir out_dir)
     if(_count LESS 1000)
         message(FATAL_ERROR "Guest ${id}: ${_funcs} declares only ${_count} guest functions")
     endif()
-    list(APPEND _decls PPCImageConfig PPCFuncMappings crackdown_RegisterFunctions)
+    list(APPEND _decls kPPCImageConfig kPPCFuncMappings kPPCCallUsage crackdown_RegisterFunctions)
     list(JOIN _decls "\n" _names)
     string(REGEX REPLACE "([A-Za-z0-9_]+)(\n|$)" "#define \\1 ${prefix}\\1\n" _body "${_names}")
 
@@ -63,14 +63,14 @@ function(crackdown_add_guest id prefix generated_dir bindings_source)
         "${_symbols_dir}"
         "${generated_dir}"
     )
-    target_link_libraries(${_recomp} PRIVATE rex::runtime)
+    target_link_libraries(${_recomp} PRIVATE rex::sdk)
     rexglue_apply_target_settings(${_recomp})
     rexglue_apply_recomp_settings(${_recomp} "${CMAKE_CURRENT_SOURCE_DIR}/src/crackdown_guest_pch.h")
 
     set(_host crackdown_guest_${id})
     add_library(${_host} OBJECT "${bindings_source}")
     target_include_directories(${_host} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${_symbols_dir}")
-    target_link_libraries(${_host} PRIVATE rex::runtime)
+    target_link_libraries(${_host} PRIVATE rex::sdk)
     rexglue_apply_target_settings(${_host})
     set_property(SOURCE "${bindings_source}" APPEND PROPERTY COMPILE_OPTIONS
         "$<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:${CRACKDOWN_WARNINGS}>")

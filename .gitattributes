@@ -4,6 +4,9 @@ crackdown_tu6_manifest.toml text eol=lf
 
 # The runtime patches and baseline are hashed; their bytes must be the same on every checkout.
 patches/rexglue-sdk/* text eol=lf
+patches/rexglue-sdk-v0.12/*.patch text eol=lf
+patches/rexglue-sdk-v0.12/baseline.env text eol=lf
+patches/rexglue-sdk-stack.env text eol=lf
 
 # Linux scripts and files run on Linux whatever the checkout's line endings.
 *.sh text eol=lf

@@ -33,7 +33,9 @@ $Packaging = Join-Path $Root 'packaging'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml', 'README.txt')
+# The Release runtime of the active ReXGlue stack: every library crackdown.exe loads, next to it.
+$RuntimeFiles = @(Get-RexglueStagedNames 'Release' (Get-RexglueLayout $Root 'Release'))
+$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe') + $RuntimeFiles + @('crackdown.toml', 'README.txt')
 $OptionalRootFiles = @('LICENSE')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $GlyphFiles = @('button_glyphs.dds', 'button_glyphs.toml')
@@ -183,16 +185,16 @@ if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $UpdaterBuild
 }
 
-# rexruntime.dll and rexgpu-xenos.dll must be the project's patched builds of the current patches.
+# The runtime libraries must be the project's patched builds of the current patches.
 $layout = Get-RexglueLayout $Root 'Release'
 $runtimeProblems = @(Get-RexglueInstallProblems $layout)
-if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexglue does not hold the current patched Release runtime and GPU plugin (build without -SkipBuild to update them)' }
+if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexglue does not hold the current patched Release runtime (build without -SkipBuild to update it)' }
 
 # crackdown.exe carries the Title Update 6 guest only when generated\tu6 existed at build time.
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'generated\tu6\sources.cmake'))) {
     throw 'generated\tu6 is missing, so crackdown.exe would carry no Title Update 6 guest: run tools\codegen-tu6.ps1'
 }
-foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml')) {
+foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles) {
     if (-not (Test-Path (Join-Path $ReleaseBuild $leaf))) {
         throw "Release build output is missing $leaf (run without -SkipBuild)"
     }
@@ -212,7 +214,7 @@ foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-I
 New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), (Join-Path $Stage 'glyphs'), $Symbols | Out-Null
 Copy-Item -LiteralPath $UpdaterDebug $Symbols
 
-foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml')) {
+foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles) {
     Copy-Item (Join-Path $ReleaseBuild $leaf) $Stage
 }
 Copy-Item -LiteralPath $Updater $Stage
@@ -224,7 +226,7 @@ New-Item -ItemType Directory -Force $AssetDir | Out-Null
 foreach ($asset in $AssetFiles) {
     Copy-Item -LiteralPath (Join-Path $Root $asset) $AssetDir
 }
-foreach ($leaf in @('rexruntime.dll', 'rexgpu-xenos.dll')) {
+foreach ($leaf in $RuntimeFiles) {
     if ((Get-FileSha256 (Join-Path $Stage $leaf)) -ne (Get-FileSha256 (Join-Path $layout.SdkDir "bin\$leaf"))) {
         throw "$leaf is not the file installed in tools\rexglue"
     }
@@ -246,7 +248,7 @@ $readme = (Get-Content (Join-Path $Packaging 'README.txt') -Raw).Replace('@VERSI
 # The update helper runs alone from a temporary folder, so it must not need any runtime library from the installation.
 $helperText = $Latin1.GetString([IO.File]::ReadAllBytes((Join-Path $Stage 'trg-updater.exe')))
 $helper = @()
-foreach ($dependency in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'ucrtbase.dll', 'libc++.dll', 'rexruntime.dll', 'crackdown.exe') {
+foreach ($dependency in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'ucrtbase.dll', 'libc++.dll', 'crackdown.exe') + $RuntimeFiles) {
     if ($helperText.IndexOf($dependency, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $helper += "trg-updater.exe refers to $dependency" }
 }
 if ($helper.Count) { Write-Problems $helper; throw 'trg-updater.exe is not self-contained' }

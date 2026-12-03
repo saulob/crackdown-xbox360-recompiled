@@ -1,0 +1,58 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index a0667330..1fd8e220 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -276,12 +276,22 @@ void CommandProcessor::WorkerThreadMain() {
+     u32 write_ptr_index = write_ptr_index_.load();
+     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
+       REX_PROFILE_SCOPE_TEXT("gpu", "rex::gpu::CommandProcessor::Stall");
++      constexpr u32 kIdleYieldCount = 32;
+       PrepareForWait();
++      bool poll_background_work = PollBackgroundWork();
++      u32 loop_count = 0;
+       do {
+-        const int wait_time_ms = 5;
+-        rex::platform::Wait(write_ptr_index_event_.get(), true,
+-                            std::chrono::milliseconds(wait_time_ms));
++        if (loop_count < kIdleYieldCount) {
++          rex::platform::MaybeYield();
++          loop_count++;
++        } else {
++          rex::platform::Wait(write_ptr_index_event_.get(), true,
++                              std::chrono::milliseconds(poll_background_work ? 1 : 5));
++        }
+         write_ptr_index = write_ptr_index_.load();
++        if (poll_background_work) {
++          poll_background_work = PollBackgroundWork();
++        }
+       } while (worker_running_ && !HasPendingFns() &&
+                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
+       ReturnFromWait();
+@@ -1009,12 +1019,13 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+         break;
+     }
+     if (!matched) {
++      PollBackgroundWork();
+       if (wait >= 0x100) {
+         PrepareForWait();
+-        if (!graphics_system_->IsVSyncEnabled()) {
++        if (attempts < 16 || !graphics_system_->IsVSyncEnabled()) {
+           back_off();
+         } else {
+-          rex::platform::SleepFor(std::chrono::milliseconds(wait / 0x100));
++          rex::platform::SleepFor(std::chrono::milliseconds(1));
+         }
+         rex::platform::SyncMemory();
+         ReturnFromWait();
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 49e5819e..88b83a62 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -264,6 +264,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void SyncCoherency();
+   virtual void PrepareForWait();
+   virtual void ReturnFromWait();
++  virtual bool PollBackgroundWork() { return false; }
+ 
+   u32 ExecutePrimaryBuffer(u32 start_index, u32 end_index);
+   virtual void OnPrimaryBufferEnd() {}

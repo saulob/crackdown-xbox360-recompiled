@@ -26,8 +26,8 @@
 #include <tlhelp32.h>
 // clang-format on
 
-#include <fmt/format.h>
-#include <rex/logging.h>
+#include <format>
+#include <rex/logging/logger.h>
 
 #include "crash_dump.h"
 #include "platform.h"
@@ -137,7 +137,7 @@ std::string Describe(HANDLE process, DWORD64 address) {
   auto* symbol = reinterpret_cast<SYMBOL_INFOW*>(buffer);
   symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
   symbol->MaxNameLen = 255;
-  std::string text = fmt::format("{:016X}", address);
+  std::string text = std::format("{:016X}", address);
   IMAGEHLP_MODULEW64 module{};
   module.SizeOfStruct = sizeof(module);
   if (SymGetModuleInfoW64(process, address, &module)) {
@@ -146,13 +146,13 @@ std::string Describe(HANDLE process, DWORD64 address) {
   DWORD64 displacement = 0;
   if (SymFromAddrW(process, address, &displacement, symbol)) {
     text += "!" + Utf8(std::wstring(symbol->Name, symbol->NameLen)) +
-            fmt::format("+0x{:X}", displacement);
+            std::format("+0x{:X}", displacement);
   }
   IMAGEHLP_LINEW64 line{};
   line.SizeOfStruct = sizeof(line);
   DWORD column = 0;
   if (SymGetLineFromAddrW64(process, address, &column, &line)) {
-    text += fmt::format(" ({}:{})", Utf8(std::filesystem::path(line.FileName).filename()), line.LineNumber);
+    text += std::format(" ({}:{})", Utf8(std::filesystem::path(line.FileName).filename()), line.LineNumber);
   }
   return text;
 }
@@ -185,7 +185,7 @@ void WriteReport(const std::filesystem::path& folder, const char* reason) {
     }
     out << "\n";
     for (size_t i = 0; i < stack.count; ++i) {
-      out << "  " << i << "  " << (symbols ? Describe(process, stack.frames[i]) : fmt::format("{:016X}", stack.frames[i]))
+      out << "  " << i << "  " << (symbols ? Describe(process, stack.frames[i]) : std::format("{:016X}", stack.frames[i]))
           << "\n";
     }
   }

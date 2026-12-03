@@ -1,0 +1,15 @@
+diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+index 966bb154..aa0d6c23 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.cpp
++++ b/src/apu/sdl3/sdl3_audio_driver.cpp
+@@ -118,7 +118,9 @@ void SDL3AudioDriver::Pull(SDL_AudioStream* stream, int additional_amount) {
+   }
+   scratch_.resize(count);
+   fill_(std::span<f32>(scratch_.data(), count), channels_);
+-  SDL_PutAudioStreamData(stream, scratch_.data(), static_cast<int>(count * sizeof(f32)));
++  if (!SDL_PutAudioStreamData(stream, scratch_.data(), static_cast<int>(count * sizeof(f32)))) {
++    REXAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());
++  }
+ }
+ 
+ std::string_view SDL3AudioProvider::GetName() const {

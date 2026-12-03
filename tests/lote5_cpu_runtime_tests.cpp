@@ -31,7 +31,7 @@ void EvalVcmpbfp(const float vA[4], const float vB[4], uint32_t vD[4], bool reco
       simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x40000000)))));
   simde_mm_store_ps(vd.f32, simde_mm_or_ps(simde_mm_load_ps(vtemp.f32), simde_mm_load_ps(vd.f32)));
   if (record_form) {
-    cr6.setFromMask(simde_mm_castsi128_ps(simde_mm_or_si128(
+    cr6.SetFromMask(simde_mm_castsi128_ps(simde_mm_or_si128(
         simde_mm_load_si128((simde__m128i*)vd.f32),
         simde_mm_slli_epi32(simde_mm_load_si128((simde__m128i*)vd.f32), 1))), 0xF);
     cr6.lt = 0;
@@ -246,39 +246,48 @@ void TestWaitRegMemSemantics() {
 
 void TestLote5PatchContracts() {
   const std::filesystem::path dir(CRACKDOWN_PATCH_DIR);
-  const std::string p0124 = check::ReadText(dir / "0124-posix-wait-multiple-event-driven.linux.patch");
-  CHECK(p0124.find("struct MultiWaitState") != std::string::npos);
-  CHECK(p0124.find("ms.cv.wait_for") != std::string::npos);
-  CHECK(p0124.find("NotifyAll();") != std::string::npos);
+  const std::filesystem::path sdk(CRACKDOWN_SDK_SRC_DIR);
+  const auto has = [](const std::string& text, const char* needle) { return text.find(needle) != std::string::npos; };
+
+  // 0124 is upstream: the POSIX multi-wait is event driven with registrations and a set count.
+  const std::string threading = check::ReadText(sdk / "src/base/threading_posix.cpp");
+  CHECK(has(threading, "WaitRegistration"));
+  CHECK(has(threading, "set_count_"));
+  CHECK(has(threading, "NotifyWaiters"));
 
   const std::string p0125 = check::ReadText(dir / "0125-mmio-write-fault-callback-first.patch");
-  CHECK(p0125.find("if (is_write && access_violation_callback_ &&") != std::string::npos);
-  CHECK(p0125.find("rex::memory::QueryProtect(host_address, host_length, host_access)") != std::string::npos);
+  CHECK(has(p0125, "const bool is_physical = heap->GetHeapType() == kernel::HeapType::kGuestPhysical;"));
+  CHECK(has(p0125, "static_cast<PhysicalHeap*>(heap)->TriggerCallbacksLocked(virtual_address, 1, true, false)"));
+  CHECK(has(p0125, "if (is_write && is_physical &&"));
 
   const std::string p0126 = check::ReadText(dir / "0126-write-watch-fault-poll-for-global-lock.patch");
-  CHECK(p0126.find("AcquireGlobalCriticalRegionPolling") != std::string::npos);
-  CHECK(p0126.find("kGlobalLockPollTime = std::chrono::microseconds(20)") != std::string::npos);
+  CHECK(has(p0126, "std::unique_lock lock(watch_mutex_, std::defer_lock);"));
+  CHECK(has(p0126, "std::chrono::microseconds(20)"));
+  CHECK(has(p0126, "if (!lock.owns_lock()) {"));
 
   const std::string p0127 = check::ReadText(dir / "0127-command-processor-wait-reg-mem-shutdown.patch");
-  CHECK(p0127.find("guest_progress_event_->Set();") != std::string::npos);
-  CHECK(p0127.find("if (!worker_running_)") != std::string::npos);
+  CHECK(has(p0127, "guest_progress_event_->Set();"));
+  CHECK(has(p0127, "if (guest_progress_event_) {"));
+  CHECK(has(check::ReadText(sdk / "src/gpu/xenos/command_processor.cpp"), "worker_running_"));
 
   const std::string p0128 = check::ReadText(dir / "0128-posix-private-guest-memory-unlink.linux.patch");
-  CHECK(p0128.find("unlink_name_after_open") != std::string::npos);
-  CHECK(p0128.find("shm_unlink(full_path.c_str())") != std::string::npos);
+  CHECK(has(p0128, "unlink_name_after_open"));
+  CHECK(has(p0128, "shm_unlink(full_path.c_str())"));
 
-  // Earlier CPU/sync patches preserved
-  CHECK(std::filesystem::exists(dir / "0015-timer-queue-blocking-wait.patch"));
+  // Earlier CPU/sync work: 0015 and 0068 are upstream, the rest stay candidates.
+  CHECK(has(check::ReadText(sdk / "src/base/timer_queue.cpp"), "condition_variable_any"));
+  CHECK(has(check::ReadText(sdk / "src/base/clock.cpp"), "std::atomic"));
   CHECK(std::filesystem::exists(dir / "0019-command-processor-waits.patch"));
   CHECK(std::filesystem::exists(dir / "0020-wait-reg-mem-vblank-wake.patch"));
   CHECK(std::filesystem::exists(dir / "0033-guest-fence-wake.patch"));
-  CHECK(std::filesystem::exists(dir / "0068-guest-clock-lock-free.patch"));
   CHECK(std::filesystem::exists(dir / "0069-command-processor-progress-wake.patch"));
 
-  // Codegen patches 0129-0132 present
-  CHECK(std::filesystem::exists(dir / "0129-codegen-vcmpbfp-nan-bounds.patch"));
-  CHECK(std::filesystem::exists(dir / "0130-codegen-srad-sraw-carry-shift-all.patch"));
-  CHECK(std::filesystem::exists(dir / "0131-codegen-fctid-saturate-2p63.patch"));
+  // Codegen 0129-0131 are upstream: the builders emit the same code.
+  CHECK(has(check::ReadText(sdk / "src/codegen/builder/vector.cpp"), "cmple"));
+  const std::string logical = check::ReadText(sdk / "src/codegen/builder/logical.cpp");
+  CHECK(has(logical, "& 0x40"));
+  CHECK(has(logical, "& 0x20"));
+  CHECK(has(check::ReadText(sdk / "src/codegen/builder/floating_point.cpp"), "0x1p63"));
   CHECK(std::filesystem::exists(dir / "0132-guest-interrupt-lock-thread-state.patch"));
 }
 

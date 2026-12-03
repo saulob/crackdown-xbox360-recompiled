@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "user_data.h"
@@ -9,16 +10,13 @@
 struct ImFont;
 struct ImFontAtlas;
 
-namespace rex {
-class Runtime;
-namespace system {
-class AchievementManager;
-}  // namespace system
-}  // namespace rex
+namespace rex::kernel {
+class TitleRuntime;
+}  // namespace rex::kernel
 
 namespace rex::ui {
-class ImGuiDrawer;
-class ImmediateDrawer;
+class IDialog;
+class IUISystem;
 }  // namespace rex::ui
 
 namespace crackdown {
@@ -34,29 +32,27 @@ struct LauncherPaths {
   std::string save_error;  // why the saves could not be switched to the selected game version; empty when they could
 };
 
-// Empty when the launcher opens before the runtime exists, which is only when the game files are not installed.
+// The loaded title, when there is one: the launcher then reads achievements from it instead of from default.xex. Null
+// while no title is loaded, which is the normal launcher phase.
 struct LauncherGameContext {
-  rex::Runtime* runtime = nullptr;
-  rex::ui::ImmediateDrawer* immediate_drawer = nullptr;
-  rex::system::AchievementManager* achievements = nullptr;
+  rex::kernel::TitleRuntime* title = nullptr;
 };
 
 struct LauncherCallbacks {
+  // play, restart and quit run on the UI thread inside the launcher's last frame. They must only record the choice:
+  // the app starts the title (LaunchTitle) or exits after the dialog has been destroyed.
   std::function<void()> play;               // starts the game in this window
   std::function<bool()> window_changed;     // the saved window size, monitor or VSync needs a new window
   std::function<bool()> restart;            // starts a new process with the saved settings; false if it could not
   std::function<void()> quit;
-  std::function<void*()> window_handle;     // the native window the launcher is shown in
-  std::function<bool()> window_fullscreen;
-  std::function<void(bool)> set_window_fullscreen;  // the launcher's own temporary fullscreen
-  std::function<bool()> window_minimized;
 };
 
 // `density` is the window's display scale, so text is rasterized for its real pixel size.
 void LoadLauncherFonts(ImFontAtlas* atlas, float density);
 
-// Re-rasterizes the launcher fonts in place when the window moves to a display with another scale.
-void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density);
+// Re-rasterizes the launcher fonts in place when the window moves to a display with another scale. UI thread, with an
+// ImGui context current (inside a Draw or the UI event handler that already has one).
+void UpdateLauncherFonts(float density);
 
 // Game files that are not ready, or DLC that the build to run cannot use, always show the launcher: it is the only
 // way to fix them, so neither the player's "off" choice nor the relaunch flag can hide it.
@@ -79,9 +75,11 @@ bool ShiftHeldAfterWindowOpened();
 // the primary display.
 void PrepareLauncherWindow();
 
-// Creates the launcher dialog; it deletes itself when closed.
-void ShowLauncher(rex::ui::ImGuiDrawer* drawer, LauncherPaths paths, GameSettings& settings,
-                  LauncherGameContext game, LauncherCallbacks callbacks);
+// Creates the launcher dialog. Add it with IUISystem::AddDialog(std::move(dialog)) on the UI thread: the UI system
+// owns it and destroys it after its last frame (Draw returned false). The window, fullscreen state and minimized state
+// come from window_host.h, so AttachWindowHost must have run.
+std::unique_ptr<rex::ui::IDialog> CreateLauncher(rex::ui::IUISystem& ui, LauncherPaths paths, GameSettings& settings,
+                                                 LauncherGameContext game, LauncherCallbacks callbacks);
 
 // A file or folder dropped on the launcher window is offered as the install source. Call on the UI thread.
 void LauncherFileDropped(const std::filesystem::path& path);

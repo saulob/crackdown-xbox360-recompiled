@@ -15,21 +15,17 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <rex/filesystem/file_system.h>
+#include <rex/hid/input_system.h>
+#include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 #include "button_glyph_plan.h"
 #include "font_atlas.h"
 #include "font_rerender.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "setting_access.h"
 #include "sha256.h"
 
 namespace {
@@ -66,6 +62,7 @@ struct OverlayState {
   bool active = false;
   uint32_t glyph_count = 0;
   std::vector<ButtonSlot> buttons;
+  rex::hid::IInputSystem* input = nullptr;
 };
 
 OverlayState g_state;
@@ -138,11 +135,11 @@ std::optional<GlyphSheet> LoadSheet(const std::vector<uint8_t>& manifest_bytes, 
 }
 
 std::string BindValue(const char* cvar) {
-  return rex::cvar::GetFlagByName(cvar);
+  return crackdown::SettingText(cvar);
 }
 
 bool MouseLook() {
-  return rex::cvar::GetFlagByName("mnk_mouse") == "true";
+  return crackdown::SettingText("mnk_mouse") == "true";
 }
 
 std::string HexDigest(const crackdown::Sha256Digest& digest) {
@@ -304,11 +301,11 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
 
 }  // namespace
 
-void crackdown::InstallGlyphOverlay(rex::filesystem::VirtualFileSystem* file_system,
+void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, rex::hid::IInputSystem* input,
                                     const std::filesystem::path& game_root,
                                     const std::filesystem::path& user_data_root, std::string_view language_key) {
   const std::filesystem::path source = game_root / "Local" / std::string(language_key);
-  const std::filesystem::path sheet_folder = rex::filesystem::GetExecutableFolder() / "glyphs";
+  const std::filesystem::path sheet_folder = rex::platform::GetExecutableFolder() / "glyphs";
   const auto abc = ReadFile(source / kFontFiles[0]);
   const auto dds = ReadFile(source / kFontFiles[1]);
   const auto manifest = ReadFile(sheet_folder / "button_glyphs.toml");
@@ -360,9 +357,13 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::VirtualFileSystem* file_sys
     REXLOG_INFO("Button glyphs: built the {} font in {}", language_key, folder.string());
   }
 
-  auto device = std::make_unique<rex::filesystem::HostPathDevice>(kMountPath, cache_root, /*read_only=*/true);
-  if (!device->Initialize() || !file_system->RegisterDevice(std::move(device))) {
-    REXLOG_WARN("Button glyphs: could not mount {}", cache_root.string());
+  rex::filesystem::MountEntry mount;
+  mount.path = std::string(kMountPath);
+  mount.type = rex::filesystem::ProviderType::kHostDirectory;
+  mount.source = cache_root;
+  mount.flags = rex::filesystem::MountFlags::kNone;
+  if (auto mounted = file_system.Mount(mount); !mounted) {
+    REXLOG_WARN("Button glyphs: could not mount {}: {}", cache_root.string(), mounted.error().GetDescription());
     return;
   }
   // The VFS only follows links while resolving a file's folder (OpenFile resolves the parent, then looks the name up
@@ -371,16 +372,21 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::VirtualFileSystem* file_sys
     REXLOG_WARN("Button glyphs: original glyphs kept (cannot copy the language folder into {})", folder.string());
     return;
   }
-  file_system->RegisterSymbolicLink(std::string(kGamePartition) + "\\Local\\" + std::string(language_key),
-                                    std::string(kMountPath) + "\\" + std::string(language_key));
+  if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + std::string(language_key),
+                                     std::string(kMountPath) + "\\" + std::string(language_key));
+      !linked) {
+    REXLOG_WARN("Button glyphs: could not link the language folder: {}", linked.error().GetDescription());
+    return;
+  }
   // The game opens game:\Local\<lang>\crackdown_font.dds; say where the VFS sends it.
   const std::string probe = "game:\\Local\\" + std::string(language_key) + "\\crackdown_font.dds";
-  if (rex::filesystem::Entry* entry = file_system->ResolvePath(probe)) {
-    REXLOG_INFO("Button glyphs: {} resolves to {}", probe, entry->absolute_path());
+  if (file_system.Stat(probe)) {
+    REXLOG_INFO("Button glyphs: {} resolves", probe);
   } else {
     REXLOG_WARN("Button glyphs: {} does not resolve", probe);
   }
   g_state.active = true;
+  g_state.input = input;
   g_state.glyph_count = glyph_count;
   g_state.buttons = std::move(*buttons);
   REXLOG_INFO("Button glyphs: modern glyphs for {}", language_key);
@@ -440,11 +446,9 @@ void crackdown::UpdateButtonGlyphs(uint8_t* base) {
 
   // The device the player used last: keyboard and mouse report full-range capabilities the pads never do.
   bool keyboard = false;
-  auto* runtime = rex::system::kernel_state() ? rex::system::kernel_state()->emulator() : nullptr;
-  if (auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr) {
-    rex::input::X_INPUT_CAPABILITIES caps = {};
-    if (input->GetCapabilities(0, 0, &caps) == 0) {
-      keyboard = uint16_t(caps.gamepad.buttons) == 0xFFFF && int16_t(caps.gamepad.thumb_lx) == 0x7FFF;
+  if (g_state.input) {
+    if (const auto caps = g_state.input->GetCapabilities(0)) {
+      keyboard = caps->supported.buttons == 0xFFFF && caps->supported.thumb_lx == 0x7FFF;
     }
   }
   // The font is reloaded (same object, new records) when the title reloads its resources.

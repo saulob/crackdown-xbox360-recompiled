@@ -9,6 +9,6 @@ crackdown_add_test(lote11_saves_profiles_achievements_tests
     SDK_HEADERS
 )
 target_compile_definitions(lote11_saves_profiles_achievements_tests PRIVATE
-    CRACKDOWN_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../patches/rexglue-sdk"
+    CRACKDOWN_PATCH_DIR="${CRACKDOWN_PATCH_DIR}"
     CRACKDOWN_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
 )

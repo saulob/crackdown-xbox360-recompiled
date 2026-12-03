@@ -1,7 +1,6 @@
 #include "audio_wave_timeout.h"
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
 
 #include "frame_pacing.h"
 #include "guest_hooks.h"

@@ -1,0 +1,68 @@
+diff --git a/src/platform.cpp b/src/platform.cpp
+index 768fbca..6e62827 100644
+--- a/src/platform.cpp
++++ b/src/platform.cpp
+@@ -1,5 +1,7 @@
+ #include "trg/platform.h"
+ 
++#include "utf8_path.h"
++
+ #include <atomic>
+ #include <cstdlib>
+ #include <cstring>
+@@ -26,6 +28,8 @@
+ #endif
+ 
+ namespace trg {
++using detail::ToUtf8;
++using detail::Utf8Path;
+ namespace {
+ 
+ #if defined(_WIN32)
+@@ -130,13 +134,13 @@ FILE* OpenFile(const std::string& utf8_path, const char* mode) {
+ 
+ long long FileSize(const std::string& utf8_path) {
+   std::error_code ec;
+-  const auto n = std::filesystem::file_size(std::filesystem::u8path(utf8_path), ec);
++  const auto n = std::filesystem::file_size(Utf8Path(utf8_path), ec);
+   return ec ? -1 : (long long)n;
+ }
+ 
+ bool RemoveFile(const std::string& utf8_path) {
+   std::error_code ec;
+-  return std::filesystem::remove(std::filesystem::u8path(utf8_path), ec);
++  return std::filesystem::remove(Utf8Path(utf8_path), ec);
+ }
+ 
+ bool MoveFileOver(const std::string& from, const std::string& to) {
+@@ -149,10 +153,9 @@ bool MoveFileOver(const std::string& from, const std::string& to) {
+ 
+ std::string AbsolutePath(const std::string& utf8_path) {
+   std::error_code ec;
+-  auto p = std::filesystem::absolute(std::filesystem::u8path(utf8_path), ec);
++  auto p = std::filesystem::absolute(Utf8Path(utf8_path), ec);
+   if (ec) return utf8_path;
+-  auto s = p.lexically_normal().u8string();
+-  std::string out(s.begin(), s.end());
++  std::string out = ToUtf8(p.lexically_normal());
+   for (char& c : out)
+     if (c == '\\') c = '/';
+   return out;
+@@ -244,7 +247,7 @@ bool FileDialogUnavailable() { return g_dialog_unavailable; }
+ 
+ void OpenInFileManager(const std::string& utf8_path) {
+   std::error_code ec;
+-  const auto p = std::filesystem::u8path(utf8_path);
++  const auto p = Utf8Path(utf8_path);
+   const bool is_file = std::filesystem::is_regular_file(p, ec);
+ #if defined(_WIN32)
+   if (is_file) {
+@@ -254,7 +257,7 @@ void OpenInFileManager(const std::string& utf8_path) {
+     ShellExecuteW(nullptr, L"open", p.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+   }
+ #else
+-  const std::string target = is_file ? p.parent_path().u8string() : utf8_path;
++  const std::string target = is_file ? ToUtf8(p.parent_path()) : utf8_path;
+ #if defined(__APPLE__)
+   const std::string cmd = (is_file ? "open -R " + ShellQuote(utf8_path) : "open " + ShellQuote(target)) + " &";
+ #else

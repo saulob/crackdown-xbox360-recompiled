@@ -22,10 +22,10 @@
 #include <imgui.h>
 #endif
 
-#include <fmt/format.h>
+#include <format>
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
+#include <rex/platform/file.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "crash_dump.h"
@@ -35,14 +35,6 @@
 #include "log_path.h"
 #include "relaunch_command.h"
 #include "session_log.h"
-
-#if defined(_WIN32)
-// The NVIDIA Optimus and AMD switchable graphics drivers run programs exporting these on the discrete GPU.
-extern "C" {
-__declspec(dllexport) DWORD NvOptimusEnablement = 1;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
-#endif
 
 namespace crackdown {
 namespace {
@@ -203,7 +195,7 @@ SDL_Window* LauncherWindow() {
 }
 
 std::filesystem::path IconFile() {
-  return rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" / "hicolor" / "256x256" / "apps" /
+  return rex::platform::GetExecutableFolder() / ".." / "share" / "icons" / "hicolor" / "256x256" / "apps" /
          kIconName;
 }
 
@@ -227,7 +219,7 @@ std::filesystem::path PortFolder() {
     return std::filesystem::path(appimage).parent_path();
   }
 #endif
-  return rex::filesystem::GetExecutableFolder();
+  return rex::platform::GetExecutableFolder();
 }
 
 std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::string_view name) {
@@ -244,7 +236,7 @@ std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::stri
       last = std::max(last, std::atoi(file.c_str() + prefix.size()));
     }
   }
-  return folder / fmt::format("{}{:03d}.log", prefix, last + 1);
+  return folder / std::format("{}{:03d}.log", prefix, last + 1);
 }
 
 const char* ArchitectureName() {
@@ -793,7 +785,7 @@ bool GraphicalSessionAvailable() {
              "Run the game from a graphical session.\n"
              "DISPLAY is used for X11 and WAYLAND_DISPLAY for Wayland.\n",
              stderr);
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   return false;
 }
 

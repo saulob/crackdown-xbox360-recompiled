@@ -26,17 +26,12 @@
 #include <unistd.h>
 #endif
 
-#include <rex/logging.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "lifecycle.h"
 #include "log_filter.h"
 #include "log_retention.h"
-
-namespace rex {
-// Added by patches/rexglue-sdk/0085; the pinned SDK headers predate it.
-void DetachFileSink();
-}  // namespace rex
 
 namespace crackdown {
 namespace {
@@ -248,7 +243,7 @@ void FinalizeSessionLog() {
     return;
   }
 
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   std::error_code ec;
   if (!std::filesystem::exists(file, ec) || ec) {
     return;
@@ -257,8 +252,7 @@ void FinalizeSessionLog() {
     return;
   }
 
-  ReleaseMinimalLogFilter();
-  rex::DetachFileSink();
+  DetachSessionLog();
   std::filesystem::remove(file, ec);
   if (ec) {
     std::filesystem::path marker = file;
@@ -274,7 +268,7 @@ void BeginSessionLogHandoff(bool same_process) {
     return;
   }
 
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   g_handed_off.store(true, std::memory_order_release);
   const std::string sid = CurrentSessionId();
 #if defined(_WIN32)

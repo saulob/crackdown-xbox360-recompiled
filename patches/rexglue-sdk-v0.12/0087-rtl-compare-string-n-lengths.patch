@@ -1,0 +1,24 @@
+RtlCompareStringN compares the real lengths, then orders by length.
+
+The function computed each string's length (0xFFFF means NUL-terminated, measured with strlen) into len1/len2 but
+then compared std::min(string_1_len, string_2_len), so the computed lengths were dead (clang
+-Wunused-but-set-variable) and a NUL-terminated string compared against a counted one used the 0xFFFF sentinel as a
+length. It now compares std::min(len1, len2) characters and, when they are equal, returns len1 - len2, as
+RtlCompareString does on Windows (compare up to the shorter length, then the shorter string sorts first) and as
+Xenia's RtlCompareStringN does. Before, "abc" (3) and "abcd" (4) compared equal. Crackdown does not import this
+function; the change only affects titles that do.
+
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+index 999a7ec5..74886a23 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+@@ -143,6 +143,9 @@ u32 RtlCompareStringN_entry(MappedString string_1, u32 string_1_len, MappedStrin
+ 
+   int ret = case_insensitive ? rex::string::CompareIgnoreCaseN(string_1, string_2, len)
+                              : std::strncmp(string_1, string_2, len);
++  if (ret == 0) {
++    ret = static_cast<int>(len1) - static_cast<int>(len2);
++  }
+ 
+   return ret;
+ }

@@ -43,15 +43,15 @@ std::string Between(const std::string& source, const char* from, const char* to)
   return source.substr(start, end == std::string::npos ? std::string::npos : end - start);
 }
 
-rex::input::X_INPUT_GAMEPAD Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
+rex::hid::PadState Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
                                 int16_t thumb_rx = 0, int16_t thumb_ry = 0, uint8_t left_trigger = 0,
                                 uint8_t right_trigger = 0) {
-  rex::input::X_INPUT_GAMEPAD pad{};
-  pad.buttons.set(buttons);
-  pad.thumb_lx.set(thumb_lx);
-  pad.thumb_ly.set(thumb_ly);
-  pad.thumb_rx.set(thumb_rx);
-  pad.thumb_ry.set(thumb_ry);
+  rex::hid::PadState pad{};
+  pad.buttons = buttons;
+  pad.thumb_lx = thumb_lx;
+  pad.thumb_ly = thumb_ly;
+  pad.thumb_rx = thumb_rx;
+  pad.thumb_ry = thumb_ry;
   pad.left_trigger = left_trigger;
   pad.right_trigger = right_trigger;
   return pad;
@@ -115,7 +115,7 @@ void TestOverlay() {
 }
 
 void TestControllerHysteresis() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   // Crosses deadzone once -> fires.
   CHECK(filter.Update(Pad(0, kThumbDeadzone, 0, 0, 0)));
@@ -159,21 +159,21 @@ void TestFocus() {
 }
 
 void TestControllerButtons() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   CHECK(!filter.Update(Pad()));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_A | X_INPUT_GAMEPAD_B)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_DPAD_UP)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_DPAD_UP)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_DPAD_LEFT)));
+  CHECK(filter.Update(Pad(kPadA)));
+  CHECK(!filter.Update(Pad(kPadA)));
+  CHECK(filter.Update(Pad(kPadA | kPadB)));
+  CHECK(!filter.Update(Pad(kPadB)));
+  CHECK(filter.Update(Pad(kPadB | kPadDPadUp)));
+  CHECK(!filter.Update(Pad(kPadB | kPadDPadUp)));
+  CHECK(filter.Update(Pad(kPadDPadLeft)));
   CHECK(!filter.Update(Pad()));
 }
 
 void TestControllerSticks() {
-  using namespace rex::input;
+  using namespace rex::hid;
   const auto axis_pad = [](int axis, int16_t value) {
     switch (axis) {
       case 0:
@@ -201,7 +201,7 @@ void TestControllerSticks() {
 }
 
 void TestControllerTriggers() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold - 1, kTriggerThreshold - 1)));
   CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
@@ -212,7 +212,7 @@ void TestControllerTriggers() {
 }
 
 void TestControllerDrift() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   for (int16_t value : {0, 100, -100, 1000, -1000, kThumbDeadzone - 1, -(kThumbDeadzone - 1), 0}) {
     CHECK(!filter.Update(Pad(0, value, 0, 0, 0)));
@@ -220,7 +220,7 @@ void TestControllerDrift() {
 }
 
 void TestCaptureNoise() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   bool captured = true;
   if (filter.Update(Pad(0, kThumbDeadzone - 1, 0, 0, 0))) {
@@ -234,16 +234,16 @@ void TestCaptureNoise() {
 }
 
 void TestControllerDevicesAreIndependent() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter first;
   ControllerActivityFilter second;
-  CHECK(first.Update(Pad(X_INPUT_GAMEPAD_A)));
+  CHECK(first.Update(Pad(kPadA)));
   CHECK(!second.Update(Pad()));
-  CHECK(!first.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(second.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(!first.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(!second.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(first.Update(Pad(X_INPUT_GAMEPAD_X)));
+  CHECK(!first.Update(Pad(kPadA)));
+  CHECK(second.Update(Pad(kPadB)));
+  CHECK(!first.Update(Pad(kPadA)));
+  CHECK(!second.Update(Pad(kPadB)));
+  CHECK(first.Update(Pad(kPadX)));
 }
 
 void TestMouseLookPolicy() {

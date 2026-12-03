@@ -6,13 +6,14 @@
 #include "frame_rate.h"
 
 namespace rex::ui {
-class ImGuiDrawer;
+class IUISystem;
 }  // namespace rex::ui
 
 namespace crackdown {
 
 // Adds the in-game counter and its F2 toggle.
-void CreateFrameCounter(rex::ui::ImGuiDrawer* drawer);
+void CreateFrameCounter(rex::ui::IUISystem& ui);
+void DestroyFrameCounter();
 
 // "60 FPS  16.7 ms": the rate as a whole number and the average frame time to a tenth of a millisecond.
 inline std::string FrameCounterText(const GuestFrameStats& stats) {

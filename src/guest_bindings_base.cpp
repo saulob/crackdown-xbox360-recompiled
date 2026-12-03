@@ -70,6 +70,6 @@ const crackdown::hooks::GuestCalls kCalls = {
 const crackdown::GuestImage crackdown::guests::kBase = {
     crackdown::content::GuestBuild::kBase,
     "base game",
-    &PPCImageConfig,
+    &kPPCImageConfig,
     &kCalls,
 };

@@ -6,7 +6,7 @@
 #include <deque>
 #include <mutex>
 
-#include <rex/system/xmemory.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "cheat_menu_rules.h"
 

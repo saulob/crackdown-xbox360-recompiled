@@ -4,9 +4,8 @@
 #include <atomic>
 #include <cmath>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "cheats.h"
 #include "guest_hooks.h"

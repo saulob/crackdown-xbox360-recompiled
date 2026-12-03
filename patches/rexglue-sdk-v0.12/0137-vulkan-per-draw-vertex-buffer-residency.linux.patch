@@ -1,0 +1,86 @@
+Vulkan half of 0134: deduplicates vertex buffer residency within a single draw only, removing the cross-draw
+address/size cache so in-place CPU vertex rewrites always consult SharedMemory::RequestRange.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index bb8cb711..b132cbc0 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -588,7 +588,6 @@ const VulkanSettings& VulkanCommandProcessor::GetVulkanSettings() const {
+ 
+ void VulkanCommandProcessor::ClearCaches() {
+   CommandProcessor::ClearCaches();
+-  InvalidateAllVertexBufferResidency();
+   cache_clear_requested_ = true;
+ }
+ 
+@@ -696,7 +695,6 @@ bool VulkanCommandProcessor::SetupContext() {
+   if (!CommandProcessor::SetupContext()) {
+     REXGPU_FAIL(false, "Failed to initialize base command processor context");
+   }
+-  InvalidateAllVertexBufferResidency();
+ 
+   const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+@@ -1758,7 +1756,6 @@ void VulkanCommandProcessor::ShutdownContext() {
+   if (!IsDeviceLost()) {
+     AwaitAllQueueOperationsCompletion();
+   }
+-  InvalidateAllVertexBufferResidency();
+   ShutdownOcclusionQueryResources();
+ 
+   const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
+@@ -2022,8 +2019,6 @@ void VulkanCommandProcessor::WriteRegister(u32 index, u32 value) {
+       texture_cache_->TextureFetchConstantWritten(
+           (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 6);
+     }
+-    InvalidateVertexBufferResidency(
+-        (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 2);
+   }
+ }
+ 
+@@ -2108,7 +2103,6 @@ void VulkanCommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u
+     if (texture_cache_) {
+       texture_cache_->TextureFetchConstantsWritten(first_fetch_dword / 6, last_fetch_dword / 6);
+     }
+-    InvalidateVertexBufferResidencyRange(first_fetch_dword / 2, last_fetch_dword / 2);
+     return;
+   }
+ 
+@@ -2141,8 +2135,6 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 frontbuffer_width,
+                                        u32 frontbuffer_height) {
+   REX_PROFILE_SCOPE("gpu");
+-  vertex_buffers_in_sync_[0] = 0;
+-  vertex_buffers_in_sync_[1] = 0;
+ 
+   if (!graphics_system_)
+     return;
+@@ -3774,6 +3766,10 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+     return draw_fail("update_bindings");
+   }
+ 
++  // Ensure vertex buffers are resident, deduplicated within this draw only. Nothing is remembered
++  // between draws: the guest may rewrite the vertex data in place without writing the fetch
++  // constant, which only SharedMemory::RequestRange (invalidated by the CPU write) notices.
++  u64 vertex_buffers_resident[2] = {};
+   const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->GetConstantRegisterMap();
+   for (u32 i = 0; i < rex::CountOf(constant_map_vertex.vertex_fetch_bitmap); ++i) {
+     u32 vfetch_bits_remaining = constant_map_vertex.vertex_fetch_bitmap[i];
+@@ -3782,7 +3778,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+       vfetch_bits_remaining &= ~(static_cast<u32>(1) << j);
+       u32 vfetch_index = i * 32 + j;
+       u64 vfetch_bit = static_cast<u64>(1) << (vfetch_index & 63);
+-      if (vertex_buffers_in_sync_[vfetch_index >> 6] & vfetch_bit) {
++      if (vertex_buffers_resident[vfetch_index >> 6] & vfetch_bit) {
+         continue;
+       }
+       xenos::VertexFetch vfetch_constant = regs.GetVertexFetch(vfetch_index);
+@@ -3815,7 +3811,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+                     "memory",
+                     vfetch_constant.address << 2, vfetch_request_size);
+       }
+-      vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;
++      vertex_buffers_resident[vfetch_index >> 6] |= vfetch_bit;
+     }
+   }
+ 

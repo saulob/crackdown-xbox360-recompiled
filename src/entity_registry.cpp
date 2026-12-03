@@ -3,8 +3,7 @@
 #include <array>
 #include <cstdint>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"

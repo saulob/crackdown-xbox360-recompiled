@@ -70,6 +70,6 @@ const crackdown::hooks::GuestCalls kCalls = {
 const crackdown::GuestImage crackdown::guests::kTitleUpdate6 = {
     crackdown::content::GuestBuild::kTitleUpdate6,
     "Title Update 6",
-    &PPCImageConfig,
+    &kPPCImageConfig,
     &kCalls,
 };

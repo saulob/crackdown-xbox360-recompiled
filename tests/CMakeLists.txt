@@ -13,6 +13,30 @@ else()
 endif()
 set(CRACKDOWN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tools/rexglue/${_crackdown_sdk_platform}" CACHE PATH "Unpacked ReXGlue SDK")
 set(CRACKDOWN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+set(CRACKDOWN_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# The active patch stack and its baseline select the patch folder and the SDK version the private headers must match.
+file(STRINGS "${CRACKDOWN_REPO_ROOT}/patches/rexglue-sdk-stack.env" _crackdown_stack_line REGEX "^ACTIVE_SDK_STACK=")
+string(REGEX REPLACE "^ACTIVE_SDK_STACK=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_STACK "${_crackdown_stack_line}")
+set(CRACKDOWN_PATCH_DIR "${CRACKDOWN_REPO_ROOT}/patches/${CRACKDOWN_SDK_STACK}")
+file(STRINGS "${CRACKDOWN_PATCH_DIR}/baseline.env" _crackdown_version_line REGEX "^SDK_VERSION=")
+string(REGEX REPLACE "^SDK_VERSION=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_VERSION "${_crackdown_version_line}")
+
+# The patched ReXGlue source tree the build prepares from the baseline; its src/ holds the private headers.
+set(CRACKDOWN_SDK_SRC_DIR "${CRACKDOWN_REPO_ROOT}/out/rexglue-sdk-src" CACHE PATH "Patched ReXGlue source tree")
+set(CRACKDOWN_SDK_SRC_READY OFF)
+if(EXISTS "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/include/rex/kernel/heap.h")
+    file(READ "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" _crackdown_sdk_cmake)
+    string(REPLACE "." "\\." _crackdown_version_pattern "${CRACKDOWN_SDK_VERSION}")
+    if(_crackdown_sdk_cmake MATCHES "VERSION[ \t\r\n]+${_crackdown_version_pattern}[ \t\r\n]")
+        set(CRACKDOWN_SDK_SRC_READY ON)
+    endif()
+endif()
+if(NOT CRACKDOWN_SDK_SRC_READY)
+    message(STATUS "Tests that read the private SDK sources are skipped: ${CRACKDOWN_SDK_SRC_DIR} is not the ReXGlue ${CRACKDOWN_SDK_VERSION} source the build prepares")
+endif()
+
+include_directories(SYSTEM "${CRACKDOWN_REPO_ROOT}/third_party/tomlplusplus/include")
 
 enable_testing()
 add_custom_target(crackdown_tests)
@@ -25,10 +49,27 @@ function(crackdown_add_test name)
     target_compile_definitions(${name} PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
     target_compile_options(${name} PRIVATE -Wall -Wextra)
     if(ARG_SDK_HEADERS)
+        if(CRACKDOWN_SDK_SRC_READY)
+            target_include_directories(${name} BEFORE SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
+        endif()
         target_include_directories(${name} SYSTEM PRIVATE "${CRACKDOWN_SDK_DIR}/include")
     endif()
     add_test(NAME ${name} COMMAND ${name})
     add_dependencies(crackdown_tests ${name})
+endfunction()
+
+# crackdown_use_pinned_sdk_source(<target>): the private headers and the source tree of the pinned patched SDK, and the
+# patch folder of the active stack. Only for targets created while CRACKDOWN_SDK_SRC_READY.
+function(crackdown_use_pinned_sdk_source target)
+    # Patches 0158-0163 change public headers, so the patched include comes before the stock installed one.
+    target_include_directories(${target} BEFORE SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
+    target_include_directories(${target} SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/src" "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/tomlplusplus/include")
+    target_compile_definitions(${target} PRIVATE
+        CRACKDOWN_PATCH_DIR="${CRACKDOWN_PATCH_DIR}"
+        CRACKDOWN_SDK_SRC_DIR="${CRACKDOWN_SDK_SRC_DIR}"
+        CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}"
+        CRACKDOWN_GENERATED_DIR="${CRACKDOWN_REPO_ROOT}/generated"
+    )
 endfunction()
 
 file(GLOB _fragments CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/*.cmake")
@@ -39,98 +80,131 @@ endforeach()
 option(CRACKDOWN_BUILD_RUNTIME_TESTS "Build headless runtime-linked test targets" OFF)
 if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     list(APPEND CMAKE_PREFIX_PATH "${CRACKDOWN_SDK_DIR}")
-    find_package(rexglue REQUIRED)
+    find_package(rexglue 0.12.0 EXACT REQUIRED)
     add_custom_target(crackdown_runtime_tests)
     function(crackdown_add_headless_runtime_test name source)
         add_executable(${name} "${source}")
-        target_link_libraries(${name} PRIVATE rex::runtime)
+        target_link_libraries(${name} PRIVATE rex::sdk)
+        rexglue_configure_target(${name})
+        target_include_directories(${name} PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+        if(CRACKDOWN_SDK_SRC_READY)
+            crackdown_use_pinned_sdk_source(${name})
+        endif()
         target_compile_options(${name} PRIVATE -Wall -Wextra)
-        add_custom_command(TARGET ${name} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${name}>"
-            VERBATIM
-        )
         if(NOT WIN32)
             set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN")
         endif()
         add_dependencies(crackdown_runtime_tests ${name})
     endfunction()
-    crackdown_add_headless_runtime_test(crackdown_physical_heap_stress physical_heap_stress.cpp)
-    crackdown_add_headless_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
-    crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
-    crackdown_add_headless_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
-    target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
-    crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
-
-    include(../cmake/crackdown_launcher.cmake)
-    crackdown_add_headless_runtime_test(crackdown_bug_report_imgui_tests bug_report_imgui_tests.cpp)
-    target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp)
-    target_include_directories(crackdown_bug_report_imgui_tests PRIVATE "${CRACKDOWN_SRC_DIR}")
-    target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
-    target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
-
-    add_executable(crackdown_lote8_sdl_input_tests
-        lote8_sdl_input_tests.cpp
-        ../src/controller_db.cpp
+    # Project sources that Settings(), the log filter and the session log pull in; every settings-based target links them.
+    set(CRACKDOWN_SETTINGS_SOURCES
+        ../src/setting_access.cpp
+        ../src/settings.cpp
+        ../src/settings_file.cpp
+        ../src/cheats.cpp
+        ../src/mouse_look.cpp
+        ../src/graphics_adapters.cpp
+        ../src/platform.cpp
         ../src/privacy.cpp
-    )
-    target_include_directories(crackdown_lote8_sdl_input_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(crackdown_lote8_sdl_input_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
-    target_link_libraries(crackdown_lote8_sdl_input_tests PRIVATE rex::runtime)
-    target_compile_options(crackdown_lote8_sdl_input_tests PRIVATE -Wall -Wextra)
-    add_custom_command(TARGET crackdown_lote8_sdl_input_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown_lote8_sdl_input_tests>"
-        VERBATIM
-    )
-    if(NOT WIN32)
-        set_target_properties(crackdown_lote8_sdl_input_tests PROPERTIES BUILD_RPATH "$ORIGIN")
-    endif()
-    add_dependencies(crackdown_runtime_tests crackdown_lote8_sdl_input_tests)
-
-    add_executable(crackdown_lote11_runtime_tests
-        lote11_runtime_tests.cpp
-        ../src/launcher_achievements.cpp
-        ../src/launcher_achievements_loader.cpp
-    )
-    target_include_directories(crackdown_lote11_runtime_tests BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
-    target_include_directories(crackdown_lote11_runtime_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(crackdown_lote11_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
-    target_link_libraries(crackdown_lote11_runtime_tests PRIVATE rex::runtime)
-    target_compile_options(crackdown_lote11_runtime_tests PRIVATE -Wall -Wextra)
-    add_custom_command(TARGET crackdown_lote11_runtime_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown_lote11_runtime_tests>"
-        VERBATIM
-    )
-    if(NOT WIN32)
-        set_target_properties(crackdown_lote11_runtime_tests PROPERTIES BUILD_RPATH "$ORIGIN")
-    endif()
-    add_dependencies(crackdown_runtime_tests crackdown_lote11_runtime_tests)
-
-    add_executable(crackdown_active_log_tests active_log_tests.cpp ../src/active_log.cpp ../src/log_filter.cpp)
-    target_include_directories(crackdown_active_log_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(crackdown_active_log_tests PRIVATE rex::runtime)
-    target_compile_options(crackdown_active_log_tests PRIVATE -Wall -Wextra)
-    add_dependencies(crackdown_runtime_tests crackdown_active_log_tests)
-
-    add_executable(crackdown_log_filter_tests
-        log_filter_tests.cpp
         ../src/active_log.cpp
-        ../src/crash_dump.cpp
-        ../src/crash_report.cpp
-        ../src/diagnostics.cpp
-        ../src/lifecycle.cpp
         ../src/log_filter.cpp
         ../src/log_path.cpp
         ../src/log_retention.cpp
-        ../src/privacy.cpp
         ../src/session_log.cpp
         ../src/system_info.cpp
+        ../src/diagnostics.cpp
+        ../src/lifecycle.cpp
+        ../src/crash_dump.cpp
+        ../src/crash_report.cpp
     )
-    target_include_directories(crackdown_log_filter_tests PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(crackdown_log_filter_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
-    target_link_libraries(crackdown_log_filter_tests PRIVATE rex::runtime)
-    if(WIN32)
-        target_link_libraries(crackdown_log_filter_tests PRIVATE shell32 dbghelp)
+    # crackdown_add_runtime_exe(<name> <sources...>): an executable on the SDK runtime with the pinned patched headers.
+    function(crackdown_add_runtime_exe name)
+        add_executable(${name} ${ARGN})
+        target_link_libraries(${name} PRIVATE rex::sdk)
+        rexglue_configure_target(${name})
+        target_include_directories(${name} PRIVATE "${CRACKDOWN_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_compile_definitions(${name} PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
+        if(CRACKDOWN_SDK_SRC_READY)
+            crackdown_use_pinned_sdk_source(${name})
+        endif()
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+        if(NOT WIN32)
+            set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN")
+        endif()
+        add_dependencies(crackdown_runtime_tests ${name})
+    endfunction()
+    function(crackdown_link_settings_closure name)
+        target_link_libraries(${name} PRIVATE trg::launcher)
+        if(WIN32)
+            target_link_libraries(${name} PRIVATE shell32 dbghelp)
+        endif()
+    endfunction()
+
+    include(../cmake/crackdown_launcher.cmake)
+    crackdown_add_headless_runtime_test(crackdown_physical_heap_stress physical_heap_stress.cpp)
+
+    # Title and Settings() users: setting_access.cpp resolves the settings the runtime registers.
+    crackdown_add_headless_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
+    target_sources(crackdown_title_thread_shutdown_tests PRIVATE ../src/setting_access.cpp)
+    crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
+
+    # These two use rex::kernel::APU, XMADecoder, StateOf/TitleState and rex::xam::SocketObject, which the v0.12 shared
+    # libraries do not export (no REX_*_API). They only link against a SDK build that exports them.
+    option(CRACKDOWN_SDK_PRIVATE_EXPORTS "SDK build exports APU, XMADecoder, TitleState and SocketObject" OFF)
+    if(CRACKDOWN_SDK_PRIVATE_EXPORTS)
+        crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
+        target_sources(crackdown_lote1_runtime_tests PRIVATE ../src/setting_access.cpp)
+        crackdown_add_headless_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
+        target_sources(crackdown_lote3_audio_runtime_tests PRIVATE ../src/setting_access.cpp)
+    else()
+        message(STATUS "crackdown_lote1_runtime_tests and crackdown_lote3_audio_runtime_tests skipped: need CRACKDOWN_SDK_PRIVATE_EXPORTS (APU, XMADecoder, TitleState, SocketObject are not exported by ReXGlue ${CRACKDOWN_SDK_VERSION})")
     endif()
-    target_compile_options(crackdown_log_filter_tests PRIVATE -Wall -Wextra)
-    add_dependencies(crackdown_runtime_tests crackdown_log_filter_tests)
+
+    crackdown_add_headless_runtime_test(crackdown_bug_report_imgui_tests bug_report_imgui_tests.cpp)
+    target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp)
+    target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
+    target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
+
+    # The SDK hid sources are compiled in: rex::hid::InputSystem is not exported by rexhid.
+    if(CRACKDOWN_SDK_SRC_READY)
+        set(_hid "${CRACKDOWN_SDK_SRC_DIR}/src/hid")
+        crackdown_add_runtime_exe(crackdown_lote8_sdl_input_tests
+            lote8_sdl_input_tests.cpp
+            ../src/controller_db.cpp
+            ../src/privacy.cpp
+            ${_hid}/assignment.cpp
+            ${_hid}/binding.cpp
+            ${_hid}/idle_pad.cpp
+            ${_hid}/input_system.cpp
+            ${_hid}/key_capture.cpp
+            ${_hid}/keyboard_mouse_pad.cpp
+            ${_hid}/keystroke.cpp
+            ${_hid}/merge.cpp
+        )
+        target_compile_definitions(crackdown_lote8_sdl_input_tests PRIVATE REX_BUILDING_HID)
+    else()
+        message(STATUS "crackdown_lote8_sdl_input_tests skipped: it compiles the private SDK hid sources")
+    endif()
+
+    crackdown_add_runtime_exe(crackdown_lote11_runtime_tests
+        lote11_runtime_tests.cpp
+        ../src/launcher_achievements.cpp
+        ../src/launcher_achievements_loader.cpp
+        ../src/setting_access.cpp
+    )
+    target_compile_definitions(crackdown_lote11_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
+
+    crackdown_add_runtime_exe(crackdown_settings_migration_tests settings_migration_tests.cpp ../src/setting_access.cpp)
+
+    crackdown_add_runtime_exe(crackdown_active_log_tests active_log_tests.cpp ${CRACKDOWN_SETTINGS_SOURCES})
+    crackdown_link_settings_closure(crackdown_active_log_tests)
+
+    crackdown_add_runtime_exe(crackdown_log_filter_tests log_filter_tests.cpp ${CRACKDOWN_SETTINGS_SOURCES})
+    crackdown_link_settings_closure(crackdown_log_filter_tests)
+
+    crackdown_add_runtime_exe(crackdown_frame_rate_prelaunch_tests frame_rate_prelaunch_tests.cpp ../src/frame_rate.cpp ${CRACKDOWN_SETTINGS_SOURCES})
+    crackdown_link_settings_closure(crackdown_frame_rate_prelaunch_tests)
+    if(WIN32)
+        target_link_libraries(crackdown_frame_rate_prelaunch_tests PRIVATE dxgi shcore)
+    endif()
 endif()

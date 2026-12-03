@@ -13,19 +13,18 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/input/device_assignment.h>
-#include <rex/input/input.h>
-#include <rex/input/input_driver.h>
-#include <rex/input/input_system.h>
+#include <rex/hid/input_driver.h>
+#include <rex/hid/input_system.h>
+#include <rex/hid/pad.h>
+#include <rex/result.h>
+
+#include "hid/input_system.h"
 
 #include "controller_db.h"
 #include "input_activity.h"
 #include "test_isolation.h"
 
 namespace {
-
-using rex::X_RESULT;
-using rex::X_STATUS;
 
 int g_failures = 0;
 
@@ -40,89 +39,74 @@ void Expect(bool cond, const char* expr, int line) {
 #define EXPECT(expr) Expect(static_cast<bool>(expr), #expr, __LINE__)
 
 struct MockDevice {
-  rex::input::DeviceId id = rex::input::DeviceId::kInvalid;
+  rex::hid::PadDeviceID id = rex::hid::kInvalidPadDeviceID;
   std::string name;
   std::string guid;
-  bool synthetic = false;
   bool connected = true;
   bool supports_rumble = true;
-  rex::input::X_INPUT_STATE state{};
+  rex::hid::PadState state{};
   uint16_t last_left_motor = 0;
   uint16_t last_right_motor = 0;
   int rumble_calls = 0;
 };
 
-class MockInputDriver final : public rex::input::InputDriver {
+class MockInputDriver final : public rex::hid::IInputDriver {
  public:
-  MockInputDriver() : InputDriver(nullptr, 0) {}
+  std::string_view GetName() const override { return "mock"; }
+  rex::Result<void> Initialize(rex::IDriverContext&) override { return {}; }
+  void Shutdown() override {}
 
-  rex::X_STATUS Setup() override { return X_STATUS_SUCCESS; }
+  uint64_t GetDeviceRevision() const override { return revision; }
 
-  void EnumerateDevices(std::vector<rex::input::DeviceInfo>& out) override {
+  void EnumerateDevices(std::vector<rex::hid::PadDevice>& out) override {
     for (const auto& d : devices) {
       if (!d.connected) continue;
-      rex::input::DeviceInfo info;
+      rex::hid::PadDevice info;
       info.id = d.id;
       info.name = d.name;
-      info.guid = d.guid;
-      info.synthetic = d.synthetic;
       out.push_back(info);
     }
   }
 
-  rex::X_RESULT GetDeviceState(rex::input::DeviceId id, rex::input::X_INPUT_STATE* out_state) override {
+  rex::Result<rex::hid::PadState> GetDeviceState(rex::hid::PadDeviceID id) override {
     MockDevice* d = Find(id);
-    if (!d || !d->connected) return X_ERROR_DEVICE_NOT_CONNECTED;
-    if (out_state) {
-      *out_state = d->state;
-      if (!is_active()) {
-        std::memset(&out_state->gamepad, 0, sizeof(out_state->gamepad));
-      }
-    }
-    return X_ERROR_SUCCESS;
+    if (!d || !d->connected) return std::unexpected(NotConnected());
+    return d->state;
   }
 
-  rex::X_RESULT GetDeviceCapabilities(rex::input::DeviceId id, uint32_t,
-                                      rex::input::X_INPUT_CAPABILITIES* out_caps) override {
+  rex::Result<rex::hid::PadCapabilities> GetDeviceCapabilities(rex::hid::PadDeviceID id) override {
     MockDevice* d = Find(id);
-    if (!d || !d->connected) return X_ERROR_DEVICE_NOT_CONNECTED;
-    if (!out_caps) return X_ERROR_BAD_ARGUMENTS;
-    std::memset(out_caps, 0, sizeof(*out_caps));
-    out_caps->type = rex::input::XINPUT_DEVTYPE_GAMEPAD;
-    out_caps->sub_type = 1;
-    out_caps->gamepad.buttons = d->synthetic ? 0xFFFF : 0xF3FF;
-    out_caps->gamepad.thumb_lx = d->synthetic ? int16_t(0x7FFF) : int16_t(0xFFFFu);
-    return X_ERROR_SUCCESS;
+    if (!d || !d->connected) return std::unexpected(NotConnected());
+    return rex::hid::PadCapabilities{};
   }
 
-  rex::X_RESULT SetDeviceVibration(rex::input::DeviceId id, rex::input::X_INPUT_VIBRATION* vibration) override {
+  rex::Result<void> SetDeviceVibration(rex::hid::PadDeviceID id, const rex::hid::PadVibration& vibration) override {
     MockDevice* d = Find(id);
-    if (!d || !d->connected) return X_ERROR_DEVICE_NOT_CONNECTED;
-    if (!vibration) return X_ERROR_BAD_ARGUMENTS;
-    if (!d->supports_rumble) return X_ERROR_FUNCTION_FAILED;
-    const uint16_t left = is_active() ? static_cast<uint16_t>(vibration->left_motor_speed) : 0;
-    const uint16_t right = is_active() ? static_cast<uint16_t>(vibration->right_motor_speed) : 0;
-    if (d->rumble_calls == 0 || left != d->last_left_motor || right != d->last_right_motor) {
-      d->last_left_motor = left;
-      d->last_right_motor = right;
+    if (!d || !d->connected) return std::unexpected(NotConnected());
+    if (!d->supports_rumble) return std::unexpected(rex::Error(rex::ErrorCategory::kPlatform, "no rumble"));
+    if (d->rumble_calls == 0 || vibration.left_motor != d->last_left_motor ||
+        vibration.right_motor != d->last_right_motor) {
+      d->last_left_motor = vibration.left_motor;
+      d->last_right_motor = vibration.right_motor;
       ++d->rumble_calls;
     }
-    return X_ERROR_SUCCESS;
+    return {};
   }
 
-  rex::X_RESULT GetDeviceKeystroke(rex::input::DeviceId id, uint32_t, rex::input::X_INPUT_KEYSTROKE*) override {
-    MockDevice* d = Find(id);
-    return (d && d->connected) ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-
-  MockDevice* Find(rex::input::DeviceId id) {
+  MockDevice* Find(rex::hid::PadDeviceID id) {
     for (auto& d : devices) {
       if (d.id == id) return &d;
     }
     return nullptr;
   }
 
+  void Changed() { ++revision; }
+
   std::vector<MockDevice> devices;
+  uint64_t revision = 1;
+
+ private:
+  static rex::Error NotConnected() { return rex::Error(rex::ErrorCategory::kNotFound, "not connected"); }
 };
 
 void TestSdlGameControllerDbHeadless() {
@@ -193,92 +177,103 @@ void TestSdlGameControllerDbHeadless() {
 
 void TestInputSystemSharedAndSlotAssignmentHotplugRumbleFocus() {
   std::printf("[2] ReXGlue InputSystem shared/slot assignment, identical GUIDs, hotplug, rumble & focus\n");
-  rex::input::InputSystem input(nullptr);
-  auto driver_owned = std::make_unique<MockInputDriver>();
-  MockInputDriver* driver = driver_owned.get();
-  input.AddDriver(std::move(driver_owned));
+  using rex::hid::PadDeviceID;
+  rex::hid::InputSystem input;
+  MockInputDriver driver;
 
-  // Two identical-GUID physical controllers + 1 synthetic keyboard device.
   MockDevice pad1;
-  pad1.id = static_cast<rex::input::DeviceId>(1);
+  pad1.id = PadDeviceID{1};
   pad1.name = "Xbox Wireless Controller";
   pad1.guid = "030000005e040000120b000000000000";
-  pad1.state.gamepad.buttons = rex::input::X_INPUT_GAMEPAD_A;
+  pad1.state.buttons = rex::hid::kPadA;
 
   MockDevice pad2;
-  pad2.id = static_cast<rex::input::DeviceId>(2);
+  pad2.id = PadDeviceID{2};
   pad2.name = "Xbox Wireless Controller";
-  pad2.guid = "030000005e040000120b000000000000";  // identical GUID, different DeviceId
-  pad2.state.gamepad.buttons = rex::input::X_INPUT_GAMEPAD_B;
+  pad2.guid = "030000005e040000120b000000000000";  // identical GUID, different device id
+  pad2.state.buttons = rex::hid::kPadB;
 
-  MockDevice kb;
-  kb.id = static_cast<rex::input::DeviceId>(100);
-  kb.name = "Keyboard";
-  kb.guid = "mnk";
-  kb.synthetic = true;
-  kb.state.gamepad.buttons = rex::input::X_INPUT_GAMEPAD_X;
+  driver.devices = {pad1, pad2};
 
-  driver->devices = {pad1, pad2, kb};
+  rex::hid::IInputDriver* sources[] = {&driver};
+  EXPECT(input.GetSettings().shared_pads.Set(true).has_value());
+  EXPECT(input.Start(sources).has_value());
 
-  // Focus gating via SetActiveCallback.
-  std::atomic<bool> focused{true};
-  input.SetActiveCallback([&focused] { return focused.load(); });
+  // shared_pads: all pads feed user 0; users 1..3 and out-of-range users report no pad.
+  auto st = input.GetState(0);
+  EXPECT(st.has_value());
+  if (st) {
+    EXPECT((st->state.buttons & rex::hid::kPadA) != 0);
+    EXPECT((st->state.buttons & rex::hid::kPadB) != 0);
+  }
+  EXPECT(!input.GetState(1).has_value());
+  EXPECT(!input.GetState(4).has_value());
 
-  // Crackdown's SharedAssignment: all devices feed user 0; users 1..3 report not connected.
-  input.SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
+  // The SDK gates only the keyboard and mouse source on capture; physical pads keep flowing and the
+  // title-side GameReadsInput gate owns pad suppression.
+  input.SetInputCaptured(false);
+  st = input.GetState(0);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadA) != 0);
+  input.SetInputCaptured(true);
 
-  rex::input::X_INPUT_STATE st = {};
-  EXPECT(input.GetState(0, &st) == X_ERROR_SUCCESS);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_A) != 0);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_B) != 0);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_X) != 0);
-  EXPECT(input.GetState(1, &st) == X_ERROR_DEVICE_NOT_CONNECTED);
-  EXPECT(input.GetState(4, &st) == X_ERROR_DEVICE_NOT_CONNECTED);
+  // A UI block neutralizes the guest state without disconnecting.
+  input.AcquireUIBlock();
+  st = input.GetState(0);
+  EXPECT(st.has_value() && st->state.buttons == 0);
+  input.ReleaseUIBlock();
+  st = input.GetState(0);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadA) != 0);
 
-  // Focus loss zeroes guest state without disconnecting.
-  focused.store(false);
-  EXPECT(input.GetState(0, &st) == X_ERROR_SUCCESS);
-  EXPECT(static_cast<uint16_t>(st.gamepad.buttons) == 0);
-  focused.store(true);
-
-  // Rumble reaches physical pads, deduplicates identical requests, and stops on zero / focus loss.
-  rex::input::X_INPUT_VIBRATION vib = {};
-  vib.left_motor_speed = 32000;
-  vib.right_motor_speed = 16000;
-  EXPECT(input.SetState(0, &vib) == X_ERROR_SUCCESS);
-  EXPECT(driver->devices[0].last_left_motor == 32000 && driver->devices[0].last_right_motor == 16000);
-  EXPECT(driver->devices[1].last_left_motor == 32000 && driver->devices[1].last_right_motor == 16000);
-  const int calls_before = driver->devices[0].rumble_calls;
-  EXPECT(input.SetState(0, &vib) == X_ERROR_SUCCESS);
-  EXPECT(driver->devices[0].rumble_calls == calls_before);  // deduplicated
-
-  // Focus loss zeroes vibration.
-  focused.store(false);
-  EXPECT(input.SetState(0, &vib) == X_ERROR_SUCCESS);
-  EXPECT(driver->devices[0].last_left_motor == 0 && driver->devices[0].last_right_motor == 0);
-  focused.store(true);
+  // Rumble reaches every physical pad of the user and the vibration setting zeroes it.
+  rex::hid::PadVibration vib;
+  vib.left_motor = 32000;
+  vib.right_motor = 16000;
+  EXPECT(input.SetVibration(0, vib).has_value());
+  EXPECT(driver.devices[0].last_left_motor == 32000 && driver.devices[0].last_right_motor == 16000);
+  EXPECT(driver.devices[1].last_left_motor == 32000 && driver.devices[1].last_right_motor == 16000);
+  EXPECT(input.GetSettings().vibration.Set(false).has_value());
+  EXPECT(input.SetVibration(0, vib).has_value());
+  EXPECT(driver.devices[0].last_left_motor == 0 && driver.devices[0].last_right_motor == 0);
+  EXPECT(driver.devices[1].last_left_motor == 0 && driver.devices[1].last_right_motor == 0);
+  EXPECT(input.GetSettings().vibration.Set(true).has_value());
+  EXPECT(!input.SetVibration(1, vib).has_value());
 
   // Hotplug: disconnect pad 1 while pad 2 stays connected; pad 2 still drives user 0 without stuck pad 1 buttons.
-  driver->devices[0].connected = false;
-  EXPECT(input.GetState(0, &st) == X_ERROR_SUCCESS);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_A) == 0);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_B) != 0);
+  driver.devices[0].connected = false;
+  driver.Changed();
+  st = input.GetState(0);
+  EXPECT(st.has_value());
+  if (st) {
+    EXPECT((st->state.buttons & rex::hid::kPadA) == 0);
+    EXPECT((st->state.buttons & rex::hid::kPadB) != 0);
+  }
 
-  // SlotAssignment stability: pad 2 keeps slot 1 when pad 1 disconnects; reconnecting pad 3 reuses slot 0.
-  driver->devices[0].connected = true;
-  input.SetDeviceAssignment(std::make_unique<rex::input::SlotAssignment>());
-  EXPECT(input.GetState(0, &st) == X_ERROR_SUCCESS);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_A) != 0);
-  EXPECT(input.GetState(1, &st) == X_ERROR_SUCCESS);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_B) != 0);
+  // Slot assignment stability without shared_pads: pad 2 keeps user 1 when pad 1 disconnects, and the
+  // returning pad 1 reuses user 0.
+  input.Stop();
+  driver.devices[0].connected = true;
+  driver.Changed();
+  EXPECT(input.GetSettings().shared_pads.Set(false).has_value());
+  EXPECT(input.Start(sources).has_value());
+  st = input.GetState(0);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadA) != 0);
+  st = input.GetState(1);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadB) != 0);
 
-  driver->devices[0].connected = false;
-  EXPECT(input.GetState(1, &st) == X_ERROR_SUCCESS);
-  EXPECT((static_cast<uint16_t>(st.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_B) != 0);
+  driver.devices[0].connected = false;
+  driver.Changed();
+  st = input.GetState(1);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadB) != 0);
+  EXPECT(!input.GetState(0).has_value() || (input.GetState(0)->state.buttons & rex::hid::kPadA) == 0);
 
-  // Clean shutdown clears all devices safely.
-  input.Shutdown();
-  EXPECT(input.GetState(0, &st) == X_ERROR_DEVICE_NOT_CONNECTED);
+  driver.devices[0].connected = true;
+  driver.Changed();
+  st = input.GetState(0);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadA) != 0);
+
+  // Clean stop clears all devices safely.
+  input.Stop();
+  EXPECT(!input.GetState(0).has_value());
 }
 
 }  // namespace

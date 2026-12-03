@@ -10,8 +10,7 @@
 #include <cstdlib>
 #include <string>
 
-#include <rex/logging.h>
-#include <rex/ui/renderdoc_api.h>
+#include "gpu/xenos/host/renderdoc_api.h"
 
 namespace {
 
@@ -59,12 +58,10 @@ int ReexecWithLibraryPath(char** argv) {
 }  // namespace
 
 int main(int /*argc*/, char** argv) {
-  rex::InitLogging();
-
   if (!std::getenv(kChildMarker)) {
     // RenderDoc absent: nothing to find, nothing loaded.
     {
-      auto api = rex::ui::RenderDocAPI::CreateIfConnected();
+      auto api = rex::gpu::RenderDocAPI::CreateIfConnected();
       Check(api == nullptr, "absent: CreateIfConnected returns nullptr");
       Check(!IsLoaded(), "absent: nothing was loaded");
     }
@@ -85,7 +82,7 @@ int main(int /*argc*/, char** argv) {
 
   // Discoverable but not loaded: no API, and nothing gets loaded.
   {
-    auto api = rex::ui::RenderDocAPI::CreateIfConnected();
+    auto api = rex::gpu::RenderDocAPI::CreateIfConnected();
     Check(api == nullptr, "not loaded: CreateIfConnected returns nullptr");
     Check(!IsLoaded(), "not loaded: CreateIfConnected did not load the library");
   }
@@ -94,14 +91,14 @@ int main(int /*argc*/, char** argv) {
   void* attached = dlopen(kLibrary, RTLD_NOW);
   Check(attached != nullptr, "RenderDoc loaded intentionally");
   {
-    auto api = rex::ui::RenderDocAPI::CreateIfConnected();
-    Check(api != nullptr && api->api_1_0_0() != nullptr, "loaded: CreateIfConnected finds the API");
+    auto api = rex::gpu::RenderDocAPI::CreateIfConnected();
+    Check(api != nullptr && api->GetAPI100() != nullptr, "loaded: CreateIfConnected finds the API");
   }
   Check(IsLoaded(), "loaded: the library is still loaded after RenderDocAPI is released");
 
   // RenderDocAPI holds its own reference: the library outlives the intentional owner and goes with the last one.
   {
-    auto api = rex::ui::RenderDocAPI::CreateIfConnected();
+    auto api = rex::gpu::RenderDocAPI::CreateIfConnected();
     Check(api != nullptr, "loaded: CreateIfConnected finds the API again");
     if (attached) {
       dlclose(attached);

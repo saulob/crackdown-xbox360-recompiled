@@ -2,8 +2,8 @@
 
 #include <atomic>
 
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 // Codegen hook before the first column is shifted into a grid byte offset: r27 and r29 hold the first and last rows,
 // r11 and r10 the first and last columns, before any of them indexes the grid.

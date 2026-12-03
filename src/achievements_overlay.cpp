@@ -6,17 +6,19 @@
 
 #include <imgui.h>
 
-#include <rex/runtime.h>
-#include <rex/ui/immediate_drawer.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/ui/style.h>
+#include <rex/xam/achievement_manager.h>
 
 #include "achievements_overlay_rules.h"
 #include "controller_glyphs.h"
 #include "launcher_achievements.h"
+#include "window_host.h"
 
 namespace crackdown {
 namespace {
 
+constexpr float kIconSize = 40.0f;
 constexpr float kMinWidth = 420.0f;
 constexpr float kMaxWidth = 560.0f;
 constexpr float kMinHeight = 320.0f;
@@ -27,7 +29,29 @@ constexpr float kHintPadding = 6.0f;
 constexpr ImGuiWindowFlags kWindowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
 
-void DrawHeader(const rex::ui::AchievementsStyle& style, int unlocked_count, int total_count, int earned_gs,
+// The SDK's achievements style in ImGui types.
+struct RowStyle {
+  ImVec4 unlocked_title, unlocked_desc, locked_title, locked_desc, badge_gamerscore, row_unlocked_bg, header_text,
+      progress_bar, unlocked_icon_tint, locked_icon_tint;
+  ImVec2 window_padding, item_spacing;
+  float row_rounding = 4.0f;
+
+  explicit RowStyle(const rex::ui::AchievementsStyle& s)
+      : unlocked_title(rex::ui::ToImVec4(s.unlocked_title)),
+        unlocked_desc(rex::ui::ToImVec4(s.unlocked_desc)),
+        locked_title(rex::ui::ToImVec4(s.locked_title)),
+        locked_desc(rex::ui::ToImVec4(s.locked_desc)),
+        badge_gamerscore(rex::ui::ToImVec4(s.badge_gamerscore)),
+        row_unlocked_bg(rex::ui::ToImVec4(s.row_unlocked_bg)),
+        header_text(rex::ui::ToImVec4(s.header_text)),
+        progress_bar(rex::ui::ToImVec4(s.progress_bar)),
+        unlocked_icon_tint(rex::ui::ToImVec4(s.unlocked_icon_tint)),
+        locked_icon_tint(rex::ui::ToImVec4(s.locked_icon_tint)),
+        window_padding(s.window_padding.x, s.window_padding.y),
+        item_spacing(s.item_spacing.x, s.item_spacing.y) {}
+};
+
+void DrawHeader(const RowStyle& style, int unlocked_count, int total_count, int earned_gs,
                 int total_gs) {
   ImGui::PushStyleColor(ImGuiCol_Text, style.header_text);
   ImGui::Text("%d / %d unlocked", unlocked_count, total_count);
@@ -46,9 +70,9 @@ void DrawHeader(const rex::ui::AchievementsStyle& style, int unlocked_count, int
 }
 
 // Splits the draw list so the row band (channel 0) renders behind the text (channel 1).
-void DrawRow(const rex::ui::AchievementsStyle& style, rex::ui::ImmediateTexture* icon,
+void DrawRow(const RowStyle& style, UiTexture* icon,
              const AchievementEntry& entry, ImDrawList* draw_list) {
-  const rex::system::AchievementInfo& a = entry.info;
+  const rex::Achievement& a = entry.info;
   const bool unlocked = entry.unlocked;
   const std::string& description = AchievementDescription(entry);
   const float pad = 4.0f;
@@ -62,10 +86,10 @@ void DrawRow(const rex::ui::AchievementsStyle& style, rex::ui::ImmediateTexture*
 
   if (icon) {
     const ImVec4 tint = unlocked ? style.unlocked_icon_tint : style.locked_icon_tint;
-    ImGui::ImageWithBg(reinterpret_cast<ImTextureID>(icon), ImVec2(style.icon_size, style.icon_size), ImVec2(0, 0),
+    ImGui::ImageWithBg(icon->Ref(), ImVec2(kIconSize, kIconSize), ImVec2(0, 0),
                        ImVec2(1, 1), ImVec4(0, 0, 0, 0), tint);
   } else {
-    ImGui::Dummy(ImVec2(style.icon_size, style.icon_size));
+    ImGui::Dummy(ImVec2(kIconSize, kIconSize));
   }
   ImGui::SameLine();
 
@@ -99,7 +123,7 @@ void DrawRow(const rex::ui::AchievementsStyle& style, rex::ui::ImmediateTexture*
 }
 
 // A square X centered on the first header row.
-bool DrawCloseButton(const rex::ui::AchievementsStyle& style, float row_y) {
+bool DrawCloseButton(const RowStyle& style, float row_y) {
   constexpr float size = 22.0f;
   const float button_y = row_y + (ImGui::GetTextLineHeight() - size) * 0.5f - 2.0f;
   const ImVec2 restore = ImGui::GetCursorPos();
@@ -119,18 +143,25 @@ bool DrawCloseButton(const rex::ui::AchievementsStyle& style, float row_y) {
 
 }  // namespace
 
-AchievementsOverlay::AchievementsOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
-                                         rex::ui::ImmediateDrawer* immediate_drawer, rex::Runtime* runtime,
-                                         rex::system::AchievementManager* achievements, Controls controls)
-    : ImGuiDialog(imgui_drawer),
-      achievements_(achievements),
-      icon_cache_(immediate_drawer, runtime),
-      controls_(std::move(controls)) {}
+AchievementsOverlay::AchievementsOverlay(rex::ui::IUISystem& ui, rex::kernel::TitleRuntime& runtime, Controls controls)
+    : ui_(ui), runtime_(runtime), controls_(std::move(controls)) {
+  const auto xdbf = runtime_.GetTitleXDBF();
+  if (xdbf && xdbf->IsValid()) {
+    for (const rex::Achievement& a : runtime_.GetAchievementManager().ListAchievements()) {
+      icons_.AddFromXdbf(*xdbf, a.image_id);
+    }
+  }
+}
 
-void AchievementsOverlay::OnDraw(ImGuiIO& io) {
+AchievementsOverlay::~AchievementsOverlay() = default;
+
+bool AchievementsOverlay::Draw(ImGuiIO& io) {
+  GateUnfocusedMouse(io);
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) controls_.request_close();
 
-  const auto& style = imgui_drawer()->style().achievements;
+  const RowStyle style(ui_.GetStyle().achievements);
+  const ImVec2 window_padding = style.window_padding;
+  const ImVec2 item_spacing = style.item_spacing;
   const ImVec2 viewport = io.DisplaySize;
   ImGui::SetNextWindowPos(ImVec2(viewport.x * 0.5f, viewport.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(FitWindowExtent(viewport.x, kMinWidth, kMaxWidth),
@@ -138,14 +169,15 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
                            ImGuiCond_Always);
   ImGui::SetNextWindowBgAlpha(0.92f);
 
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, style.window_padding);
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.item_spacing);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, window_padding);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, item_spacing);
   if (ImGui::Begin("Achievements##overlay", nullptr, kWindowFlags)) {
-    const auto achievements = achievements_->ListAchievements();
+    rex::xam::IAchievementManager& manager = runtime_.GetAchievementManager();
+    const auto achievements = manager.ListAchievements();
     std::vector<AchievementEntry> entries;
     entries.reserve(achievements.size());
     for (const auto& a : achievements) {
-      entries.push_back({a, achievements_->IsUnlocked(a.id)});
+      entries.push_back({a, manager.IsUnlocked(a.id)});
     }
     const AchievementTotals totals = TotalAchievements(entries);
     const float header_row_y = ImGui::GetCursorPosY();
@@ -160,7 +192,7 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
     }
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     for (const auto& entry : entries) {
-      DrawRow(style, icon_cache_.GetIcon(entry.info), entry, draw_list);
+      DrawRow(style, icons_.GetIcon(entry.info), entry, draw_list);
     }
     ImGui::EndChild();
 
@@ -172,6 +204,7 @@ void AchievementsOverlay::OnDraw(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopStyleVar(2);
+  return true;
 }
 
 }  // namespace crackdown

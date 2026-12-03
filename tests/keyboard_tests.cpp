@@ -265,7 +265,7 @@ void TestSources() {
   CHECK(Has(settings, "#include \"keybinds.h\""));
   CHECK(Has(settings, "for (const KeyboardAction& action : kKeyboardActions)"));
   CHECK(Has(settings, "const std::vector<std::string> kGameSettingKeys"));
-  CHECK(Has(settings, "rex::cvar::SetFlagByName(key, key == \"mnk_sensitivity\""));
+  CHECK(Has(settings, "SetSettingText(key, key == \"mnk_sensitivity\" ? ClampedSensitivity(value) : value)"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Has(launcher, "ui.KeyBindRow(action.label, nullptr, shown)"));
@@ -331,7 +331,7 @@ void TestHotkeySeparation() {
 
 }  // namespace
 
-using rex::ui::VirtualKey;
+using rex::VirtualKey;
 
 VirtualKey ParseTestKey(std::string_view name) {
   static const std::map<std::string_view, VirtualKey> kKeys = {

@@ -28,6 +28,9 @@ add_compile_options("$<$<CONFIG:Release>:-fmacro-prefix-map=${CMAKE_CURRENT_SOUR
 
 include(cmake/rexglue_pregenerated.cmake)
 
+# ReXGlue v0.12 no longer installs toml++; the project keeps its own copy of the revision the SDK pins.
+include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus/include")
+
 include(cmake/crackdown_launcher.cmake)
 
 set(CRACKDOWN_SOURCES
@@ -64,6 +67,7 @@ set(CRACKDOWN_SOURCES
     src/frame_counter.cpp
     src/frame_pacing.cpp
     src/frame_rate.cpp
+    src/frame_rate_swap_hooks.cpp
     src/game_files.cpp
     src/glyph_overlay.cpp
     src/gpu_fence_wait.cpp
@@ -101,6 +105,7 @@ set(CRACKDOWN_SOURCES
     src/save_compat.cpp
     src/save_generation.cpp
     src/session_log.cpp
+    src/setting_access.cpp
     src/settings.cpp
     src/settings_file.cpp
     src/startup_selection.cpp
@@ -109,6 +114,7 @@ set(CRACKDOWN_SOURCES
     src/title_compat.cpp
     src/title_language.cpp
     src/title_update.cpp
+    src/ui_texture.cpp
     src/update_config.cpp
     src/updater/github_release.cpp
     src/updater/json.cpp
@@ -218,8 +224,14 @@ if(EXISTS "${_crackdown_stamp_file}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_crackdown_stamp_file}")
 endif()
 
-rexglue_setup_host_target(crackdown GPU_PLUGINS xenos)
-target_link_libraries(crackdown PRIVATE trg::launcher)
+# The SDK stages the runtime libraries and provider modules next to the program (rexglue_configure_target); Release
+# does not use the Tracy client.
+set(CRACKDOWN_SDK_STAGE_ARGS "")
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CRACKDOWN_SDK_STAGE_ARGS EXCLUDE TracyClient)
+endif()
+rexglue_setup_host_target(crackdown ${CRACKDOWN_SDK_STAGE_ARGS})
+target_link_libraries(crackdown PRIVATE trg::launcher SDL3::SDL3-shared crackdown::rexhid crackdown::rexui crackdown::rexfilesystem)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
@@ -230,29 +242,13 @@ target_compile_definitions(crackdown PRIVATE
 
 if(WIN32)
     target_link_libraries(crackdown PRIVATE shcore synchronization dxgi dbghelp)
-    # The SDK stages its DLLs only when the program links, so a rebuilt runtime or GPU plugin has to make it link
-    # again; the check and staging targets below and tools/build.ps1 also verify the staged copies.
-    foreach(_sdk_dll rexruntime rexruntimed rexruntimerd rexgpu-xenos rexgpu-xenosd rexgpu-xenosrd)
-        if(EXISTS "${CRACKDOWN_SDK_DIR}/bin/${_sdk_dll}.dll")
-            set_property(TARGET crackdown APPEND PROPERTY LINK_DEPENDS "${CRACKDOWN_SDK_DIR}/bin/${_sdk_dll}.dll")
-        endif()
-    endforeach()
 else()
     target_link_libraries(crackdown PRIVATE ${CMAKE_DL_LIBS})
-    # The SDK stages the runtime beside the program only on Windows and macOS; the RPATH is $ORIGIN.
-    add_custom_command(TARGET crackdown POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown>"
-        VERBATIM
-    )
-    foreach(_sdk_lib rexruntime rexruntimed rexruntimerd rexgpu-xenos rexgpu-xenosd rexgpu-xenosrd)
-        if(EXISTS "${CRACKDOWN_SDK_DIR}/lib/lib${_sdk_lib}.so")
-            set_property(TARGET crackdown APPEND PROPERTY LINK_DEPENDS "${CRACKDOWN_SDK_DIR}/lib/lib${_sdk_lib}.so")
-        endif()
-    endforeach()
 endif()
 
-# Every build checks that tools/rexglue holds the runtime and GPU plugin built from the patches, and that the
-# copies next to the program are those; tools/build.ps1 and tools/build.sh rebuild them when they are not.
+# Every build checks that tools/rexglue holds the runtime built from the patches of the active stack, and that the
+# copies the SDK staged next to the program are those; tools/build.ps1 and tools/build.sh rebuild the runtime when it is
+# not current. The SDK's staging relinks the program when a staged library changes.
 if(WIN32)
     # Windows PowerShell has a fixed path, unlike a Store pwsh; the module path a parent pwsh sets breaks it.
     find_program(CRACKDOWN_WINDOWS_POWERSHELL NAMES powershell REQUIRED)
@@ -269,8 +265,6 @@ endif()
 add_custom_target(crackdown_rexglue_check COMMAND ${CRACKDOWN_REXGLUE_CHECK} VERBATIM)
 add_dependencies(crackdown crackdown_rexglue_check)
 add_custom_target(crackdown_rexglue_staging ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE:rex::gpu-xenos>"
-        "$<TARGET_FILE_DIR:crackdown>"
     COMMAND ${CRACKDOWN_REXGLUE_CHECK} ${CRACKDOWN_REXGLUE_STAGED} "$<TARGET_FILE_DIR:crackdown>"
     VERBATIM
 )
@@ -369,16 +363,12 @@ add_custom_command(TARGET crackdown POST_BUILD
     VERBATIM
 )
 
-# Runtime-linked tests, not part of the default build. Each copies the runtime next to itself; tools/test.ps1 runs the
+# Runtime-linked tests, not part of the default build. Each gets the runtime next to itself; tools/test.ps1 runs the
 # pure-logic tests in tests/ without the runtime.
 function(crackdown_add_runtime_test name source)
     add_executable(${name} EXCLUDE_FROM_ALL "tests/${source}")
-    target_link_libraries(${name} PRIVATE rex::runtime)
+    crackdown_link_sdk_runtime(${name})
     target_compile_options(${name} PRIVATE -Wall -Wextra)
-    add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${name}>"
-        VERBATIM
-    )
     if(NOT WIN32)
         set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN")
     endif()
@@ -395,14 +385,10 @@ function(crackdown_add_logging_test name)
     add_executable(${name} EXCLUDE_FROM_ALL ${ARGN})
     target_include_directories(${name} PRIVATE src)
     target_compile_options(${name} PRIVATE -Wall -Wextra)
-    target_link_libraries(${name} PRIVATE rex::runtime)
+    crackdown_link_sdk_runtime(${name})
     if(WIN32)
         target_link_libraries(${name} PRIVATE shell32)
     endif()
-    add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${name}>"
-        VERBATIM
-    )
     if(NOT WIN32)
         set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN")
     endif()
@@ -429,7 +415,8 @@ crackdown_add_logging_test(crackdown_log_filter_tests
 target_compile_definitions(crackdown_log_filter_tests PRIVATE CRACKDOWN_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # RenderDoc detection test (Linux; the fake library goes into renderdoc/, out of reach of the runtime's RUNPATH).
-if(UNIX AND NOT APPLE)
+# v0.12.0 has no rex::renderdoc target, so the test needs its replacement before it can build.
+if(UNIX AND NOT APPLE AND TARGET rex::renderdoc)
     add_library(crackdown_fake_renderdoc SHARED EXCLUDE_FROM_ALL tests/fake_renderdoc.cpp)
     set_target_properties(crackdown_fake_renderdoc PROPERTIES OUTPUT_NAME renderdoc
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/renderdoc")
@@ -441,8 +428,4 @@ endif()
 # Writes the decrypted guest image of the supported XEX (the input of tools/make-app-icon.py and of the analysis
 # tools): cmake --build <dir> --target crackdown_dump_image
 add_executable(crackdown_dump_image EXCLUDE_FROM_ALL tools/dump_image/main.cpp)
-target_link_libraries(crackdown_dump_image PRIVATE rex::runtime)
-add_custom_command(TARGET crackdown_dump_image POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:crackdown_dump_image>"
-    VERBATIM
-)
+crackdown_link_sdk_runtime(crackdown_dump_image)

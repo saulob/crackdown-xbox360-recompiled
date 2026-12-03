@@ -16,7 +16,7 @@ return_on_true = true
 [[midasm_hook]]
 address = 0x82B2A274
 name = "crackdown_massive_server_count_guard"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 [[midasm_hook]]
@@ -88,7 +88,7 @@ after_instruction = true
 [[midasm_hook]]
 address = 0x8239E708
 name = "crackdown_projectile_probe_dt"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 [[midasm_hook]]

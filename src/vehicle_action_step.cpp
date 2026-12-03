@@ -5,8 +5,7 @@
 
 #include <bit>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_hooks.h"
 #include "guest_memory.h"

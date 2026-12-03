@@ -3,10 +3,10 @@
 #include <atomic>
 #include <cstdint>
 
-#include <rex/logging.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/logging/log_category.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/thread_state.h>
+#include <rex/ppc/recompiled_code.h>
 
 #include "crash_report.h"
 #include "guest_fault_format.h"
@@ -36,12 +36,12 @@ std::atomic<int> g_logged{0};
 // The generated function that starts closest below the host address.
 bool GuestFunctionAt(uintptr_t host, uint32_t& guest, uintptr_t& start) {
   bool found = false;
-  for (const PPCFuncMapping* m = SelectedGuest().image->func_mappings; m->guest != 0; ++m) {
+  for (const PPCFuncMapping* m = SelectedGuest().image->func_mappings; m->address != 0; ++m) {
     const uintptr_t candidate = reinterpret_cast<uintptr_t>(m->host);
     if (candidate <= host && host - candidate < kMaxFunctionSpan && (!found || candidate > start)) {
       found = true;
       start = candidate;
-      guest = uint32_t(m->guest);
+      guest = uint32_t(m->address);
     }
   }
   return found;
@@ -59,13 +59,13 @@ bool CaptureGuestCrashContext(uint64_t host_rip, uint64_t fault_address, CrashGu
   if (!out) {
     return false;
   }
-  const rex::runtime::ThreadState* thread = rex::runtime::ThreadState::Get();
-  if (!thread || !thread->context()) {
+  const rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get();
+  if (!thread || !thread->GetContext()) {
     return false;
   }
-  const ::PPCContext& ctx = *thread->context();
+  const ::PPCContext& ctx = *thread->GetContext();
   out->valid = true;
-  out->guest_thread_id = thread->thread_id();
+  out->guest_thread_id = thread->GetThreadID();
   uint32_t fn = 0;
   uintptr_t start = 0;
   if (GuestFunctionAt(static_cast<uintptr_t>(host_rip), fn, start)) {
@@ -127,14 +127,14 @@ LONG CALLBACK OnAccessViolation(EXCEPTION_POINTERS* info) {
   const bool located = GuestFunctionAt(rip, function, start);
   const char* kind = AccessViolationKind(record->ExceptionInformation[0]);
   const char* band = GuestAddressBand(guest_address);
-  if (const rex::runtime::ThreadState* thread = rex::runtime::ThreadState::Get(); thread && thread->context()) {
-    const ::PPCContext& ctx = *thread->context();
+  if (const rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get(); thread && thread->GetContext()) {
+    const ::PPCContext& ctx = *thread->GetContext();
     REXLOG_ERROR(
         "[GUEST_FAULT] Unhandled {} of guest 0x{:08X} ({}) rip=0x{:X} function=0x{:08X}{} thread=0x{:X} host_thread={} "
         "lr=0x{:08X} ctr=0x{:08X} cr=0x{:08X} xer=0x{:08X} r1=0x{:08X} "
         "r3=0x{:08X} r4=0x{:08X} r5=0x{:08X} r6=0x{:08X} r7=0x{:08X} r8=0x{:08X} r9=0x{:08X} r10=0x{:08X} "
         "r11=0x{:08X} r12=0x{:08X}",
-        kind, guest_address, band, rip, function, located ? "" : " (unknown)", thread->thread_id(),
+        kind, guest_address, band, rip, function, located ? "" : " (unknown)", thread->GetThreadID(),
         GetCurrentThreadId(), uint32_t(ctx.lr), ctx.ctr.u32, PackGuestCr(ctx), PackGuestXer(ctx),
         ctx.r1.u32, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32,
         ctx.r10.u32, ctx.r11.u32, ctx.r12.u32);

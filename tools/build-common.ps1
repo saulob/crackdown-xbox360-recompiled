@@ -166,17 +166,18 @@ $PatchNamePattern = '^(?<number>[0-9]{4})-[a-z0-9]+(-[a-z0-9]+)*(\.(?<platform>w
 # The patches in $PatchDir that apply on $Platform, in ordinal name order. The folder holds only baseline.env and
 # *.patch files.
 function Get-PlatformPatches([string]$PatchDir, [string]$Platform) {
+    $stack = Split-Path $PatchDir -Leaf
     $entries = @(Get-ChildItem -LiteralPath $PatchDir -Force)
     $unexpected = @($entries | Where-Object { $_.PSIsContainer -or ($_.Name -ne 'baseline.env' -and $_.Extension -ne '.patch') })
     if ($unexpected.Count) {
-        throw "patches\rexglue-sdk may hold only baseline.env and *.patch files: $(($unexpected | ForEach-Object { $_.Name }) -join ', ')"
+        throw "patches\$stack may hold only baseline.env and *.patch files: $(($unexpected | ForEach-Object { $_.Name }) -join ', ')"
     }
     $selected = @{}
     $numbers = @{}
     foreach ($file in @($entries | Where-Object { $_.Extension -eq '.patch' })) {
-        if ($file.Name -notmatch $PatchNamePattern) { throw "patches\rexglue-sdk\$($file.Name) is not named NNNN-name[.windows|.linux].patch" }
+        if ($file.Name -notmatch $PatchNamePattern) { throw "patches\$stack\$($file.Name) is not named NNNN-name[.windows|.linux].patch" }
         $number = $Matches['number']
-        if ($numbers.ContainsKey($number)) { throw "patches\rexglue-sdk\$($file.Name) and $($numbers[$number]) share the number $number" }
+        if ($numbers.ContainsKey($number)) { throw "patches\$stack\$($file.Name) and $($numbers[$number]) share the number $number" }
         $numbers[$number] = $file.Name
         if ($Matches['platform'] -and $Matches['platform'] -ne $Platform) { continue }
         $selected[$file.Name] = $file
@@ -184,6 +185,22 @@ function Get-PlatformPatches([string]$PatchDir, [string]$Platform) {
     $names = [string[]]@($selected.Keys)
     [Array]::Sort($names, [StringComparer]::Ordinal)
     return @($names | ForEach-Object { [pscustomobject]@{ Name = $_; Path = $selected[$_].FullName } })
+}
+
+# The one place that selects the active ReXGlue patch stack and, with it, its baseline.env. Rolling back to the
+# v0.10.0 stack means setting ACTIVE_SDK_STACK=rexglue-sdk in patches\rexglue-sdk-stack.env (docs\rexglue-migration-guide.md,
+# section 6). A tree without the file (a synthetic test tree) uses patches\rexglue-sdk.
+function Get-RexglueStackName([string]$Root) {
+    $selector = Join-Path $Root 'patches\rexglue-sdk-stack.env'
+    if (-not (Test-Path -LiteralPath $selector -PathType Leaf)) { return 'rexglue-sdk' }
+    $name = (Read-KeyValueFile $selector)['ACTIVE_SDK_STACK']
+    if ($name -notmatch '^rexglue-sdk(-v[0-9]+(\.[0-9]+)*)?$') {
+        throw 'patches\rexglue-sdk-stack.env must set ACTIVE_SDK_STACK to rexglue-sdk or rexglue-sdk-vX.Y'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root "patches\$name\baseline.env") -PathType Leaf)) {
+        throw "patches\$name\baseline.env (selected by patches\rexglue-sdk-stack.env) does not exist"
+    }
+    return $name
 }
 
 # KEY=VALUE lines in file order.
@@ -252,14 +269,25 @@ function Restore-BuildEnvironment($Saved) {
     foreach ($name in $Saved.Keys) { Set-Item -LiteralPath "Env:$name" -Value $Saved[$name] }
 }
 
+function Join-PathEntries([string[]]$Lists) {
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $kept = foreach ($entry in ($Lists -join ';') -split ';') {
+        if ($entry -and $seen.Add($entry.TrimEnd('\'))) { $entry }
+    }
+    return $kept -join ';'
+}
+
 function Import-BuildEnvironment($Toolchain) {
     # Keep MSYS2's gcc, cmake and ninja out of the build.
-    $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch '\\msys64\\' -and $_ -notmatch '^C:\\msys64' }) -join ';'
-    # VsDevCmd calls vswhere.exe by bare name; cmd does not resolve it from the current folder.
-    $env:PATH = "$env:PATH;$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer')"
+    $userPath = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch '\\msys64\\' -and $_ -notmatch '^C:\\msys64' }) -join ';'
+    # VsDevCmd prepends to PATH inside one cmd line, which cmd rejects ("The input line is too long") once PATH is long,
+    # and it calls vswhere.exe by bare name. It runs with a minimal PATH and the caller's entries are appended after it.
+    $system32 = Join-Path $env:SystemRoot 'System32'
+    $env:PATH = "$system32;$env:SystemRoot;$(Join-Path $system32 'Wbem');$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer')"
     foreach ($line in (cmd.exe /c "`"$($Toolchain.VsDevCmd)`" -arch=x64 -host_arch=x64 -no_logo >nul && set")) {
         if ($line -match '^([^=]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
     }
+    $env:PATH = Join-PathEntries @($env:PATH, $userPath)
     if (-not $env:VCToolsVersion) { throw 'VsDevCmd.bat did not set up the x64 environment' }
     $env:PATH = "$($Toolchain.LlvmBin);$(Split-Path $Toolchain.CMake);$(Split-Path $Toolchain.Ninja);$env:PATH"
     $env:CC = $Toolchain.Clang

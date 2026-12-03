@@ -8,15 +8,13 @@
 #include <string>
 #include <string_view>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "guest_hooks.h"
 #include "guest_image.h"
 #include "guest_layout.h"
-
-REXCVAR_DEFINE_BOOL(crackdown_skip_intro, false, "Crackdown", "Start directly at the title screen");
+#include "settings.h"
 
 namespace {
 
@@ -82,19 +80,19 @@ bool IsPreTitleMovie(uint8_t* base, uint32_t name_object) {
 }  // namespace
 
 void InstallSkipIntro() {
-  REXLOG_INFO("Skip intro: {}", REXCVAR_GET(crackdown_skip_intro) ? "on" : "off");
+  REXLOG_INFO("Skip intro: {}", crackdown::Settings().skip_intro.Get() ? "on" : "off");
 }
 
 // The engine logo movies: index 0 and 1.
 void crackdown::hooks::EngineMovie(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (REXCVAR_GET(crackdown_skip_intro) && ctx.r3.u32 <= 1) {
+  if (crackdown::Settings().skip_intro.Get() && ctx.r3.u32 <= 1) {
     return;
   }
   original(ctx, base);
 }
 
 void crackdown::hooks::PlayVideo(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!REXCVAR_GET(crackdown_skip_intro) || !IsPreTitleMovie(base, ctx.r4.u32)) {
+  if (!crackdown::Settings().skip_intro.Get() || !IsPreTitleMovie(base, ctx.r4.u32)) {
     original(ctx, base);
     return;
   }
@@ -121,7 +119,7 @@ void crackdown::hooks::PlayVideo(PPCContext& ctx, uint8_t* base, GuestFunction o
 
 // The sequence's per-frame callback; its timer completion advances the sequence one step.
 void crackdown::hooks::SequenceFrame(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!REXCVAR_GET(crackdown_skip_intro) || g_start_reached.load()) {
+  if (!crackdown::Settings().skip_intro.Get() || g_start_reached.load()) {
     original(ctx, base);
     return;
   }

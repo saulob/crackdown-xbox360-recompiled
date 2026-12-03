@@ -1,7 +1,7 @@
 #include "character_step_fixes.h"
 
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/ppc/call.h>
+#include <rex/ppc/context.h>
 
 #include "frame_pacing.h"
 #include "guest_layout.h"
@@ -10,7 +10,7 @@
 namespace {
 
 uint8_t* GuestBase() {
-  return rex::system::kernel_state()->memory()->virtual_membase();
+  return crackdown::guest::Membase();
 }
 
 }  // namespace
@@ -65,10 +65,10 @@ void crackdown_ragdoll_pose_dt(PPCRegister& dt, PPCRegister& character) {
 
 // Codegen hook before the impact ray of the projectile update: the float at r1+476, stored earlier and read only by the
 // ray, is the step's dt.
-void crackdown_projectile_probe_dt(PPCRegister& stack) {
+void crackdown_projectile_probe_dt(PPCContext& ctx) {
   constexpr uint32_t kProbeDtOffset = 476;
   uint8_t* base = GuestBase();
-  const uint32_t slot = stack.u32 + kProbeDtOffset;
+  const uint32_t slot = ctx.r1.u32 + rex::ppc::kRedZone + kProbeDtOffset;
   crackdown::guest::StoreFloat(base, slot,
                                crackdown::ScaleProjectileProbeDt(crackdown::guest::LoadFloat(base, slot),
                                                                  crackdown::OriginalStepsPerUpdate()));

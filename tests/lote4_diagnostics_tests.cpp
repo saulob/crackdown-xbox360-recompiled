@@ -81,16 +81,16 @@ void TestPowerPcRegisterSerialization() {
   ctx.cr0 = {};
 
   // Reconstruct known 32-bit pattern 0x8421F0A5 across CR0..CR7 via SDK set_raw().
-  ctx.cr0.set_raw(0x8u);
-  ctx.cr1.set_raw(0x4u);
-  ctx.cr2.set_raw(0x2u);
-  ctx.cr3.set_raw(0x1u);
-  ctx.cr4.set_raw(0xFu);
-  ctx.cr5.set_raw(0x0u);
-  ctx.cr6.set_raw(0xAu);
-  ctx.cr7.set_raw(0x5u);
-  CHECK(ctx.cr0.raw() == 0x8u);
-  CHECK(ctx.cr7.raw() == 0x5u);
+  ctx.cr0.SetRaw(0x8u);
+  ctx.cr1.SetRaw(0x4u);
+  ctx.cr2.SetRaw(0x2u);
+  ctx.cr3.SetRaw(0x1u);
+  ctx.cr4.SetRaw(0xFu);
+  ctx.cr5.SetRaw(0x0u);
+  ctx.cr6.SetRaw(0xAu);
+  ctx.cr7.SetRaw(0x5u);
+  CHECK(ctx.cr0.GetRaw() == 0x8u);
+  CHECK(ctx.cr7.GetRaw() == 0x5u);
   CHECK(crackdown::PackGuestCr(ctx) == 0x8421F0A5u);
 
   // Non-canonical truthy bytes normalize cleanly without leaking into adjacent bits.
@@ -98,14 +98,14 @@ void TestPowerPcRegisterSerialization() {
   CHECK(crackdown::PackCrField(ctx.cr0) == 0x8u);
 
   // All-ones pattern.
-  ctx.cr0.set_raw(0xFu);
-  ctx.cr1.set_raw(0xFu);
-  ctx.cr2.set_raw(0xFu);
-  ctx.cr3.set_raw(0xFu);
-  ctx.cr4.set_raw(0xFu);
-  ctx.cr5.set_raw(0xFu);
-  ctx.cr6.set_raw(0xFu);
-  ctx.cr7.set_raw(0xFu);
+  ctx.cr0.SetRaw(0xFu);
+  ctx.cr1.SetRaw(0xFu);
+  ctx.cr2.SetRaw(0xFu);
+  ctx.cr3.SetRaw(0xFu);
+  ctx.cr4.SetRaw(0xFu);
+  ctx.cr5.SetRaw(0xFu);
+  ctx.cr6.SetRaw(0xFu);
+  ctx.cr7.SetRaw(0xFu);
   CHECK(crackdown::PackGuestCr(ctx) == 0xFFFFFFFFu);
 
   // XER bits: SO=31, OV=30, CA=29.

@@ -141,17 +141,16 @@ if(EXISTS "${_trg_source_dir}/.git")
     endif()
 endif()
 
-# The launcher draws inside the runtime's own Dear ImGui frame, so it must use the ImGui compiled into rexruntime
+# The launcher draws inside the runtime's own Dear ImGui frame, so it must use the ImGui compiled into rexbase
 # (one context), never a downloaded copy.
 add_library(crackdown_imgui INTERFACE)
-target_link_libraries(crackdown_imgui INTERFACE rex::runtime)
+target_link_libraries(crackdown_imgui INTERFACE rex::sdk)
 set(TRG_LAUNCHER_IMGUI_TARGET crackdown_imgui CACHE STRING "" FORCE)
 set(TRG_LAUNCHER_STANDALONE OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_FETCH_DEPS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${_trg_patched_dir}" trg-launcher)
-# Written for C++17: in C++20 and later u8string() is a different type.
-set_target_properties(trg_launcher PROPERTIES CXX_STANDARD 17)
+set_target_properties(trg_launcher PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 # TRG defines this only for cl.exe; clang++ needs it too for the MSVC CRT.
 target_compile_definitions(trg_launcher PRIVATE _CRT_SECURE_NO_WARNINGS)
 get_directory_property(CRACKDOWN_TRG_VERSION DIRECTORY "${_trg_patched_dir}" DEFINITION PROJECT_VERSION)

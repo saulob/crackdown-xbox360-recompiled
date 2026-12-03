@@ -9,10 +9,8 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
@@ -158,7 +156,7 @@ void Install() {}
 // event-handler branch instead, then continue through the game's own enable call. In a session (pause menu) the
 // block already takes that branch and the main-menu state stays off.
 void crackdown_main_menu_quit_use_handler() {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   if (crackdown::main_menu_quit::InFrontend(base)) {
     crackdown::main_menu_quit::MarkMainMenuActive();
   } else {
@@ -169,7 +167,7 @@ void crackdown_main_menu_quit_use_handler() {
 void crackdown_main_menu_quit_handler_attached() {}
 
 void crackdown_main_menu_quit_enable(PPCRegister& enabled, PPCRegister& control, PPCRegister& self) {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const uint32_t quit = crackdown::guest::Load32(base, self.u32 + 0x10);
   if (crackdown::guest::Plausible(quit)) {
     control.u64 = quit;

@@ -59,7 +59,7 @@ function Stop-GuestCodeStale([string[]]$Reasons, [string]$Script = 'codegen.ps1'
 
 function Get-CrackdownOutputProblems {
     $problems = @()
-    foreach ($name in @('crackdown.exe', 'crackdown.toml') + (Get-RexglueStagedNames $Config)) {
+    foreach ($name in @('crackdown.exe', 'crackdown.toml') + (Get-RexglueStagedNames $Config $Layout)) {
         $path = Join-Path $BuildDir $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $problems += "missing: $path" }
     }

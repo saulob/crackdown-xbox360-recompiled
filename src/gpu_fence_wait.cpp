@@ -24,10 +24,11 @@
 #include <unistd.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
@@ -134,8 +135,8 @@ bool ResolveWaitWord(uint8_t* base, uint32_t device, uint32_t word_offset, WaitS
   if (!block || (block & 3)) {
     return false;
   }
-  rex::system::KernelState* kernel = rex::system::kernel_state();
-  rex::memory::Memory* memory = kernel ? kernel->memory() : nullptr;
+  const rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get();
+  const rex::kernel::GuestAddressSpace* memory = thread ? thread->GetAddressSpace() : nullptr;
   if (!memory) {
     return false;
   }

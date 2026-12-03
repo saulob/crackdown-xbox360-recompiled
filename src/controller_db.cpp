@@ -4,11 +4,11 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/string/text.h>
 
 #include "privacy.h"
+#include "setting_access.h"
 
 namespace crackdown {
 namespace {
@@ -34,12 +34,12 @@ std::optional<std::filesystem::path> ConfigureHidMappingsFile(const std::filesys
   const auto candidates = ResolveControllerDbCandidates(user_data_root, port_folder);
   const auto chosen = FindFirstExistingControllerDb(candidates);
   if (chosen) {
-    const std::string utf8 = rex::path_to_utf8(*chosen);
-    rex::cvar::SetFlagByName("hid_mappings_file", utf8);
+    const std::string utf8 = rex::string::PathToUTF8(*chosen);
+    SetSettingText("hid_mappings_file", utf8);
     REXLOG_INFO("Controller database: using {}", RedactSensitivePath(utf8));
     return chosen;
   }
-  rex::cvar::SetFlagByName("hid_mappings_file", "");
+  SetSettingText("hid_mappings_file", "");
   return std::nullopt;
 }
 
@@ -53,7 +53,7 @@ ControllerDbLoadResult LoadUserControllerDatabaseIntoSdl(const std::filesystem::
   }
   result.attempted = true;
   result.path = *chosen;
-  const std::string utf8 = rex::path_to_utf8(*chosen);
+  const std::string utf8 = rex::string::PathToUTF8(*chosen);
   const int added = SDL_AddGamepadMappingsFromFile(utf8.c_str());
   if (added < 0) {
     result.succeeded = false;

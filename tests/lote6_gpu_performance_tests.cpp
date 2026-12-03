@@ -1,5 +1,5 @@
 // Lote 6 GPU performance and D3D12 optimization regression tests + headless microbenchmarks.
-// Exercises production rex/math.h inline bit_scan_forward, mirrors and validates Lote 6 state
+// Exercises production rex/bit.h inline bit_scan_forward, mirrors and validates Lote 6 state
 // machines (index buffer view memo, per-draw vertex buffer residency, streamed dynamic pages,
 // unchanged constant writes, contiguous float constant runs, wrap-split stencil tile bits,
 // bulk register writes, draw state memo) and verifies Lote 6 SDK patches (0133-0142).
@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include <rex/math.h>
+#include <rex/bit.h>
 
 #include "check.h"
 
@@ -544,36 +544,34 @@ void TestLote6PatchesAndDefaults() {
   const std::string p142 = ReadPatch("0142-gpu-plugin-thinlto.linux.patch");
 
   CHECK(Has(p133, "current_index_buffer_view_") && Has(p133, "start_index = guest_index_base >> index_size_log2"));
-  CHECK(Has(p134, "uint64_t vertex_buffers_resident[2] = {};") && !Has(p134, "vfetch_request_size = 0"));
-  CHECK(Has(p135, "REXCVAR_DEFINE_BOOL(gpu_stream_dynamic_pages, false,") &&
-        Has(p135, "REXCVAR_DEFINE_BOOL(gpu_stream_skip_unchanged, true,"));
-  CHECK(Has(p136, "CopyPagesForUpload") && Has(p136, "OnGuestFrameEnd()"));
-  CHECK(Has(p137, "uint64_t vertex_buffers_resident[2] = {};"));
-  CHECK(Has(p138, "CopyPagesForUpload") && Has(p138, "OnGuestFrameEnd()"));
+  CHECK(Has(p134, "u64 vertex_buffers_resident[2] = {};") && !Has(p134, "vfetch_request_size = 0"));
+  CHECK(Has(p135, "REX_SETTING(bool, gpu_stream_dynamic_pages, false,") &&
+        Has(p135, "REX_SETTING(bool, gpu_stream_skip_unchanged, true,"));
+  CHECK(Has(p136, "CopyPagesForUpload") && Has(p136, "OnGuestFrameEnd("));
+  CHECK(Has(p137, "u64 vertex_buffers_resident[2] = {};"));
+  CHECK(Has(p138, "CopyPagesForUpload") && Has(p138, "OnGuestFrameEnd("));
   CHECK(Has(p139, "gpu_skip_unchanged_constant_writes") && Has(p139, "StoreSwappedRegisters"));
   CHECK(Has(p140, "CopyUsedFloatConstants"));
   CHECK(Has(p141, "current_index_buffer_") && Has(p141, "first_index"));
   CHECK(Has(p142, "-flto=thin"));
 
-  // Verify patched Windows SDK source tree actually has Lote 6 + preserved Lote 2/earlier defaults.
-  const std::string d3d12_cp = ReadSdkFile("src/graphics/d3d12/command_processor.cpp");
-  const std::string shared_mem = ReadSdkFile("src/graphics/shared_memory.cpp");
-  const std::string cp = ReadSdkFile("src/graphics/command_processor.cpp");
-  const std::string rt_cache = ReadSdkFile("src/graphics/pipeline/render_target/cache.cpp");
-  const std::string draw_ext = ReadSdkFile("src/graphics/util/draw_extent_estimator.cpp");
+  // The pinned patched Windows SDK source keeps the Lote 6 state and the earlier defaults.
+  const std::string d3d12_cp = ReadSdkFile("src/gpu/xenos/d3d12/command_processor.cpp");
+  const std::string xenos_settings = ReadSdkFile("src/gpu/xenos/xenos_settings.h");
+  const std::string d3d12_settings = ReadSdkFile("src/gpu/xenos/host/d3d12/d3d12_settings.h");
 
   CHECK(Has(d3d12_cp, "current_index_buffer_view_ = index_buffer_view;"));
-  CHECK(Has(d3d12_cp, "uint64_t vertex_buffers_resident[2] = {};"));
+  CHECK(Has(d3d12_cp, "u64 vertex_buffers_resident[2] = {};"));
   // Lote 2 size-0 kInvalidVertex 4 KiB backing preserved alongside allow_streamed=true!
   CHECK(Has(d3d12_cp, "vfetch_request_size = 4096;") &&
-        Has(d3d12_cp, "shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size, true)"));
-  CHECK(Has(d3d12_cp, "REXCVAR_DEFINE_BOOL(gpu_skip_unchanged_constant_writes, true,"));
-  CHECK(Has(d3d12_cp, "REXCVAR_DEFINE_BOOL(d3d12_async_submission, true,"));
-  CHECK(Has(shared_mem, "REXCVAR_DEFINE_BOOL(gpu_stream_dynamic_pages, false,"));
-  CHECK(Has(shared_mem, "REXCVAR_DEFINE_BOOL(gpu_stream_skip_unchanged, true,"));
-  CHECK(Has(cp, "REXCVAR_DEFINE_BOOL(clear_memory_page_state, false,"));
-  CHECK(Has(rt_cache, "REXCVAR_DEFINE_BOOL(gpu_draw_state_memo, true,"));
-  CHECK(Has(draw_ext, "REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu, true,"));
+        Has(d3d12_cp, "shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_skip_unchanged_constant_writes, true,"));
+  CHECK(Has(d3d12_settings, "REX_SETTING(bool, async_submission, true,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_stream_dynamic_pages, false,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_stream_skip_unchanged, true,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, clear_memory_page_state, false,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_draw_state_memo, true,"));
+  CHECK(Has(xenos_settings, "REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu, true,"));
 
   // Verify Lote 5 codegen stamps were not modified (preserved patched-8cb689bb06cc).
   const std::string base_stamp =

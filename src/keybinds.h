@@ -5,7 +5,7 @@
 #include <string_view>
 
 #include <imgui.h>
-#include <rex/ui/virtual_key.h>
+#include <rex/input_keys.h>
 
 #include "trg/settings.h"
 
@@ -334,7 +334,7 @@ struct KeyModifiers {
 
 // The MnK driver's rule: a token fires only when its modifier prefixes equal the held modifiers exactly.
 template <typename Parse>
-bool BindingHasKey(std::string_view binding, rex::ui::VirtualKey key, KeyModifiers held, Parse parse) {
+bool BindingHasKey(std::string_view binding, rex::VirtualKey key, KeyModifiers held, Parse parse) {
   while (!binding.empty()) {
     const size_t comma = binding.find(',');
     std::string_view token = keybind_detail::Trim(binding.substr(0, comma));
@@ -363,8 +363,8 @@ bool BindingHasKey(std::string_view binding, rex::ui::VirtualKey key, KeyModifie
 
 // Escape, or a key bound to the pad's Start or Back: the player is heading for a menu, not playing.
 template <typename Value, typename Parse>
-bool IsMenuIntentKey(rex::ui::VirtualKey key, KeyModifiers held, Value binding_of, Parse parse) {
-  return key == rex::ui::VirtualKey::kEscape || BindingHasKey(binding_of("keybind_start"), key, held, parse) ||
+bool IsMenuIntentKey(rex::VirtualKey key, KeyModifiers held, Value binding_of, Parse parse) {
+  return key == rex::VirtualKey::kEscape || BindingHasKey(binding_of("keybind_start"), key, held, parse) ||
          BindingHasKey(binding_of("keybind_back"), key, held, parse);
 }
 

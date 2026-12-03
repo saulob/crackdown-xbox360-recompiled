@@ -307,7 +307,9 @@ function Test-PatchSeriesApplication(
     [object[]]$Patches,
     [string]$Platform,
     [string]$TempRoot,
-    [string]$RepoRoot
+    [string]$RepoRoot,
+    [switch]$Strict,
+    [scriptblock]$Verify = $null
 ) {
     $result = [pscustomobject]@{ Code = 0; Applied = 0; Total = $Patches.Count; Detail = '' }
     if (-not (Test-Path -LiteralPath (Join-Path $SourceRepo '.git'))) {
@@ -315,7 +317,12 @@ function Test-PatchSeriesApplication(
         $result.Detail = "BLOCKED: SDK source repository missing at '$SourceRepo'; cannot verify sequential $Platform patch application"
         return $result
     }
-    $head = "$(& git -C $SourceRepo rev-parse HEAD 2>&1)".Trim()
+    $sourceArgs = @('-C', $SourceRepo)
+    if ($Strict) {
+        $gitDir = (Resolve-Path -LiteralPath (Join-Path $SourceRepo '.git')).ProviderPath
+        $sourceArgs = @("--git-dir=$gitDir")
+    }
+    $head = "$(& git @sourceArgs rev-parse HEAD 2>&1)".Trim()
     if ($LASTEXITCODE -ne 0) {
         $result.Code = 1
         $result.Detail = "FAIL: git rev-parse HEAD failed in '$SourceRepo': $head"
@@ -330,12 +337,14 @@ function Test-PatchSeriesApplication(
     $stageId = "crackdown-patch-check-$Platform-$PID-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     $stageDir = Assert-SafeIsolatedPath (Join-Path $TempRoot $stageId) $TempRoot $RepoRoot
     $tarFile = Assert-SafeIsolatedPath (Join-Path $TempRoot "$stageId.tar") $TempRoot $RepoRoot
-    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    New-Item -ItemType Directory -Path $stageDir | Out-Null
+    $applyArgs = @('-C', $stageDir, 'apply')
+    if ($Strict) { $applyArgs += '--whitespace=error' }
     $oldCeiling = $env:GIT_CEILING_DIRECTORIES
     $oldEap = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $archiveOut = & git -C $SourceRepo archive --format=tar --output $tarFile $head 2>&1
+        $archiveOut = & git @sourceArgs archive --format=tar --output $tarFile $head 2>&1
         if ($LASTEXITCODE -ne 0) {
             $result.Code = 1
             $result.Detail = "FAIL: git archive failed for $Platform staging: $($archiveOut -join ' ')"
@@ -349,13 +358,13 @@ function Test-PatchSeriesApplication(
         }
         $env:GIT_CEILING_DIRECTORIES = (Resolve-Path -LiteralPath $TempRoot).Path
         foreach ($p in $Patches) {
-            $checkOut = & git -C $stageDir apply --check $p.Path 2>&1
+            $checkOut = & git @applyArgs --check $p.Path 2>&1
             if ($LASTEXITCODE -ne 0) {
                 $result.Code = 1
                 $result.Detail = "FAIL: $Platform patch $($p.Name) failed git apply --check after $($result.Applied)/$($Patches.Count): $($checkOut -join ' ')"
                 return $result
             }
-            $applyOut = & git -C $stageDir apply $p.Path 2>&1
+            $applyOut = & git @applyArgs $p.Path 2>&1
             if ($LASTEXITCODE -ne 0) {
                 $result.Code = 1
                 $result.Detail = "FAIL: $Platform patch $($p.Name) failed git apply: $($applyOut -join ' ')"
@@ -364,24 +373,49 @@ function Test-PatchSeriesApplication(
             $result.Applied++
         }
         $result.Detail = "Sequential $Platform patch application: $($result.Applied)/$($Patches.Count) patches applied cleanly"
+        if ($Verify) {
+            $ErrorActionPreference = 'Stop'
+            & $Verify $stageDir $Platform
+        }
         return $result
     } finally {
         $ErrorActionPreference = $oldEap
         $env:GIT_CEILING_DIRECTORIES = $oldCeiling
         if (Test-Path -LiteralPath $tarFile) {
             $safeTar = Assert-SafeIsolatedPath $tarFile $TempRoot $RepoRoot
-            Remove-Item -LiteralPath $safeTar -Force -ErrorAction SilentlyContinue
+            if ($Strict) {
+                Remove-Item -LiteralPath $safeTar -Force -ErrorAction Stop
+            } else {
+                Remove-Item -LiteralPath $safeTar -Force -ErrorAction SilentlyContinue
+            }
         }
         if (Test-Path -LiteralPath $stageDir) {
             $safeDir = Assert-SafeIsolatedPath $stageDir $TempRoot $RepoRoot
-            Remove-Item -LiteralPath $safeDir -Recurse -Force -ErrorAction SilentlyContinue
+            if ($Strict) {
+                $pending = [Collections.Generic.Stack[string]]::new()
+                $pending.Push($safeDir)
+                while ($pending.Count) {
+                    foreach ($entry in (Get-ChildItem -LiteralPath $pending.Pop() -Force)) {
+                        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                            $entry.Name -in '.git', '.claude') {
+                            throw "Unexpected protected entry in patch test workspace: $($entry.FullName)"
+                        }
+                        if ($entry.PSIsContainer) { $pending.Push($entry.FullName) }
+                    }
+                }
+            }
+            if ($Strict) {
+                Remove-Item -LiteralPath $safeDir -Recurse -Force -ErrorAction Stop
+            } else {
+                Remove-Item -LiteralPath $safeDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }
 
 function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Release') {
     $lines = New-Object System.Collections.Generic.List[string]
-    $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk'
+    $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk'  # the v0.10.0 rollback stack, whatever the selector says
     $requiredCommon = @(
         '0105-self-suspend-guest-wait.patch',
         '0106-guest-spinlock-title-termination.patch',
@@ -442,7 +476,7 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
             if ($linNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Linux patch $name") }
             if ($winNames -contains $name) { $failures++; $lines.Add("FAIL: Linux-only patch leaked into Windows series: $name") }
         }
-        $layout = Get-RexglueLayout $RepoRoot $RuntimeConfig
+        $layout = Get-RexglueLayout $RepoRoot $RuntimeConfig 'rexglue-sdk'
         $checks++
         if ($layout.Baseline['SDK_VERSION'] -ne '0.10.0' -or $layout.Baseline['SDK_TAG'] -ne 'v0.10.0') {
             $failures++
@@ -487,20 +521,158 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
     return [pscustomobject]@{ Code = $(if ($failures -gt 0) { 1 } else { 0 }); Skip = ''; Lines = $lines.ToArray(); Hidden = @(); Shown = $lines.ToArray() }
 }
 
+function Test-RexglueV012Candidate([string]$RepoRoot, [string]$SourceRepo) {
+    $lines = [Collections.Generic.List[string]]::new()
+    $code = 0
+    if (-not $SourceRepo) {
+        $code = 78
+        $lines.Add('Set CRACKDOWN_REXGLUE_V012_SOURCE to the pinned upstream checkout to replay the candidate.')
+    } else {
+        $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk-v0.12'
+        $baseline = '80d48f47ea2e68a5edcc8aec8ba758d8de07fefe'
+        foreach ($platform in 'windows', 'linux') {
+            try {
+                $patches = @(Get-PlatformPatches $patchDir $platform)
+                $touched = @{}
+                foreach ($patch in $patches) {
+                    foreach ($diff in (Select-String -LiteralPath $patch.Path -Pattern '^diff --git a/\S+ b/(\S+)$')) {
+                        $path = $diff.Matches[0].Groups[1].Value
+                        if (-not $touched.ContainsKey($path)) { $touched[$path] = 0 }
+                        $touched[$path]++
+                    }
+                }
+                $overlaps = @($touched.Values | Where-Object { $_ -gt 1 }).Count
+                $lines.Add("$platform candidate has $overlaps source files touched by multiple patches")
+                $ledger = Read-RexgluePatchLedger (Join-Path $RepoRoot 'docs\rexglue-v0.12-migration-ledger.md')
+                $verify = {
+                    param($Tree, $Platform)
+                    $inventory = [IO.File]::ReadAllText((Join-Path $Tree 'cmake/rexglue_export_targets.cmake'))
+                    $sdk = [IO.File]::ReadAllText((Join-Path $Tree 'cmake/rexglue_sdk.cmake'))
+                    foreach ($target in 'rexbase', 'rexppc', 'rexkernel', 'rexapp', 'rexfilesystem',
+                        'rexapu', 'rexhid', 'rexui', 'rexgpu', 'rexgpu-xenos-vulkan') {
+                        if ($inventory -notmatch "\b$target\b") { throw "Missing SDK target $target" }
+                    }
+                    if (-not $sdk.Contains('add_library(rex::sdk ALIAS rexsdk)')) {
+                        throw 'Missing SDK interface export'
+                    }
+                    $config = [IO.File]::ReadAllText((Join-Path $Tree 'src/codegen/config.h'))
+                    foreach ($opcode in 'vmaddfp', 'vnmsubfp', 'vmsum3fp128', 'vmsum4fp128', 'vrsqrtefp') {
+                        if (-not $config.Contains("VectorMath $opcode = VectorMath::kExact;")) {
+                            throw "Missing exact codegen default for $opcode"
+                        }
+                    }
+                    $builders = Join-Path $Tree 'src/codegen/builder'
+                    $vector = [IO.File]::ReadAllText((Join-Path $builders 'vector.cpp'))
+                    $logical = [IO.File]::ReadAllText((Join-Path $builders 'logical.cpp'))
+                    $floatingPoint = [IO.File]::ReadAllText((Join-Path $builders 'floating_point.cpp'))
+                    if ($vector -notmatch '(?s)Build<PPC_INST_VCMPBFP>.+?simde_mm_andnot_ps\(simde_mm_cmple_ps.+?simde_mm_andnot_ps\(simde_mm_cmpge_ps.+?\.lt = 0;') {
+                        throw 'Upstream VCMPBFP bounds or record form changed'
+                    }
+                    if (-not $logical.Contains('{}.u8 & 0x40) {}.ca = {}.s64 < 0;') -or
+                        -not $logical.Contains('{}.u8 & 0x20) {}.ca = {}.s32 < 0;')) {
+                        throw 'Upstream SRAD or SRAW shift-all carry changed'
+                    }
+                    if ([regex]::Matches($floatingPoint, [regex]::Escape('>= 0x1p63) ? LLONG_MAX')).Count -ne 2) {
+                        throw 'Upstream FCTID or FCTIDZ saturation changed'
+                    }
+                    $memory = [IO.File]::ReadAllText((Join-Path $Tree 'src/kernel/memory.cpp'))
+                    if ($memory -notmatch '(?s)bool PhysicalHeap::Release\(.+?BaseHeap::ReleaseLocked\(base_address, nullptr\).+?parent_heap_->ReleaseLocked\(parent_base_address, out_region_size\)') {
+                        throw 'Physical release order changed'
+                    }
+                    if ($memory -notmatch '(?s)if \(is_write && is_physical &&\s+static_cast<PhysicalHeap\*>\(heap\)->TriggerCallbacksLocked.+?ReapplyHostPageAccess\(host_address, is_write\)') {
+                        throw 'Physical write fault dispatch order changed'
+                    }
+                    # Data-driven checks against the ledger: every cited file exists in the final tree, every
+                    # legacy setting alias is registered and points at a declared setting.
+                    foreach ($decision in $ledger.Decisions) {
+                        # The closure cannot see the script functions, so the platform comes from the name here.
+                        $decisionPlatform = if ($decision.Name -match '\.(windows|linux)\.patch$') { $Matches[1] } else { 'shared' }
+                        if ($decisionPlatform -ne 'shared' -and $decisionPlatform -ne $Platform) { continue }
+                        foreach ($cited in $decision.Paths) {
+                            if (-not (Test-Path -LiteralPath (Join-Path $Tree $cited) -PathType Leaf)) {
+                                throw "$($decision.Name) ($($decision.Status)) cites $cited, which is not in the $Platform final tree"
+                            }
+                        }
+                    }
+                    $aliasFile = [IO.File]::ReadAllText((Join-Path $Tree 'src/base/settings/aliases.cpp'))
+                    $declared = $null
+                    foreach ($alias in $ledger.Aliases) {
+                        $scope = if ($alias.Source -match '^(shared|windows|linux)\b') { $Matches[1] } else { 'shared' }
+                        if ($scope -ne 'shared' -and $scope -ne $Platform) { continue }
+                        $pair = '\{"' + [regex]::Escape($alias.Legacy) + '",\s*"' + [regex]::Escape($alias.Key) + '"\}'
+                        if ($aliasFile -notmatch $pair) { throw "Missing setting alias $($alias.Legacy) -> $($alias.Key) in the $Platform final tree" }
+                        if ($null -eq $declared) {
+                            $declared = [Collections.Generic.List[string]]::new()
+                            foreach ($file in (Get-ChildItem -LiteralPath $Tree -Recurse -File -Include '*.h', '*.cpp' |
+                                    Where-Object { $_.FullName -notmatch '[\\/]thirdparty[\\/]' })) {
+                                $declared.Add([IO.File]::ReadAllText($file.FullName))
+                            }
+                        }
+                        $member = $alias.Key.Substring($alias.Key.LastIndexOf('.') + 1)
+                        $found = $false
+                        foreach ($text in $declared) {
+                            if ($text -match ('REX_SETTING\([^,]+,\s*' + [regex]::Escape($member) + '\s*,')) { $found = $true; break }
+                        }
+                        if (-not $found) { throw "The alias $($alias.Legacy) points at $($alias.Key), but no setting named $member is declared in the $Platform final tree" }
+                    }
+                    # Behavior the candidate series adds on top of the pinned tree.
+                    $sharedMemory = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/shared_memory.cpp'))
+                    if ($sharedMemory -notmatch '(?s)bool SharedMemory::RequestRange\(.+?AreRangesValidLockFree') {
+                        throw 'Shared memory RequestRange lost its lock free validity fast path'
+                    }
+                    if ($sharedMemory -notmatch 'GetInvalidationExpandPages\(\)' -or $sharedMemory -notmatch 'std::bit_floor') {
+                        throw 'Shared memory invalidation lost the aligned expansion'
+                    }
+                    $vmx = [IO.File]::ReadAllText((Join-Path $Tree 'include/rex/ppc/vmx.h'))
+                    if (-not $vmx.Contains('0x47FFE000')) { throw 'vpkd3d128 lost the Xenos float16 clamp threshold' }
+                    if ($Platform -eq 'windows') {
+                        $d3d12 = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/d3d12/command_processor.cpp'))
+                        if ($d3d12 -notmatch '(?s)bool D3D12CommandProcessor::BeginGuestOcclusionQuery\(\).+?pending_occlusion_queries_\.front\(\)\.host_index == host_index.+?CheckSubmissionFence') {
+                            throw 'D3D12 occlusion query index reuse no longer awaits the pending result'
+                        }
+                        if ($d3d12 -match 'vertex_buffers_in_sync_') { throw 'D3D12 draws use the cross draw vertex buffer residency cache again' }
+                    } else {
+                        $vulkan = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/vulkan/command_processor.cpp'))
+                        if ($vulkan -notmatch '(?s)bool VulkanCommandProcessor::BeginGuestOcclusionQuery\(.+?CompleteOcclusionQueries\(true\).+?AcquireOcclusionQueryIndex') {
+                            throw 'Vulkan occlusion query index reuse no longer awaits results still in flight'
+                        }
+                        if ($vulkan -match 'vertex_buffers_in_sync_') { throw 'Vulkan draws use the cross draw vertex buffer residency cache again' }
+                    }
+                }.GetNewClosure()
+                $replay = Test-PatchSeriesApplication -SourceRepo $SourceRepo -BaselineCommit $baseline `
+                    -Patches $patches -Platform $platform -TempRoot ([IO.Path]::GetTempPath()) `
+                    -RepoRoot $RepoRoot -Strict -Verify $verify
+                $lines.Add($replay.Detail)
+                if ($replay.Code -eq 0) {
+                    $lines.Add("$platform final tree passed source checks for SDK targets, exact PPC defaults and physical memory ordering")
+                } elseif ($replay.Code -eq 1 -or $code -eq 0) {
+                    $code = $replay.Code
+                }
+            } catch {
+                if ($_.Exception.Message -like 'Unexpected protected entry*') { throw }
+                $code = 1
+                $lines.Add("FAIL: $platform candidate validation: $($_.Exception.Message)")
+            }
+        }
+    }
+    $hidden = if ($code -ne 0) { $lines.ToArray() } else { @() }
+    return [pscustomobject]@{ Code = $code; Skip = ''; Lines = $lines.ToArray(); Hidden = $hidden; Shown = $lines.ToArray() }
+}
+
 # Copies the validated patched rexruntime DLL into a runtime test build directory when missing or stale.
 function Sync-TestRuntimeDll($Layout, [string]$DestDir) {
-    $suffix = Get-RexglueConfigSuffix $Layout.Config
-    $dllName = "rexruntime$suffix.dll"
-    $src = Join-Path $Layout.SdkDir "bin\$dllName"
-    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
-        throw "Installed patched runtime DLL missing: $src"
-    }
-    $dest = Join-Path $DestDir $dllName
-    if ((Test-Path -LiteralPath $dest -PathType Leaf) -and (Get-FileSha256 $dest) -eq (Get-FileSha256 $src)) {
-        return
-    }
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-    Copy-Item -LiteralPath $src -Destination $dest -Force
+    foreach ($dllName in @(Get-RexglueStagedNames $Layout.Config $Layout)) {
+        $src = Join-Path $Layout.SdkDir "bin\$dllName"
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+            throw "Installed patched runtime DLL missing: $src"
+        }
+        $dest = Join-Path $DestDir $dllName
+        if ((Test-Path -LiteralPath $dest -PathType Leaf) -and (Get-FileSha256 $dest) -eq (Get-FileSha256 $src)) {
+            continue
+        }
+        Copy-Item -LiteralPath $src -Destination $dest -Force
+    }
 }
 
 # Rejects unsafe targets before any recursive delete in tests or cleanup helpers.
@@ -523,8 +695,18 @@ function Assert-SafeIsolatedPath([string]$TargetPath, [string]$AllowedRoot, [str
     }
     if ($RepoRoot) {
         $fullRepo = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
-        if ($fullTarget -ieq $fullRepo -or $fullRepo.StartsWith($fullTarget + '\', [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Refusing repository root or ancestor: $fullTarget"
+        if ($fullTarget -ieq $fullRepo -or
+            $fullRepo.StartsWith($fullTarget + '\', [StringComparison]::OrdinalIgnoreCase) -or
+            $fullTarget.StartsWith($fullRepo + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing repository path or ancestor: $fullTarget"
+        }
+    }
+    for ($dir = $fullTarget; $dir; $dir = [IO.Path]::GetDirectoryName($dir)) {
+        if (Test-Path -LiteralPath $dir) {
+            $item = Get-Item -LiteralPath $dir -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Refusing reparse point in isolated path: $dir"
+            }
         }
     }
     return $fullTarget

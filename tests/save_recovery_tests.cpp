@@ -1,10 +1,10 @@
 #include <cstdint>
 
-#include <rex/system/guest_page_recovery.h>
+#include <rex/kernel/guest_page_recovery.h>
 
 #include "check.h"
 
-using namespace rex::memory;
+using namespace rex::kernel;
 
 namespace {
 

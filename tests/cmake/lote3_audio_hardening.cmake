@@ -1,14 +1,8 @@
-# Exercises production CallbackPacer, XMA stream continuity, downmix, PCM firewall, and Lote 3 patch guards.
-set(_lote3_sdk_include "${CMAKE_CURRENT_SOURCE_DIR}/../out/rexglue-sdk-src/include")
-if(EXISTS "${_lote3_sdk_include}/rex/audio/callback_pacer.h" AND
-   EXISTS "${_lote3_sdk_include}/rex/audio/xma/helpers.h")
-    crackdown_add_test(lote3_audio_hardening_tests SOURCES lote3_audio_hardening_tests.cpp SDK_HEADERS)
-    target_include_directories(lote3_audio_hardening_tests BEFORE PRIVATE "${_lote3_sdk_include}")
-    target_compile_definitions(lote3_audio_hardening_tests PRIVATE
-        SPDLOG_FMT_EXTERNAL=1
-        CRACKDOWN_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../patches/rexglue-sdk"
-        CRACKDOWN_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
-    )
+# Exercises the production XMA stream continuity, downmix and PCM firewall (private apu/kernel headers) and the Lote 3 patch guards.
+if(CRACKDOWN_SDK_SRC_READY AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/src/apu/mix.h" AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/src/apu/mix.cpp" AND
+   EXISTS "${CRACKDOWN_SDK_SRC_DIR}/src/kernel/xma/packet.h" AND EXISTS "${CRACKDOWN_SDK_SRC_DIR}/src/kernel/xma/context.h")
+    crackdown_add_test(lote3_audio_hardening_tests SOURCES lote3_audio_hardening_tests.cpp "${CRACKDOWN_SDK_SRC_DIR}/src/apu/mix.cpp" SDK_HEADERS)
+    crackdown_use_pinned_sdk_source(lote3_audio_hardening_tests)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|x64")
         target_compile_options(lote3_audio_hardening_tests PRIVATE -mssse3)
     endif()

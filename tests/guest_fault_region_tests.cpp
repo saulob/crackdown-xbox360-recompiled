@@ -1,11 +1,11 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/system/guest_fault_region.h>
+#include <rex/kernel/guest_fault_region.h>
 
 #include "check.h"
 
-using namespace rex::memory;
+using namespace rex::kernel;
 
 namespace {
 

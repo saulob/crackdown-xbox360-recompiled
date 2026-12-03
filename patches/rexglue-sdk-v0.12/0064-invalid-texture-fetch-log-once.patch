@@ -1,0 +1,105 @@
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index dc458476..458cf176 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -16,7 +16,9 @@
+ #include <rex/assert.h>
+ #include <rex/chrono.h>
+ #include <rex/platform/perf.h>
++#include <mutex>
+ #include "gpu/xenos/pipeline/texture/cache.h"
++#include "gpu/xenos/pipeline/texture/invalid_fetch_log.h"
+ #include <rex/xenos/texture.h>
+ #include <rex/xenos/register.h>
+ #include <rex/xenos/fetch.h>
+@@ -792,12 +794,36 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
+       if (settings_.allow_invalid_fetch_constants.Get()) {
+         break;
+       }
+-      REXGPU_WARN(
+-          "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
+-          "has \"invalid\" type! This is incorrect behavior, but you can try "
+-          "bypassing this by setting "
+-          "xenos.allow_invalid_fetch_constants=true.",
+-          fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
++      {
++        static std::mutex invalid_fetch_mutex;
++        static InvalidFetchLogTracker invalid_fetch_tracker;
++        InvalidFetchLogDecision decision;
++        {
++          std::lock_guard<std::mutex> lock(invalid_fetch_mutex);
++          decision = invalid_fetch_tracker.Check({fetch.dword_0, fetch.dword_1, fetch.dword_2,
++                                                  fetch.dword_3, fetch.dword_4, fetch.dword_5});
++        }
++        switch (decision) {
++          case InvalidFetchLogDecision::kLog:
++            REXGPU_WARN(
++                "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
++                "has \"invalid\" type! This is incorrect behavior, but you can try "
++                "bypassing this by setting "
++                "xenos.allow_invalid_fetch_constants=true. (logged once per value)",
++                fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4,
++                fetch.dword_5);
++            break;
++          case InvalidFetchLogDecision::kLogOverflow:
++            REXGPU_WARN(
++                "Additional distinct invalid texture fetch constants are being suppressed "
++                "(first: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X})",
++                fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4,
++                fetch.dword_5);
++            break;
++          case InvalidFetchLogDecision::kSuppress:
++            break;
++        }
++      }
+       return;
+     default:
+       REXGPU_WARN(
+diff --git a/src/gpu/xenos/pipeline/texture/invalid_fetch_log.h b/src/gpu/xenos/pipeline/texture/invalid_fetch_log.h
+new file mode 100644
+index 00000000..bf7ec7cd
+--- /dev/null
++++ b/src/gpu/xenos/pipeline/texture/invalid_fetch_log.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++
++namespace rex::gpu {
++
++enum class InvalidFetchLogDecision { kLog, kLogOverflow, kSuppress };
++
++// Not synchronized; the caller serializes access.
++class InvalidFetchLogTracker {
++ public:
++  using Signature = std::array<uint32_t, 6>;
++  static constexpr size_t kMaxSignatures = 16;
++
++  InvalidFetchLogDecision Check(const Signature& signature) {
++    for (size_t i = 0; i < count_; ++i) {
++      if (signatures_[i] == signature) {
++        return InvalidFetchLogDecision::kSuppress;
++      }
++    }
++    if (count_ < kMaxSignatures) {
++      signatures_[count_++] = signature;
++      return InvalidFetchLogDecision::kLog;
++    }
++    if (overflow_reported_) {
++      return InvalidFetchLogDecision::kSuppress;
++    }
++    overflow_reported_ = true;
++    return InvalidFetchLogDecision::kLogOverflow;
++  }
++
++  size_t count() const { return count_; }
++
++ private:
++  std::array<Signature, kMaxSignatures> signatures_{};
++  size_t count_ = 0;
++  bool overflow_reported_ = false;
++};
++
++}  // namespace rex::gpu

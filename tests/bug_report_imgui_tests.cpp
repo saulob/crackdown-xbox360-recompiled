@@ -3,31 +3,38 @@
 
 #include "check.h"
 #include "launcher_bug_report_ui.h"
-#include "present_effect_compat.h"
+#include "setting_access.h"
+
+namespace {
+
+// Stands in for the Xenos settings, which a test without the GPU module does not load.
+class PresentSettings : public rex::SettingOwner {
+ public:
+  PresentSettings() : SettingOwner("gpu.xenos") {}
+  REX_SETTING(bool, present_letterbox, true, "Keep the title's aspect ratio when presenting");
+};
+
+}  // namespace
 
 int main() {
   check::TempDir temp;
+  rex::SettingsRegistry& registry = rex::GetSettingsRegistry();
+  PresentSettings presentation;
+  CHECK(registry.Register(presentation).has_value());
+  crackdown::RegisterSettingAliases(registry);
+
+  // A player file from the v0.10 runtime names present_effect, which v0.12 no longer has. It loads, ignores that line
+  // and keeps the rest.
   const auto config_file = temp.path() / "settings.toml";
   check::WriteText(config_file, "present_effect = 'fsr3'\npresent_letterbox = false\n");
-  const auto* effect = rex::cvar::GetFlagInfo("present_effect");
-  CHECK(effect != nullptr);
-  const bool supported = effect && std::ranges::find(effect->constraints.allowed_values, "fsr3") !=
-                                   effect->constraints.allowed_values.end();
-  crackdown::InstallPresentEffectCompatibility();
-  rex::cvar::LoadConfig(config_file);
-  CHECK(rex::cvar::GetFlagByName("present_effect") == (supported ? "fsr3" : "bilinear"));
-  CHECK(rex::cvar::GetFlagByName("present_letterbox") == "false");
+  CHECK(registry.Load(config_file, rex::SettingLayer::kFile).has_value());
+  CHECK(crackdown::SettingText("present_letterbox") == "false");
+  CHECK(!crackdown::FindSetting("present_effect"));
   CHECK(check::ReadText(config_file) == "present_effect = 'fsr3'\npresent_letterbox = false\n");
 
-  const auto valid_config = temp.path() / "valid_settings.toml";
-  check::WriteText(valid_config, "present_effect = 'bilinear'\n");
-  rex::cvar::LoadConfig(valid_config);
-  CHECK(rex::cvar::GetFlagByName("present_effect") == "bilinear");
-
-  const auto fsr2_config = temp.path() / "fsr2_settings.toml";
-  check::WriteText(fsr2_config, "present_effect = 'fsr2'\n");
-  rex::cvar::LoadConfig(fsr2_config);
-  CHECK(rex::cvar::GetFlagByName("present_effect") == (supported ? "fsr2" : "bilinear"));
+  const auto bilinear_config = temp.path() / "bilinear_settings.toml";
+  check::WriteText(bilinear_config, "present_effect = 'bilinear'\n");
+  CHECK(registry.Load(bilinear_config, rex::SettingLayer::kFile).has_value());
 
   ImGuiContext* context = ImGui::CreateContext();
   auto& io = ImGui::GetIO();

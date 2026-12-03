@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "guest_hooks.h"
 

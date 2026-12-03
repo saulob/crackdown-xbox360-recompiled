@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include <rex/input/input.h>
+#include <rex/xam/input.h>
 
 #include "achievements_overlay_rules.h"
 #include "check.h"
@@ -62,21 +62,21 @@ void TestKeyboardConflictAndPersistence() {
 }
 
 void TestGuestInputAbiLayout() {
-  static_assert(sizeof(rex::input::X_INPUT_GAMEPAD) == 12);
-  static_assert(sizeof(rex::input::X_INPUT_STATE) == 16);
-  static_assert(sizeof(rex::input::X_INPUT_VIBRATION) == 4);
-  static_assert(sizeof(rex::input::X_INPUT_CAPABILITIES) == 20);
-  static_assert(sizeof(rex::input::X_INPUT_KEYSTROKE) == 8);
-  CHECK(rex::input::X_INPUT_GAMEPAD_A == 0x1000);
-  CHECK(rex::input::X_INPUT_GAMEPAD_B == 0x2000);
-  CHECK(rex::input::X_INPUT_GAMEPAD_X == 0x4000);
-  CHECK(rex::input::X_INPUT_GAMEPAD_Y == 0x8000);
-  CHECK(rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER == 0x0100);
-  CHECK(rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER == 0x0200);
-  CHECK(rex::input::X_INPUT_GAMEPAD_START == 0x0010);
-  CHECK(rex::input::X_INPUT_GAMEPAD_BACK == 0x0020);
-  CHECK(rex::input::X_INPUT_GAMEPAD_LEFT_THUMB == 0x0040);
-  CHECK(rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB == 0x0080);
+  static_assert(sizeof(rex::xam::X_INPUT_GAMEPAD) == 12);
+  static_assert(sizeof(rex::xam::X_INPUT_STATE) == 16);
+  static_assert(sizeof(rex::xam::X_INPUT_VIBRATION) == 4);
+  static_assert(sizeof(rex::xam::X_INPUT_CAPABILITIES) == 20);
+  static_assert(sizeof(rex::xam::X_INPUT_KEYSTROKE) == 8);
+  CHECK(rex::xam::kXInputGamepadA == 0x1000);
+  CHECK(rex::xam::kXInputGamepadB == 0x2000);
+  CHECK(rex::xam::kXInputGamepadX == 0x4000);
+  CHECK(rex::xam::kXInputGamepadY == 0x8000);
+  CHECK(rex::xam::kXInputGamepadLeftShoulder == 0x0100);
+  CHECK(rex::xam::kXInputGamepadRightShoulder == 0x0200);
+  CHECK(rex::xam::kXInputGamepadStart == 0x0010);
+  CHECK(rex::xam::kXInputGamepadBack == 0x0020);
+  CHECK(rex::xam::kXInputGamepadLeftThumb == 0x0040);
+  CHECK(rex::xam::kXInputGamepadRightThumb == 0x0080);
 }
 
 void TestControllerDbDiscoveryAndPrecedence() {
@@ -301,12 +301,17 @@ void TestPatch0147Guards() {
       std::filesystem::path(CRACKDOWN_PATCH_DIR) / "0147-sdl-input-hotplug-and-rumble-safety.patch";
   const std::string text = check::ReadText(patch_path);
   CHECK(!text.empty());
-  CHECK(text.find("StopAllRumbleLocked") != std::string::npos);
-  CHECK(text.find("GetControllerIndexFromInstanceID(event.gdevice.which)") != std::string::npos);
-  CHECK(text.find("failed to open gamepad instance") != std::string::npos);
-  CHECK(text.find("if (!vibration)") != std::string::npos);
-  CHECK(text.find("last_rumble_left") != std::string::npos);
-  CHECK(text.find("OnLostFocus") != std::string::npos);
+  CHECK(text.find("src/hid/sdl3/sdl3_input_driver.cpp") != std::string::npos);
+  CHECK(text.find("if (FindByInstance(event.gdevice.which))") != std::string::npos);
+  CHECK(text.find("SDL_RumbleGamepad(controller->sdl, 0, 0, 0);") != std::string::npos);
+  CHECK(text.find("want_active ? kRumbleDurationMs : 0") != std::string::npos);
+  CHECK(text.find("const bool want_active = vibration.left_motor != 0 || vibration.right_motor != 0;") !=
+        std::string::npos);
+
+  const std::string driver = check::ReadText(std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src" / "hid" /
+                                             "sdl3" / "sdl3_input_driver.cpp");
+  CHECK(driver.find("SDL: cannot open gamepad: {}") != std::string::npos);
+  CHECK(driver.find("the pad refused the vibration") != std::string::npos);
 }
 
 }  // namespace

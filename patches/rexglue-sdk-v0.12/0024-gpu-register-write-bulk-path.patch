@@ -1,0 +1,85 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 1032e78c..29e94572 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <bit>
+ #include <algorithm>
++#include <bitset>
+ #include <chrono>
+ #include <cinttypes>
+ #include <cmath>
+@@ -79,6 +80,41 @@ u32 LoadAcquire(IPhysicalMemory& memory, u32 address) {
+ 
+ }  // namespace
+ 
++namespace {
++
++std::bitset<xenos::RegisterFile::kRegisterCount> BuildKnownRegisterSet() {
++  std::bitset<xenos::RegisterFile::kRegisterCount> known;
++#define REXGPU_REGISTER(index, type, name) known.set(index);
++#include <rex/xenos/register_table.inc>
++#undef REXGPU_REGISTER
++  return known;
++}
++
++const std::bitset<xenos::RegisterFile::kRegisterCount> kKnownRegisters = BuildKnownRegisterSet();
++
++bool IsContextRegisterRange(u32 first_index, u32 last_index) {
++  constexpr u32 kFirstContextRegister = 0x2000;
++  return first_index >= kFirstContextRegister &&
++         last_index < std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X);
++}
++
++bool IsBulkWritableRegisterRange(u32 first_index, u32 count) {
++  constexpr u32 kMinBulkRegisterCount = 3;
++  if (count < kMinBulkRegisterCount) {
++    return false;
++  }
++  const u32 last_index = first_index + count - 1;
++  return IsContextRegisterRange(first_index, last_index) ||
++         (first_index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X) &&
++          last_index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_511_W)) ||
++         (first_index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0) &&
++          last_index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_31_5)) ||
++         (first_index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031) &&
++          last_index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_LOOP_31));
++}
++
++}  // namespace
++
+ CommandProcessor::CommandProcessor(XenosGraphicsDriverBase* graphics_system, const TitleInfo& info,
+                                    IPhysicalMemory& memory, IPhysicalWriteWatch& watch,
+                                    IGuestInterrupts& interrupts)
+@@ -362,7 +398,7 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
+ 
+   // Volatile for the WAIT_REG_MEM loop.
+   const_cast<volatile u32&>(regs.values[index]) = value;
+-  if (!regs.GetRegisterInfo(index)) {
++  if (!kKnownRegisters[index]) {
+     REXGPU_WARN_ONCE(unknown_write_once_, index, "GPU: Write to unknown register ({:04X} = {:08X})",
+                      index, value);
+   }
+@@ -490,6 +526,10 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
+ }
+ 
+ void CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u32 num_registers) {
++  if (num_registers && IsContextRegisterRange(start_index, start_index + num_registers - 1)) {
++    memory::copy_and_swap(register_file_->values + start_index, base, num_registers);
++    return;
++  }
+   for (u32 i = 0; i < num_registers; ++i) {
+     u32 data = memory::load<be_u32>(base + i);
+     WriteRegister(start_index + i, data);
+@@ -690,6 +730,10 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, u32 packet
+ 
+   u32 base_index = (packet & 0x7FFF);
+   u32 write_one_reg = (packet >> 15) & 0x1;
++  if (!write_one_reg && IsBulkWritableRegisterRange(base_index, count)) {
++    WriteRegisterRangeFromRing(reader, base_index, count);
++    return true;
++  }
+   for (u32 m = 0; m < count; m++) {
+     u32 reg_data = reader->ReadAndSwap<u32>();
+     u32 target_index = write_one_reg ? base_index : base_index + m;

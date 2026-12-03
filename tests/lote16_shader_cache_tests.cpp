@@ -66,12 +66,12 @@ void TestProductionIntegrationAndSdkCache() {
 
   // Verify CrackdownApp applies the worker limit before SetupPresentation/PipelineCache::Initialize.
   const std::string app = ReadAllText(repo / "src" / "crackdown_app.h");
-  const auto post_log = app.find("void OnPostInitLogging()");
+  const auto post_log = app.find("rex::Result<void> OnConfigure(");
   const auto worker_apply = app.find("ResolvePipelineWorkerSetting(");
-  const auto set_flag = app.find("rex::cvar::SetFlagByName(worker_cvar");
+  const auto set_flag = app.find("crackdown::SetSettingText(worker_setting");
   Check(post_log != std::string::npos && worker_apply != std::string::npos &&
             set_flag != std::string::npos && worker_apply > post_log && set_flag > worker_apply,
-        "CrackdownApp::OnPostInitLogging applies pipeline worker cap before runtime startup");
+        "CrackdownApp configures the pipeline worker cap before the drivers start");
 
   // Verify patch 0114 preserves pending shader/pipeline storage flushes for D3D12 and Vulkan.
   const auto patch = repo / "patches" / "rexglue-sdk" / "0114-pipeline-storage-pending-flush.patch";

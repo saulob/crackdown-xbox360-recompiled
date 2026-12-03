@@ -386,7 +386,7 @@ void TestHighFrameRateHooksAreWired() {
       {"0x822AA8F4", "crackdown_first_gravity_step", "[\"f0\", \"f13\"]", true},
       {"0x822E191C", "crackdown_hit_merge_window", "[\"r11\"]", true},
       {"0x822BA48C", "crackdown_ragdoll_tick_window", "[\"r10\"]", true},
-      {"0x823672B0", "crackdown_projectile_probe_dt", "[\"r1\"]", false},
+      {"0x823672B0", "crackdown_projectile_probe_dt", "[\"ctx\"]", false},
       {"0x823308DC", "crackdown_crowd_anim_step", "[\"f0\"]", true},
       {"0x823FF534", "crackdown_cosmetic_timer_step", "[\"f13\"]", true},
   };
@@ -530,7 +530,7 @@ void TestXexPatchOverride() {
   CHECK(HasLine(patch, "-  auto patch_entry = kernel_state_->file_system()->ResolvePath(path_ + \"p\");"));
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   const std::string app = check::ReadText(root / "src/crackdown_app.h");
-  CHECK(app.find("rex::cvar::SetFlagByName(\"xex_patch\"") != std::string::npos);
+  CHECK(app.find("GetRuntimeSettings().xex_patch.SetText(rex::SettingLayer::kRuntime,") != std::string::npos);
   const std::string guests = check::ReadText(root / "cmake/crackdown_guests.cmake");
   CHECK(guests.find("crackdown_add_guest(tu6 guest_tu6_") != std::string::npos);
 }

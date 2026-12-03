@@ -1,23 +1,20 @@
 #include "mouse_look.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
 
-#include <rex/cvar.h>
-#include <rex/input/mnk/mnk_input_driver.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/hid/input_system.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 #include <rex/ui/ui_event.h>
-#include <rex/ui/window.h>
-#include <rex/ui/window_listener.h>
+#include <rex/ui/ui_system.h>
 
 #include "guest_layout.h"
-
-REXCVAR_DECLARE(double, mnk_sensitivity);
+#include "guest_memory.h"
+#include "window_host.h"
 
 namespace crackdown::mouse_look {
 
@@ -33,37 +30,39 @@ std::atomic<bool> g_mnk_mouse{false};
 std::atomic<bool> g_stick_suppressed{true};
 std::atomic<bool> g_focused{false};
 std::atomic<bool> g_blocked{true};
-std::atomic<bool> g_captured{false};
+std::atomic<bool> g_captured{true};
 std::atomic<double> g_dpi_scale{1.0};
 
-rex::ui::Window* g_window = nullptr;
+// Set by Install and cleared by Uninstall, both on the UI thread; the camera hooks read it on the guest thread.
+std::atomic<rex::hid::IInputSystem*> g_input{nullptr};
+rex::ui::IUISystem* g_ui = nullptr;
+rex::ScopeGuard g_listener_guard;
 std::mutex g_mutex;
-Accumulator g_accumulator;
 std::chrono::steady_clock::time_point g_last_update{};
 bool g_seen_update = false;
 bool g_logged = false;
 
 bool DirectEnabled() {
-  return g_stick_suppressed.load(std::memory_order_relaxed) &&
-         g_mnk_mode.load(std::memory_order_relaxed) &&
+  return g_stick_suppressed.load(std::memory_order_relaxed) && g_mnk_mode.load(std::memory_order_relaxed) &&
          g_mnk_mouse.load(std::memory_order_relaxed);
-}
-
-bool Listening() {
-  return DirectLookAllowed(DirectEnabled(), g_focused.load(std::memory_order_relaxed),
-                           g_blocked.load(std::memory_order_relaxed),
-                           g_captured.load(std::memory_order_relaxed));
 }
 
 bool Active() {
   return DirectLookAllowed(DirectEnabled(), g_focused.load(std::memory_order_relaxed),
-                           g_blocked.load(std::memory_order_relaxed),
-                           g_captured.load(std::memory_order_relaxed));
+                           g_blocked.load(std::memory_order_relaxed), g_captured.load(std::memory_order_relaxed));
 }
 
-void ClearAccumulator() {
-  std::lock_guard lock(g_mutex);
-  g_accumulator.Clear();
+// hid.mnk_mouse locks the pointer in the SDK; a release hands the pointer back until the next capture.
+void SuspendPointerLock(bool suspended) {
+  if (rex::hid::IInputSystem* input = g_input.load(std::memory_order_relaxed)) {
+    input->SetMouseLockSuspended(suspended);
+  }
+}
+
+void DiscardMotion() {
+  if (rex::hid::IInputSystem* input = g_input.load(std::memory_order_relaxed)) {
+    (void)input->TakeMotion();
+  }
 }
 
 void ResetTiming() {
@@ -80,77 +79,53 @@ bool MarkUpdate(std::chrono::steady_clock::time_point now) {
   return stale;
 }
 
-Delta TakeAccumulator() {
-  std::lock_guard lock(g_mutex);
-  return g_accumulator.Take();
-}
-
 double DpiScale() {
   const double scale = g_dpi_scale.load(std::memory_order_relaxed);
   return scale > 0.25 && std::isfinite(scale) ? scale : 1.0;
 }
 
-class Listener final : public rex::ui::WindowInputListener,
-                       public rex::ui::WindowListener {
- public:
-  void OnMouseMove(rex::ui::MouseEvent& e) override {
-    if (e.target() != g_window || !Listening()) {
-      return;
-    }
-    if (e.dx() == 0.0f && e.dy() == 0.0f) {
-      return;
-    }
-    std::lock_guard lock(g_mutex);
-    g_accumulator.Add(e.dx(), e.dy());
-  }
-
-  void OnMouseDown(rex::ui::MouseEvent& e) override {
-    if (e.target() != g_window || e.button() != rex::ui::MouseEvent::Button::kLeft) {
-      return;
-    }
-    SetCaptured(true);
-  }
-
-  void OnGotFocus(rex::ui::UISetupEvent&) override {
-    g_focused.store(true, std::memory_order_relaxed);
-    ClearAccumulator();
-    ResetTiming();
-  }
-
-  void OnLostFocus(rex::ui::UISetupEvent&) override {
-    g_focused.store(false, std::memory_order_relaxed);
-    SetCaptured(false);
-    ClearAccumulator();
-    ResetTiming();
-  }
-
-  void OnDpiChanged(rex::ui::UISetupEvent&) override {
-    if (!g_window) {
-      return;
-    }
-    const uint32_t medium = g_window->GetMediumDpi();
-    const double scale = medium ? double(g_window->GetDpi()) / double(medium) : 1.0;
+void RefreshDpi() {
+  if (g_ui) {
+    const double scale = WindowContentScale(*g_ui);
     g_dpi_scale.store(scale > 0.25 ? scale : 1.0, std::memory_order_relaxed);
   }
+}
+
+class Listener final : public rex::ui::IUIEventListener {
+ public:
+  void OnUIEvent(const rex::ui::UIEvent& event) override {
+    using Type = rex::ui::UIEvent::Type;
+    switch (event.GetType()) {
+      case Type::kFocus:
+        g_focused.store(g_ui && g_ui->IsFocused(), std::memory_order_relaxed);
+        DiscardMotion();
+        ResetTiming();
+        break;
+      case Type::kDPIChanged:
+      case Type::kMonitorUpdate:
+        RefreshDpi();
+        break;
+      default:
+        break;
+    }
+  }
+
+  void OnInputEvent(rex::InputEvent&) override {}
 };
 
 Listener g_listener;
 
 void ClampPitchToCameraLimits(float& pitch) {
-  auto* kernel = rex::system::kernel_state();
-  if (!kernel || !kernel->memory()) {
+  uint8_t* base = crackdown::guest::Membase();
+  if (!base) {
     return;
   }
-  uint8_t* base = kernel->memory()->virtual_membase();
-  const uint32_t block =
-      rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr<const uint8_t*>(base, crackdown::Layout().camera_tuning));
+  const uint32_t block = crackdown::guest::Load32(base, crackdown::Layout().camera_tuning);
   if (!block) {
     return;
   }
-  const float a =
-      rex::memory::load_and_swap<float>(rex::memory::GuestPtr<const uint8_t*>(base, block + kPitchMinOffset));
-  const float b =
-      rex::memory::load_and_swap<float>(rex::memory::GuestPtr<const uint8_t*>(base, block + kPitchMaxOffset));
+  const float a = crackdown::guest::LoadFloat(base, block + kPitchMinOffset);
+  const float b = crackdown::guest::LoadFloat(base, block + kPitchMaxOffset);
   if (!std::isfinite(a) || !std::isfinite(b)) {
     return;
   }
@@ -159,114 +134,112 @@ void ClampPitchToCameraLimits(float& pitch) {
 
 }  // namespace
 
-void Install(rex::ui::Window* window) {
-  if (!window || g_window) {
+void Install(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input) {
+  if (g_ui) {
     return;
   }
-  g_window = window;
-  g_focused.store(window->HasFocus(), std::memory_order_relaxed);
-  const uint32_t medium = window->GetMediumDpi();
-  const double scale = medium ? double(window->GetDpi()) / double(medium) : 1.0;
-  g_dpi_scale.store(scale > 0.25 ? scale : 1.0, std::memory_order_relaxed);
-  window->AddInputListener(&g_listener, 500);
-  window->AddListener(&g_listener);
+  g_ui = &ui;
+  g_input.store(&input, std::memory_order_relaxed);
+  g_focused.store(ui.IsFocused(), std::memory_order_relaxed);
+  g_captured.store(true, std::memory_order_relaxed);
+  RefreshDpi();
+  g_listener_guard = ui.AddEventListener(g_listener);
   ResetTiming();
 }
 
 void Uninstall() {
-  if (!g_window) {
+  if (!g_ui) {
     return;
   }
-  SetCaptured(false);
-  g_window->RemoveInputListener(&g_listener);
-  g_window->RemoveListener(&g_listener);
-  g_window = nullptr;
+  g_listener_guard = {};
+  DiscardMotion();
+  SuspendPointerLock(false);
+  g_input.store(nullptr, std::memory_order_relaxed);
+  g_ui = nullptr;
   g_mnk_mode.store(false, std::memory_order_relaxed);
   g_mnk_mouse.store(false, std::memory_order_relaxed);
   g_stick_suppressed.store(true, std::memory_order_relaxed);
   g_focused.store(false, std::memory_order_relaxed);
   g_blocked.store(true, std::memory_order_relaxed);
-  ClearAccumulator();
+  g_captured.store(true, std::memory_order_relaxed);
   ResetTiming();
 }
 
 void Configure() {
-  const bool mnk_mode = rex::cvar::Query<bool>("mnk_mode");
-  const bool mnk_mouse = rex::cvar::Query<bool>("mnk_mouse");
+  rex::hid::IInputSystem* input = g_input.load(std::memory_order_relaxed);
+  if (!input) {
+    return;
+  }
+  rex::hid::InputSettings& settings = input->GetSettings();
+  const bool mnk_mode = settings.mnk_mode.Get();
+  const bool mnk_mouse = settings.mnk_mouse.Get();
   const bool direct = mnk_mode && mnk_mouse;
-  const bool suppressed = rex::cvar::SetFlagByName("mnk_mouse_stick", direct ? "false" : "true");
+  // The mouse turns the camera here instead of deflecting the right stick.
+  const bool suppressed = settings.mnk_mouse_stick.SetText(rex::SettingLayer::kRuntime, direct ? "false" : "true").has_value();
   g_mnk_mode.store(mnk_mode, std::memory_order_relaxed);
   g_mnk_mouse.store(mnk_mouse, std::memory_order_relaxed);
   g_stick_suppressed.store(suppressed, std::memory_order_relaxed);
-  g_captured.store(false, std::memory_order_relaxed);
-  ClearAccumulator();
+  DiscardMotion();
   ResetTiming();
   if (!direct) {
-    rex::input::mnk::SetMouseLookActive(true);
     return;
   }
   if (!suppressed) {
-    rex::input::mnk::SetMouseLookActive(true);
-    REXLOG_WARN("Direct mouse look is unavailable: mnk_mouse_stick is not registered");
+    REXLOG_WARN("Direct mouse look is unavailable: hid.mnk_mouse_stick could not be turned off");
     return;
   }
-  rex::input::mnk::SetMouseLookActive(false);
   if (!g_logged) {
     g_logged = true;
-    REXLOG_INFO("Direct mouse look: {:.2f}x, {:.5f} rad per count",
-                ClampSensitivity(REXCVAR_GET(mnk_sensitivity)), kRadiansPerCount);
+    REXLOG_INFO("Direct mouse look: {:.2f}x, {:.5f} rad per count", ClampSensitivity(settings.mnk_sensitivity.Get()),
+                kRadiansPerCount);
   }
 }
 
-std::mutex g_capture_mutex;
+bool IsActive() { return Active(); }
 
 void SetCaptured(bool captured) {
-  std::lock_guard capture_lock(g_capture_mutex);
-  if (captured) {
-    if (!CanAcquireCapture(DirectEnabled(), g_focused.load(std::memory_order_relaxed),
-                           g_blocked.load(std::memory_order_relaxed))) {
-      return;
-    }
-    if (g_captured.exchange(true, std::memory_order_relaxed)) {
-      return;
-    }
-    ClearAccumulator();
-    ResetTiming();
-    rex::input::mnk::SetMouseLookActive(true);
+  if (g_captured.exchange(captured, std::memory_order_relaxed) == captured) {
     return;
   }
+  SuspendPointerLock(!captured);
+  DiscardMotion();
+  ResetTiming();
+}
 
-  const bool was_captured = g_captured.exchange(false, std::memory_order_relaxed);
-  if (was_captured) {
-    ClearAccumulator();
-    ResetTiming();
+bool TryCapture() {
+  if (g_captured.load(std::memory_order_relaxed) ||
+      !CanAcquireCapture(DirectEnabled(), g_focused.load(std::memory_order_relaxed),
+                         g_blocked.load(std::memory_order_relaxed))) {
+    return false;
   }
-  if (DirectEnabled()) {
-    rex::input::mnk::SetMouseLookActive(false);
-  }
+  SetCaptured(true);
+  return true;
 }
 
 void ReleaseCapture() { SetCaptured(false); }
 
 void SetBlocked(bool blocked) {
   if (g_blocked.exchange(blocked, std::memory_order_relaxed) != blocked) {
-    if (blocked) {
-      SetCaptured(false);
-    }
-    ClearAccumulator();
+    DiscardMotion();
     ResetTiming();
+    if (!blocked && g_focused.load(std::memory_order_relaxed)) {
+      SetCaptured(true);
+    }
   }
 }
 
 bool ApplyTurn(float& yaw, float& pitch) {
+  rex::hid::IInputSystem* input = g_input.load(std::memory_order_relaxed);
+  if (!input) {
+    return false;
+  }
   const bool stale = MarkUpdate(std::chrono::steady_clock::now());
+  const rex::PointerDelta motion = input->TakeMotion();
   if (!Active() || stale) {
-    ClearAccumulator();
     return false;
   }
 
-  const Delta delta = TakeAccumulator();
-  const Turn turn = TurnFor(delta, REXCVAR_GET(mnk_sensitivity), DpiScale(), false);
+  const Turn turn = TurnFor({motion.dx, motion.dy}, input->GetSettings().mnk_sensitivity.Get(), DpiScale(), false);
   if (!turn.any()) {
     return false;
   }

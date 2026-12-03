@@ -1,0 +1,61 @@
+diff --git a/include/rex/logging/logger.h b/include/rex/logging/logger.h
+index fe5a57fd..900f81ef 100644
+--- a/include/rex/logging/logger.h
++++ b/include/rex/logging/logger.h
+@@ -245,6 +245,12 @@ class REX_API Logger final : public SettingOwner, public ILogger {
+ 
+   void Emit(const log::Message& message) override;
+ 
++  /**
++   * Flushes and closes the session log file. The other sinks keep working and the file is not
++   * opened again. Must not be called from inside a sink.
++   */
++  void DetachFile();
++
+   struct State;
+ 
+  private:
+diff --git a/src/base/logger.cpp b/src/base/logger.cpp
+index c8b0c88b..2f95e34f 100644
+--- a/src/base/logger.cpp
++++ b/src/base/logger.cpp
+@@ -714,6 +714,16 @@ void Logger::State::StartFlusher(std::chrono::seconds interval) const {
+   spdlog::flush_every(interval);
+ }
+ 
++void Logger::State::DetachFile() {
++  std::lock_guard lock(sinks_mutex);
++  if (file) {
++    log::SafeFlush(*file);
++    file.reset();
++  }
++  SetCrashFile({});
++  RebuildSinksLocked();
++}
++
+ void Logger::State::EndSession() {
+   StopFlusher();
+   {
+@@ -820,6 +830,10 @@ void Logger::Emit(const log::Message& message) {
+   state_->Write(message);
+ }
+ 
++void Logger::DetachFile() {
++  state_->DetachFile();
++}
++
+ void Logger::ApplySettled() {
+   state_->ApplySettled();
+ }
+diff --git a/src/base/logger.h b/src/base/logger.h
+index 9b1c0332..dfda27fa 100644
+--- a/src/base/logger.h
++++ b/src/base/logger.h
+@@ -95,6 +95,7 @@ struct Logger::State {
+   bool AddSink(log::ILogSink& sink);
+   void RemoveSink(log::ILogSink& sink);
+   void Flush() const;
++  void DetachFile();
+   void ApplySettled();
+   [[nodiscard]] Result<void> OpenFile(const std::filesystem::path& log_root,
+                                       std::string_view app_name);

@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <optional>
 
-#include <rex/input/state_merge.h>
+#include <rex/hid/pad.h>
 
 namespace crackdown {
 
@@ -94,16 +94,20 @@ inline bool MouseLookOwnsCursor(bool focused, bool overlay_open, bool ui_wants_m
 
 inline bool MouseMotionIsActivity(float dx, float dy) { return dx != 0.0f || dy != 0.0f; }
 
+// XInput's deadzone and trigger threshold.
+inline constexpr int32_t kThumbDeadzone = 7849;
+inline constexpr uint8_t kTriggerThreshold = 30;
+
 // Hysteresis release thresholds prevent analog drift hovering near the deadzone from repeatedly
 // firing activity transitions while the player is using the mouse.
-inline constexpr int32_t kThumbReleaseDeadzone = rex::input::kThumbDeadzone - 1024;
-inline constexpr uint8_t kTriggerReleaseThreshold = rex::input::kTriggerThreshold - 10;
+inline constexpr int32_t kThumbReleaseDeadzone = kThumbDeadzone - 1024;
+inline constexpr uint8_t kTriggerReleaseThreshold = kTriggerThreshold - 10;
 
 // Reports only the start of meaningful controller input, not a held button, stick, or trigger, so mouse
 // movement is not overridden by input already down.
 class ControllerActivityFilter {
  public:
-  bool Update(const rex::input::X_INPUT_GAMEPAD& gamepad);
+  bool Update(const rex::hid::PadState& gamepad);
 
  private:
   uint16_t buttons_ = 0;
@@ -115,19 +119,19 @@ class ControllerActivityFilter {
   bool thumb_ry_ = false;
 };
 
-inline bool ControllerActivityFilter::Update(const rex::input::X_INPUT_GAMEPAD& gamepad) {
-  const uint16_t buttons = static_cast<uint16_t>(gamepad.buttons);
+inline bool ControllerActivityFilter::Update(const rex::hid::PadState& gamepad) {
+  const uint16_t buttons = gamepad.buttons;
   bool started = (buttons & ~buttons_) != 0;
   buttons_ = buttons;
 
   const auto trigger_started = [&started](uint8_t value, bool& was_active) {
-    const bool active = was_active ? (value >= kTriggerReleaseThreshold) : (value >= rex::input::kTriggerThreshold);
+    const bool active = was_active ? (value >= kTriggerReleaseThreshold) : (value >= kTriggerThreshold);
     started = started || (active && !was_active);
     was_active = active;
   };
-  const auto thumb_started = [&started](rex::be<int16_t> value, bool& was_active) {
-    const int magnitude = std::abs(static_cast<int>(value.get()));
-    const bool active = was_active ? (magnitude >= kThumbReleaseDeadzone) : (magnitude >= rex::input::kThumbDeadzone);
+  const auto thumb_started = [&started](int16_t value, bool& was_active) {
+    const int magnitude = std::abs(static_cast<int>(value));
+    const bool active = was_active ? (magnitude >= kThumbReleaseDeadzone) : (magnitude >= kThumbDeadzone);
     started = started || (active && !was_active);
     was_active = active;
   };

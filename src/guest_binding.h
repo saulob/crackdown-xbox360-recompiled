@@ -3,12 +3,12 @@
 // The rename of the guest this file is compiled for: the bindings below name that guest's functions only.
 #include "crackdown_guest_symbols.h"
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_hooks.h"
 #include "guest_image.h"
 
-extern const rex::PPCImageInfo PPCImageConfig;
+extern const rex::ppc::PPCImage kPPCImageConfig;
 
 // The guest function at `address`, and its own code (the part a hook replaces and can still call).
 #define CRACKDOWN_GUEST_FUNC(address) CRACKDOWN_GUEST_JOIN(sub_, address)

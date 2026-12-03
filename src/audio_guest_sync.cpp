@@ -11,8 +11,8 @@
 #include <immintrin.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include <rex/kernel/types/thread.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_hooks.h"
 #include "xaudio_barrier.h"
@@ -29,8 +29,11 @@ constexpr uint32_t kEngineProcessorSlots = 6;
 constexpr uint32_t kPcrProcessorNumberOffset = 268;
 constexpr uint32_t kSpinsBeforeYield = 4096;
 
-// Guest KEVENT: type byte at +0, SignalState at +4; the runtime marks the ones it shadows with "REX\0" at +8.
-constexpr uint32_t kShadowedObjectSignature = 0x52455800;
+// Guest KEVENT: type byte at +0, SignalState at +4, wait list head at +8. The kernel links an initialized event's list
+// head to itself, which a vtable-bearing object never matches.
+constexpr uint32_t kWaitListOffset = offsetof(rex::kernel::X_DISPATCH_HEADER, wait_list_flink);
+static_assert(kWaitListOffset == 8 && offsetof(rex::kernel::X_DISPATCH_HEADER, wait_list_blink) == 12 &&
+              offsetof(rex::kernel::X_DISPATCH_HEADER, signal_state) == 4);
 constexpr uint8_t kSynchronizationEventType = 1;
 
 uint32_t LoadGuest32(uint8_t* base, uint32_t address) {
@@ -117,12 +120,14 @@ void crackdown::hooks::AudioBarrier(PPCContext& ctx, uint8_t* base, GuestFunctio
 
 // The job dispatcher's inline ResetEvent (`stw 0,4(r3)`) never reaches the kernel, so the host event the runtime waits
 // on stays signaled. Identical-code folding also puts this body in C++ vtables, where r3 is not an event: only events
-// the runtime already shadows are reset on the host too.
+// the kernel has already initialized are reset on the host too.
 void crackdown::hooks::AudioResetEvent(PPCContext& ctx, uint8_t* base) {
   const uint32_t object = ctx.r3.u32;
   ctx.r11.s64 = 0;
   std::memset(rex::memory::GuestPtr<uint8_t*>(base, object + 4), 0, sizeof(uint32_t));
-  if (LoadGuest8(base, object) > kSynchronizationEventType || LoadGuest32(base, object + 8) != kShadowedObjectSignature) {
+  if (LoadGuest8(base, object) > kSynchronizationEventType ||
+      LoadGuest32(base, object + kWaitListOffset) != object + kWaitListOffset ||
+      LoadGuest32(base, object + kWaitListOffset + 4) != object + kWaitListOffset) {
     return;
   }
   __imp__KeResetEvent(ctx, base);

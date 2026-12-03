@@ -11,10 +11,8 @@
 
 #include <imgui.h>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ppc/hook.h>
+#include <rex/ui/ui_system.h>
 
 #include "aspect_ratio.h"
 #include "cheat_hooks.h"
@@ -23,6 +21,7 @@
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "orb_map_rules.h"
+#include "setting_access.h"
 #include "settings.h"
 
 namespace crackdown::orb_map {
@@ -361,21 +360,18 @@ Frame MapFrame(uint8_t* base) {
 
 // --- Overlay -------------------------------------------------------------------------------------------------------
 
-class OrbMapOverlay final : public rex::ui::ImGuiDialog {
+class OrbMapOverlay final : public rex::ui::DialogBase {
  public:
-  explicit OrbMapOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
- protected:
-  void OnDraw(ImGuiIO& io) override {
+  bool Draw(ImGuiIO& io) override {
     uint8_t* base = g_base;
     if (!base) {
-      return;
+      return true;
     }
-    const AspectRatio aspect = ParseAspectRatio(REXCVAR_GET(crackdown_aspect_ratio));
+    const AspectRatio aspect = ParseAspectRatio(Settings().aspect_ratio.Get());
     const LayoutToWindow window = MapLayoutToWindow(io.DisplaySize.x, io.DisplaySize.y, float(CanvasWidth(aspect)),
-                                                     float(kCanvasHeight), REXCVAR_GET(present_letterbox));
+                                                     float(kCanvasHeight), SettingBool("present_letterbox"));
     if (window.scale_x <= 0.0f || window.scale_y <= 0.0f) {
-      return;
+      return true;
     }
     // A minimap not refreshed lately is not being drawn (menus, loading, cutscenes); a screen just changed means a
     // fade or the logo is over it.
@@ -390,6 +386,7 @@ class OrbMapOverlay final : public rex::ui::ImGuiDialog {
     }
     DrawDots(window, minimap, kMinimapDotRadius);
     DrawDots(window, MapFrame(base), kMapDotRadius);
+    return true;
   }
 
  private:
@@ -405,11 +402,14 @@ class OrbMapOverlay final : public rex::ui::ImGuiDialog {
   }
 };
 
+OrbMapOverlay g_overlay;
+rex::ScopeGuard g_guard;
+
 }  // namespace
 
-void CreateOverlay(rex::ui::ImGuiDrawer* drawer) {
-  new OrbMapOverlay(drawer);  // retained by the drawer for the session
-}
+void CreateOverlay(rex::ui::IUISystem& ui) { g_guard = ui.AddDialog(g_overlay); }
+
+void DestroyOverlay() { g_guard = {}; }
 
 }  // namespace crackdown::orb_map
 

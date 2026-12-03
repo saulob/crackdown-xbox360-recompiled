@@ -10,10 +10,8 @@
 #include <cstring>
 #include <string>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
@@ -28,7 +26,7 @@ using crackdown::guest::StoreFloat;
 constexpr int64_t kLogGapMs = 2000;
 
 uint8_t* GuestBase() {
-  return rex::system::kernel_state()->memory()->virtual_membase();
+  return crackdown::guest::Membase();
 }
 
 // The title leaves the w lane as garbage, even a NaN bit pattern on the character position; only x, y and z count.

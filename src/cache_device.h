@@ -1,23 +1,9 @@
 #pragma once
 
 #include <filesystem>
-#include <string>
-#include <string_view>
 
-#include <rex/filesystem/devices/host_path_device.h>
-
-namespace rex::filesystem {
-class VirtualFileSystem;
-}
+#include <rex/filesystem/file_system.h>
 
 // The title's XAM mount task calls ObCreateSymbolicLink("cache:", "\Device\cache0"),
 // so that device must exist before the game runs.
-class CrackdownCacheDevice : public rex::filesystem::HostPathDevice {
- public:
-  explicit CrackdownCacheDevice(const std::filesystem::path& host_path);
-
-  rex::filesystem::Entry* ResolvePath(const std::string_view path) override;
-};
-
-bool MountCacheDevice(rex::filesystem::VirtualFileSystem* file_system,
-                      const std::filesystem::path& user_data_root);
+bool MountCacheDevice(rex::filesystem::IFileSystem& file_system, const std::filesystem::path& user_data_root);

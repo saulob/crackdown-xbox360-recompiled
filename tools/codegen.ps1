@@ -2,7 +2,7 @@
 .SYNOPSIS
   Downloads the pinned ReXGlue SDK, checks game\assets\Default.xex and
   generates the recompiled C++ sources into generated\default. This is the only entry point that regenerates them.
-  When a patch in patches\rexglue-sdk changes the codegen, it generates with a codegen tool built from the patches.
+  When a patch in the active stack (patches\rexglue-sdk-stack.env) changes the codegen, it generates with a codegen tool built from the patches.
 
   -Build tu6 recompiles Title Update 6 instead, into generated\tu6 (tools\codegen-tu6.ps1 does that). Its input is
   Default.xex with Default.xexp applied, made in out\tu6\game: -UpdatePackage names the update's Xbox 360 package, and the
@@ -17,9 +17,11 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'build-common.ps1')
 . (Join-Path $PSScriptRoot 'codegen-inputs.ps1')
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 $spec = $CodegenBuilds[$Build]
 
-$baseline = Read-KeyValueFile (Join-Path $root 'patches\rexglue-sdk\baseline.env')
+$layout = Get-RexglueLayout $root 'Release'
+$baseline = $layout.Baseline
 $sdkVersion = $baseline['SDK_VERSION']
 $sdkDir = Join-Path $root 'tools\rexglue'
 $rexglue = Join-Path $sdkDir 'win-amd64\bin\rexglue.exe'
@@ -39,7 +41,7 @@ if (-not (Test-Path $rexglue)) {
     if ((Get-FileSha256 $zip) -ne $baseline['SDK_ZIP_SHA256']) { throw "$zip is not the official ReXGlue $sdkVersion release" }
     Expand-Archive -Path $zip -DestinationPath $sdkDir -Force
 }
-$installed = "$(& $rexglue --version)".Trim()
+$installed = ("$(& $rexglue --version)".Trim() -split '\s+')[0]
 if ($installed -ne $sdkVersion) { throw "tools\rexglue has ReXGlue $installed; expected $sdkVersion (delete tools\rexglue to re-download)" }
 if ((Get-FileSha256 $rexglue) -ne $baseline['SHA256_bin/rexglue.exe']) {
     throw "$rexglue is not the stock ReXGlue $sdkVersion codegen (delete tools\rexglue to re-download)"
@@ -47,9 +49,9 @@ if ((Get-FileSha256 $rexglue) -ne $baseline['SHA256_bin/rexglue.exe']) {
 $codegenTool = Get-CodegenToolIdentity $root
 if ($codegenTool -ne 'stock') {
     $rexglue = Get-PatchedCodegenPath $root $codegenTool
-    $runtime = Join-Path (Split-Path $rexglue) 'rexruntime.dll'
-    if (-not (Test-Path -LiteralPath $rexglue -PathType Leaf) -or -not (Test-Path -LiteralPath $runtime -PathType Leaf)) {
-        Write-Host "Building the ReXGlue codegen from patches\rexglue-sdk ($codegenTool)..."
+    $toolFiles = @(Get-RexglueCodegenFiles $layout | ForEach-Object { Join-Path (Split-Path $rexglue) $_ })
+    if (@($toolFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count) {
+        Write-Host "Building the ReXGlue codegen from patches\$($layout.StackName) ($codegenTool)..."
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-patched-rexruntime.ps1') -Codegen
         if ($LASTEXITCODE) { throw "Building the patched ReXGlue codegen failed ($LASTEXITCODE)" }
     }

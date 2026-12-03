@@ -4,8 +4,7 @@
 #include <cfloat>
 #include <utility>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #include "agency_accent.h"
 #include "cheat_hooks.h"
@@ -14,6 +13,7 @@
 #include "controller_glyphs.h"
 #include "frame_counter.h"
 #include "settings.h"
+#include "window_host.h"
 
 namespace crackdown {
 namespace {
@@ -22,8 +22,7 @@ ImVec4 Accent() { return ImVec4(kAccentRed, kAccentGreen, kAccentBlue, 1.0f); }
 
 }  // namespace
 
-CheatMenuOverlay::CheatMenuOverlay(rex::ui::ImGuiDrawer* imgui_drawer, Controls controls)
-    : ImGuiDialog(imgui_drawer), controls_(std::move(controls)) {}
+CheatMenuOverlay::CheatMenuOverlay(Controls controls) : controls_(std::move(controls)) {}
 
 // The keys and buttons that went down while the menu was open, until they come up again.
 void CheatMenuOverlay::TrackKeys() {
@@ -120,7 +119,7 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
   const float em = base_size * scale;
   const float margin = em * 0.8f;
   float top = margin;
-  if (FrameCounterVisible(REXCVAR_GET(crackdown_show_frame_counter), GetGuestFrameStats())) {
+  if (FrameCounterVisible(Settings().show_frame_counter.Get(), GetGuestFrameStats())) {
     top += ImGui::GetFontSize() * 2.6f;
   }
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - margin, top), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
@@ -162,7 +161,8 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
   ImGui::PopStyleColor(2);
 }
 
-void CheatMenuOverlay::OnDraw(ImGuiIO& io) {
+bool CheatMenuOverlay::Draw(ImGuiIO& io) {
+  GateUnfocusedMouse(io);
   TrackKeys();
   if (!close_.requested()) {
     ReadInput();
@@ -171,9 +171,10 @@ void CheatMenuOverlay::OnDraw(ImGuiIO& io) {
     if (close_.Step(cheats::MenuInputHeld() || pressed_.any(), ImGui::GetTime())) {
       controls_.finished();
     }
-    return;
+    return true;
   }
   DrawPanel(io);
+  return true;
 }
 
 }  // namespace crackdown

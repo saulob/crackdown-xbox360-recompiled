@@ -3,7 +3,31 @@
 # so it is not included. tools/codegen.ps1 is the only codegen entry point.
 # The guests themselves are wired in cmake/crackdown_guests.cmake.
 
-find_package(rexglue 0.10.0 REQUIRED CONFIG)
+# The SDK version is the one the active patch stack pins (patches/rexglue-sdk-stack.env); tools/build-patched-rexruntime
+# checks the installed files against it.
+find_package(rexglue 0.12.0 EXACT REQUIRED CONFIG)
+
+# The SDK's rex::hid, rex::ui and rex::filesystem are runtime-loaded modules without an import library. The program
+# calls into them directly, so it links the import libraries the patched install adds.
+function(crackdown_add_sdk_import name)
+    add_library(crackdown::rex${name} SHARED IMPORTED)
+    set(_dir "${CRACKDOWN_SDK_DIR}")
+    if(WIN32)
+        set_target_properties(crackdown::rex${name} PROPERTIES
+            IMPORTED_CONFIGURATIONS "RELEASE;RELWITHDEBINFO;DEBUG"
+            IMPORTED_IMPLIB_RELEASE "${_dir}/lib/rex${name}.lib"
+            IMPORTED_IMPLIB_RELWITHDEBINFO "${_dir}/lib/rex${name}rd.lib"
+            IMPORTED_IMPLIB_DEBUG "${_dir}/lib/rex${name}d.lib"
+            IMPORTED_LOCATION_RELEASE "${_dir}/bin/rex${name}.dll"
+            IMPORTED_LOCATION_RELWITHDEBINFO "${_dir}/bin/rex${name}rd.dll"
+            IMPORTED_LOCATION_DEBUG "${_dir}/bin/rex${name}d.dll")
+    else()
+        set_target_properties(crackdown::rex${name} PROPERTIES IMPORTED_LOCATION "${_dir}/lib/librex${name}.so")
+    endif()
+endfunction()
+crackdown_add_sdk_import(hid)
+crackdown_add_sdk_import(ui)
+crackdown_add_sdk_import(filesystem)
 
 # Guest SEH scopes need asynchronous EH to trap hardware faults.
 set(REXGLUE_RECOMP_OPTIONS "")
@@ -27,12 +51,18 @@ function(rexglue_apply_recomp_settings target_name pch_header)
     target_compile_options(${target_name} PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 endfunction()
 
+# Links the SDK and stages its runtime libraries (rexglue_configure_target) next to a program or test.
+function(crackdown_link_sdk_runtime target_name)
+    target_link_libraries(${target_name} PRIVATE rex::sdk)
+    rexglue_configure_target(${target_name} ${ARGN})
+endfunction()
+
 macro(rexglue_setup_host_target target_name)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    target_link_libraries(${target_name} PRIVATE rex::runtime)
+    target_link_libraries(${target_name} PRIVATE rex::sdk)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/metadata/icons")
         rexglue_embed_metadata(${target_name}
             DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/metadata/icons"

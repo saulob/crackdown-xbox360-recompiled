@@ -1,9 +1,8 @@
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "guest_hooks.h"
+#include "settings.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -17,9 +16,6 @@
 #include <pthread.h>
 #include <sched.h>
 #endif
-
-REXCVAR_DEFINE_BOOL(native_audio_mixer_priority, true, "Audio",
-                    "Give the audio mixer callback thread native audio scheduling priority");
 
 
 namespace {
@@ -39,7 +35,7 @@ bool RaiseNativeAudioPriority() {
 // The XAudio client callback runs on the audio worker thread. That thread requests scheduling priority once.
 void crackdown::hooks::AudioMixerCallback(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   thread_local bool requested = false;
-  if (!requested && REXCVAR_GET(native_audio_mixer_priority)) {
+  if (!requested && crackdown::Settings().native_audio_mixer_priority.Get()) {
     requested = true;
     if (RaiseNativeAudioPriority()) {
       REXLOG_INFO("native_audio_mixer_priority: raised the audio mixer thread priority");

@@ -1,4 +1,4 @@
-// Headless runtime-linked tests for Lote 11 (real ReXGlue XdbfGameData, AchievementManager, UserProfile).
+// Headless runtime-linked tests for Lote 11 (real ReXGlue XDBF reader, AchievementManager, UserProfile).
 // Uses isolated temporary directories only; never touches real user_data or opens windows.
 
 #include <atomic>
@@ -10,13 +10,17 @@
 #include <string>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/system/achievement_manager.h>
-#include <rex/system/util/xdbf_utils.h>
-#include <rex/system/xam/user_display_name.h>
-#include <rex/system/xam/user_profile.h>
+#include <rex/filesystem/file_system_factory.h>
+#include <rex/init.h>
+#include <rex/filesystem/xdbf.h>
+#include <rex/kernel/types/content.h>
+#include <rex/xam/achievement_manager.h>
+#include <rex/xam/user_display_name.h>
+#include <rex/xam/user_profile.h>
 
 #include "launcher_achievements_loader.h"
+#include "setting_access.h"
+#include "xam/achievement_manager.h"
 #include "test_isolation.h"
 
 namespace fs = std::filesystem;
@@ -24,6 +28,8 @@ namespace fs = std::filesystem;
 namespace {
 
 int g_failures = 0;
+
+rex::filesystem::IFileSystemFactory* g_files = nullptr;
 
 void Expect(bool cond, const char* expr, int line) {
   if (!cond) {
@@ -127,27 +133,28 @@ std::vector<uint8_t> BuildXdbf(const std::vector<SyntheticEntry>& entries) {
 }
 
 void TestXdbfValidAndMalformed() {
-  using namespace rex::system;
-  using namespace rex::system::util;
+  using rex::filesystem::XDBFSection;
+  using rex::kernel::XLanguage;
 
   std::vector<SyntheticEntry> entries;
-  entries.push_back({static_cast<uint16_t>(XdbfSection::kMetadata), 0x58535443u, BuildXstc(1)});
-  entries.push_back({static_cast<uint16_t>(XdbfSection::kStringTable), 1,
+  entries.push_back({static_cast<uint16_t>(XDBFSection::kMetadata), 0x58535443u, BuildXstc(1)});
+  entries.push_back({static_cast<uint16_t>(XDBFSection::kStringTable), 1,
                      BuildXstr({{0x8000, "Synthetic Title"}, {1, "First"}, {2, "Earned"}, {3, "Locked"}})});
-  entries.push_back({static_cast<uint16_t>(XdbfSection::kStringTable), 4,
+  entries.push_back({static_cast<uint16_t>(XDBFSection::kStringTable), 4,
                      BuildXstr({{0x8000, "Titre Synthetique"}, {1, "Premier"}, {2, "Gagne"}, {3, "Bloque"}})});
-  entries.push_back({static_cast<uint16_t>(XdbfSection::kMetadata), 0x58414348u,
+  entries.push_back({static_cast<uint16_t>(XDBFSection::kMetadata), 0x58414348u,
                      BuildXach(7, 1, 2, 3, 42, 25, 0x9)});
-  entries.push_back({static_cast<uint16_t>(XdbfSection::kImage), 42, {0x89, 0x50, 0x4E, 0x47}});
+  entries.push_back({static_cast<uint16_t>(XDBFSection::kImage), 42, {0x89, 0x50, 0x4E, 0x47}});
 
   const auto valid_buf = BuildXdbf(entries);
-  XdbfGameData db(valid_buf.data(), valid_buf.size());
-  EXPECT(db.is_valid());
-  EXPECT(db.default_language() == XLanguage::kEnglish);
-  EXPECT(db.GetExistingLanguage(XLanguage::kFrench) == XLanguage::kFrench);
-  EXPECT(db.GetExistingLanguage(XLanguage::kJapanese) == XLanguage::kEnglish);
-  EXPECT(db.title(XLanguage::kEnglish) == "Synthetic Title");
-  EXPECT(db.title(XLanguage::kFrench) == "Titre Synthetique");
+  auto db_owner = g_files->OpenXDBF(valid_buf.data(), valid_buf.size());
+  const auto& db = *db_owner;
+  EXPECT(db.IsValid());
+  EXPECT(db.GetDefaultLanguage() == XLanguage::kEnglish);
+  EXPECT(db.GetSupportedLanguage(XLanguage::kFrench) == XLanguage::kFrench);
+  EXPECT(db.GetSupportedLanguage(XLanguage::kJapanese) == XLanguage::kEnglish);
+  EXPECT(db.GetTitle(XLanguage::kEnglish) == "Synthetic Title");
+  EXPECT(db.GetTitle(XLanguage::kFrench) == "Titre Synthetique");
 
   const auto achs = db.GetAchievements();
   EXPECT(achs.size() == 1);
@@ -157,12 +164,12 @@ void TestXdbfValidAndMalformed() {
     EXPECT(achs[0].image_id == 42);
     EXPECT(db.GetStringTableEntry(XLanguage::kFrench, achs[0].label_id) == "Premier");
   }
-  const auto icon = db.GetEntry(XdbfSection::kImage, 42);
+  const auto icon = db.GetEntry(XDBFSection::kImage, 42);
   EXPECT(icon.buffer != nullptr && icon.size == 4);
 
   // Malformed: null, truncated, overflow entry_count, out-of-bounds offset.
-  EXPECT(!XdbfGameData(nullptr, 0).is_valid());
-  EXPECT(!XdbfGameData(valid_buf.data(), 8).is_valid());
+  EXPECT(!g_files->OpenXDBF(nullptr, 0)->IsValid());
+  EXPECT(!g_files->OpenXDBF(valid_buf.data(), 8)->IsValid());
 
   std::vector<uint8_t> overflow_buf(24, 0);
   overflow_buf[0] = 'X';
@@ -173,15 +180,15 @@ void TestXdbfValidAndMalformed() {
   overflow_buf[9] = 0xFF;
   overflow_buf[10] = 0xFF;
   overflow_buf[11] = 0xFF;
-  EXPECT(!XdbfGameData(overflow_buf.data(), overflow_buf.size()).is_valid());
+  EXPECT(!g_files->OpenXDBF(overflow_buf.data(), overflow_buf.size())->IsValid());
 
   auto oob_buf = valid_buf;
   // Corrupt first entry's offset (header=24, section=2, id=8 -> offset at byte 34) to 0x7FFFFFFF.
   oob_buf[34] = 0x7F;
   oob_buf[35] = 0xFF;
-  XdbfGameData oob_db(oob_buf.data(), oob_buf.size());
-  EXPECT(oob_db.is_valid());
-  EXPECT(oob_db.GetEntry(XdbfSection::kMetadata, 0x58535443u).buffer == nullptr);
+  auto oob_db = g_files->OpenXDBF(oob_buf.data(), oob_buf.size());
+  EXPECT(oob_db->IsValid());
+  EXPECT(oob_db->GetEntry(XDBFSection::kMetadata, 0x58535443u).buffer == nullptr);
 }
 
 void TestAchievementManagerPersistenceAndNotifications() {
@@ -189,8 +196,8 @@ void TestAchievementManagerPersistenceAndNotifications() {
   EXPECT(iso.ok());
   const fs::path save_file = iso.path() / "achievements" / "4D5307DC.toml";
 
-  rex::system::AchievementManager mgr;
-  rex::system::AchievementInfo info;
+  rex::xam::AchievementManager mgr;
+  rex::Achievement info;
   info.id = 1;
   info.label = "Agency Agent";
   info.description = "Complete mission";
@@ -200,35 +207,37 @@ void TestAchievementManagerPersistenceAndNotifications() {
   mgr.SetUnlockSavePath(save_file);
 
   std::atomic<int> notifications{0};
-  mgr.RegisterNotificationCallback([&](const rex::system::AchievementEvent&) { ++notifications; });
+  const auto notification_guard =
+      mgr.RegisterNotificationCallback([&](const rex::xam::AchievementEvent&) { ++notifications; });
 
-  EXPECT(mgr.UnlockAchievement(999, rex::system::AchievementNotification::kShow) ==
-         rex::system::AchievementUnlockResult::kUnknownAchievement);
+  EXPECT(mgr.UnlockAchievement(999, rex::xam::AchievementNotification::kShow) ==
+         rex::xam::AchievementUnlockResult::kUnknownAchievement);
   EXPECT(notifications.load() == 0);
 
-  EXPECT(mgr.UnlockAchievement(1, rex::system::AchievementNotification::kShow) ==
-         rex::system::AchievementUnlockResult::kUnlocked);
+  EXPECT(mgr.UnlockAchievement(1, rex::xam::AchievementNotification::kShow) ==
+         rex::xam::AchievementUnlockResult::kUnlocked);
   EXPECT(notifications.load() == 1);
-  const uint64_t first_time = mgr.GetUnlockTime(1);
+  const uint64_t first_time = mgr.GetUnlockTime(1).value_or(0);
   EXPECT(first_time != 0);
   EXPECT(fs::exists(save_file));
   EXPECT(!fs::exists(fs::path(save_file.string() + ".tmp")));
 
   // Duplicate unlock suppresses notification and preserves timestamp.
-  EXPECT(mgr.UnlockAchievement(1, rex::system::AchievementNotification::kShow) ==
-         rex::system::AchievementUnlockResult::kAlreadyUnlocked);
+  EXPECT(mgr.UnlockAchievement(1, rex::xam::AchievementNotification::kShow) ==
+         rex::xam::AchievementUnlockResult::kAlreadyUnlocked);
   EXPECT(notifications.load() == 1);
-  EXPECT(mgr.GetUnlockTime(1) == first_time);
+  EXPECT(mgr.GetUnlockTime(1).value_or(0) == first_time);
 
   // Reload in a fresh manager: restores unlock + timestamp with zero notifications.
-  rex::system::AchievementManager reloaded;
+  rex::xam::AchievementManager reloaded;
   std::atomic<int> reload_notifications{0};
-  reloaded.RegisterNotificationCallback([&](const rex::system::AchievementEvent&) { ++reload_notifications; });
+  const auto reload_guard =
+      reloaded.RegisterNotificationCallback([&](const rex::xam::AchievementEvent&) { ++reload_notifications; });
   EXPECT(reloaded.RegisterAchievement(info));
   reloaded.SetUnlockSavePath(save_file);
   reloaded.LoadUnlockState();
   EXPECT(reloaded.IsUnlocked(1));
-  EXPECT(reloaded.GetUnlockTime(1) == first_time);
+  EXPECT(reloaded.GetUnlockTime(1).value_or(0) == first_time);
   EXPECT(reload_notifications.load() == 0);
 
   // Malformed key alongside valid key does not discard valid unlock.
@@ -236,33 +245,33 @@ void TestAchievementManagerPersistenceAndNotifications() {
     std::ofstream out(save_file, std::ios::binary | std::ios::app);
     out << "[unlocked.not_a_number]\nfiletime = 123\n";
   }
-  rex::system::AchievementManager resilient;
+  rex::xam::AchievementManager resilient;
   resilient.SetUnlockSavePath(save_file);
   resilient.LoadUnlockState();
   EXPECT(resilient.IsUnlocked(1));
-  EXPECT(resilient.GetUnlockTime(1) == first_time);
+  EXPECT(resilient.GetUnlockTime(1).value_or(0) == first_time);
   EXPECT(iso.SafeCleanup(fs::path(CRACKDOWN_REPO_ROOT)));
 }
 
 void TestUserProfileLocalDisplayName() {
-  rex::system::xam::UserProfile profile;
-  EXPECT(profile.xuid() == 0xB13EBABEBABEBABEULL);
-  EXPECT(profile.profile_id() == "User");
-  EXPECT(profile.signin_state() == 1);
+  rex::xam::UserProfile profile;
+  EXPECT(profile.GetXUID() == 0xB13EBABEBABEBABEULL);
+  EXPECT(profile.GetProfileID() == "User");
+  EXPECT(profile.GetSigninState() == 1);
 
   std::string name;
-  rex::cvar::SetFlagByName("local_player_1_name", "");
-  EXPECT(profile.display_name(0, &name));
+  crackdown::SetSettingText("local_player_1_name", "");
+  EXPECT(profile.GetDisplayName(0, &name));
   EXPECT(name == "User");
-  EXPECT(!profile.display_name(1, &name));
-  EXPECT(!profile.display_name(4, &name));
+  EXPECT(!profile.GetDisplayName(1, &name));
+  EXPECT(!profile.GetDisplayName(4, &name));
 
-  rex::cvar::SetFlagByName("local_player_1_name", "  Agent42  ");
-  EXPECT(profile.display_name(0, &name));
+  crackdown::SetSettingText("local_player_1_name", "  Agent42  ");
+  EXPECT(profile.GetDisplayName(0, &name));
   EXPECT(name == "Agent42");
-  EXPECT(profile.profile_id() == "User");
+  EXPECT(profile.GetProfileID() == "User");
 
-  rex::cvar::SetFlagByName("local_player_1_name", "");
+  crackdown::SetSettingText("local_player_1_name", "");
 }
 
 void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
@@ -276,13 +285,24 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
   fs::create_directories(fake_game_dir);
   fs::create_directories(iso_user_dir);
 
-  LauncherAchievementsLoader loader(nullptr, nullptr, nullptr);
+  LauncherAchievementsLoader loader;
+
+  // The pre-launch loader never constructs a title runtime; only an injected live runtime is read.
+  {
+    std::ifstream in(repo_root / "src" / "launcher_achievements_loader.cpp", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT(!text.empty());
+    EXPECT(text.find("make_unique<rex::kernel::TitleRuntime") == std::string::npos);
+    EXPECT(text.find("rex::kernel::TitleRuntime runtime") == std::string::npos);
+    EXPECT(text.find("live_runtime_->") != std::string::npos);
+  }
 
   // 1. Launcher starts without installed game.
   AchievementLoadRequest req{fake_game_dir, iso_user_dir, {}, false, false, 1};
   loader.EnsureLoaded(req);
   EXPECT(loader.state() == AchievementCatalogState::kGameNotInstalled);
-  EXPECT(!loader.owns_temporary_runtime());
+  EXPECT(loader.diagnostics().source == "none");
+  EXPECT(loader.icons()->count() == 0);
   const uint64_t r0 = loader.refresh_count();
   // Repeated access without state change does not refresh.
   loader.EnsureLoaded(req);
@@ -292,6 +312,8 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
   req.game_ready = true;
   loader.EnsureLoaded(req);
   EXPECT(loader.state() == AchievementCatalogState::kMetadataUnavailable);
+  EXPECT(loader.diagnostics().source == "default_xex_xdbf");
+  EXPECT(loader.icons()->count() == 0);
   EXPECT(loader.refresh_count() == r0 + 1);
 
   // 3. Installed game directory with invalid default.xex -> safe failure, not kGameNotInstalled.
@@ -303,7 +325,8 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
   loader.EnsureLoaded(req);
   EXPECT(loader.state() == AchievementCatalogState::kMetadataUnavailable ||
          loader.state() == AchievementCatalogState::kMetadataInvalid);
-  EXPECT(!loader.owns_temporary_runtime());
+  EXPECT(loader.diagnostics().source == "default_xex_xdbf");
+  EXPECT(loader.icons()->count() == 0);
 
   // 4. Optional read-only validation against real local Base and TU6 XEX metadata (never modifies game files).
   const fs::path real_base_dir = repo_root / "game" / "assets";
@@ -315,7 +338,9 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
     loader.Invalidate("game_installed");
     loader.EnsureLoaded(base_req);
     EXPECT(loader.state() == AchievementCatalogState::kReady);
-    EXPECT(loader.owns_temporary_runtime());
+    EXPECT(loader.diagnostics().source == "default_xex_xdbf");
+    EXPECT(loader.icons()->count() == loader.diagnostics().icons_available);
+    EXPECT(loader.icons()->count() > 0);
     const auto base_totals = TotalAchievements(loader.entries());
     const auto base_diag = loader.diagnostics();
     std::printf("  [READ-ONLY BASE XDBF] count=%d gamerscore=%dG icons=%d lang=%u->%u\n",
@@ -375,13 +400,15 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
       EXPECT(tu6_totals.unlocked == 1);
     }
 
-    // Reset releases temporary runtime so a fresh loader/runtime can initialize cleanly.
+    // Reset releases the icon cache so a fresh load starts clean and never needs a running title.
     loader.Reset();
-    EXPECT(!loader.owns_temporary_runtime());
+    EXPECT(loader.icons()->count() == 0);
     loader.EnsureLoaded(base_req);
     EXPECT(loader.state() == AchievementCatalogState::kReady);
+    EXPECT(loader.diagnostics().source == "default_xex_xdbf");
+    EXPECT(loader.icons()->count() > 0);
     loader.Reset();
-    EXPECT(!loader.owns_temporary_runtime());
+    EXPECT(loader.icons()->count() == 0);
   }
 
   EXPECT(iso.SafeCleanup(repo_root));
@@ -390,10 +417,23 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
 }  // namespace
 
 int main() {
+  rex::Config config;
+  config.modules = {"rexfilesystem"};
+  if (auto started = rex::Init(config); !started) {
+    std::printf("FAIL: crackdown_lote11_runtime_tests (module init: %s)\n", started.error().message.c_str());
+    return 1;
+  }
+  g_files = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
+  if (!g_files) {
+    std::printf("FAIL: crackdown_lote11_runtime_tests (file system factory)\n");
+    rex::Shutdown();
+    return 1;
+  }
   TestXdbfValidAndMalformed();
   TestAchievementManagerPersistenceAndNotifications();
   TestUserProfileLocalDisplayName();
   TestLauncherAchievementsLoaderLifecycleAndRealXdbf();
+  rex::Shutdown();
   if (g_failures == 0) {
     std::printf("PASS: crackdown_lote11_runtime_tests\n");
     return 0;

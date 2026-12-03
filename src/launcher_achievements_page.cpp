@@ -5,8 +5,7 @@
 
 #include <imgui.h>
 
-#include <rex/ui/overlay/achievement_icon_cache.h>
-
+#include "achievement_icons.h"
 #include "launcher_achievements.h"
 #include "launcher_l10n.h"
 
@@ -39,16 +38,16 @@ void DrawSummary(trg::Ui& ui, const AchievementTotals& totals, std::string_view 
   ui.Spacer(8);
 }
 
-void DrawRow(trg::Ui& ui, const AchievementEntry& entry, rex::ui::AchievementIconCache* icons) {
+void DrawRow(trg::Ui& ui, const AchievementEntry& entry, AchievementIconCache* icons) {
   const trg::Theme& theme = ui.theme();
   const float icon_size = kIconSize * ui.scale();
   const char* state = entry.unlocked ? Tr("UNLOCKED") : Tr("LOCKED");
 
   ImGui::PushID(static_cast<int>(entry.info.id));
   ImGui::BeginGroup();
-  rex::ui::ImmediateTexture* icon = icons ? icons->GetIcon(entry.info) : nullptr;
+  UiTexture* icon = icons ? icons->GetIcon(entry.info) : nullptr;
   if (icon) {
-    ImGui::ImageWithBg(reinterpret_cast<ImTextureID>(icon), ImVec2(icon_size, icon_size), ImVec2(0, 0), ImVec2(1, 1),
+    ImGui::ImageWithBg(icon->Ref(), ImVec2(icon_size, icon_size), ImVec2(0, 0), ImVec2(1, 1),
                        ImVec4(0, 0, 0, 0), entry.unlocked ? ImVec4(1, 1, 1, 1) : kLockedIconTint);
   } else {
     ImGui::Dummy(ImVec2(icon_size, icon_size));
@@ -81,7 +80,7 @@ void DrawRow(trg::Ui& ui, const AchievementEntry& entry, rex::ui::AchievementIco
 }  // namespace
 
 void DrawAchievementsPage(trg::Ui& ui, const std::vector<AchievementEntry>& entries,
-                          rex::ui::AchievementIconCache* icons, std::string_view player_name) {
+                          AchievementIconCache* icons, std::string_view player_name) {
   DrawSummary(ui, TotalAchievements(entries), player_name);
   for (const AchievementEntry& entry : entries) {
     DrawRow(ui, entry, icons);

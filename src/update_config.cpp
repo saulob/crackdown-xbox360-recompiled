@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include <rex/logging.h>
+#include <rex/logging/logger.h>
 
 #include "platform.h"
 #include "updater/update_platform.h"

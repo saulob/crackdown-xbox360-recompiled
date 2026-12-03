@@ -32,14 +32,17 @@ $work = Assert-SafeIsolatedPath (Join-Path $tempRoot "crackdown-lote16-release-$
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $shell = (Get-Process -Id $PID).Path
 $pkgScript = Join-Path $repoRoot 'tools\package-release.ps1'
+. (Join-Path $repoRoot 'tools\build-common.ps1')
+. (Join-Path $repoRoot 'tools\rexruntime-patch.ps1')
+$runtimeFiles = @(Get-RexglueStagedNames 'Release' (Get-RexglueLayout $repoRoot 'Release'))
+Check ($runtimeFiles.Count -gt 0) 'the release runtime inventory is not empty'
 
 function New-ValidReleaseFixture([string]$Name) {
     $dir = Assert-SafeIsolatedPath (Join-Path $work $Name) $work $repoRoot
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Write-Utf8 (Join-Path $dir 'crackdown.exe') 'SYNTHETIC-EXE'
     Write-Utf8 (Join-Path $dir 'trg-updater.exe') 'SYNTHETIC-UPDATER'
-    Write-Utf8 (Join-Path $dir 'rexruntime.dll') 'SYNTHETIC-RUNTIME'
-    Write-Utf8 (Join-Path $dir 'rexgpu-xenos.dll') 'SYNTHETIC-GPU'
+    foreach ($name in $runtimeFiles) { Write-Utf8 (Join-Path $dir $name) 'SYNTHETIC-RUNTIME' }
     Write-Utf8 (Join-Path $dir 'crackdown.toml') "# config`n"
     Write-Utf8 (Join-Path $dir 'README.txt') "Crackdown 0.6.2`n"
     Write-Utf8 (Join-Path $dir 'LICENSE') "MIT`n"
@@ -97,7 +100,7 @@ try {
     Check ($rZip.Code -eq 0) 'valid synthetic release ZIP passes'
 
     # 4. Missing required files rejected
-    foreach ($missing in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'licenses\ReXGlue-LICENSE.txt')) {
+    foreach ($missing in @('crackdown.exe') + $runtimeFiles + @('licenses\ReXGlue-LICENSE.txt')) {
         $d = New-ValidReleaseFixture ('missing-' + ($missing -replace '[^A-Za-z0-9]', '_'))
         Remove-Item -LiteralPath (Join-Path $d $missing) -Force
         $res = Invoke-VerifyOnly $d

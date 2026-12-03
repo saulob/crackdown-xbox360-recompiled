@@ -7,9 +7,8 @@
 #include <mutex>
 #include <utility>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "achievements_overlay_rules.h"
 #include "cheat_hooks.h"

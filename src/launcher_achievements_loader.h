@@ -2,23 +2,18 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
+#include "achievement_icons.h"
 #include "launcher_achievements.h"
 
-namespace rex {
-class Runtime;
-namespace system {
-class AchievementManager;
-}  // namespace system
-}  // namespace rex
-
-namespace rex::ui {
-class AchievementIconCache;
-class ImmediateDrawer;
-}  // namespace rex::ui
+namespace rex::kernel {
+class TitleRuntime;
+}  // namespace rex::kernel
 
 namespace crackdown {
 
@@ -45,12 +40,15 @@ struct AchievementLoadDiagnostics {
 };
 
 // Loads Crackdown achievement metadata for the launcher without starting gameplay.
-// Reuses an existing live Runtime when present; otherwise creates a short-lived tool_mode Runtime
-// that must be released via Reset() before gameplay creates the full Runtime.
+//
+// With a loaded TitleRuntime (live_runtime, valid only until the title is unloaded) it reads that runtime's XDBF and
+// achievement manager. Without one it reads the XDBF resource out of <game_dir>/default.xex through the SDK's
+// IFileSystemFactory and the unlock state from <user_dir>/achievements/<TITLEID>.toml. Nothing is kept loaded.
+//
+// icons() creates textures inside a dialog's Draw (ImGui context current); Reset() drops them.
 class LauncherAchievementsLoader {
  public:
-  LauncherAchievementsLoader(rex::Runtime* external_runtime, rex::system::AchievementManager* external_manager,
-                             rex::ui::ImmediateDrawer* immediate_drawer);
+  explicit LauncherAchievementsLoader(rex::kernel::TitleRuntime* live_runtime = nullptr);
   ~LauncherAchievementsLoader();
 
   LauncherAchievementsLoader(const LauncherAchievementsLoader&) = delete;
@@ -64,23 +62,17 @@ class LauncherAchievementsLoader {
 
   AchievementCatalogState state() const { return state_; }
   const std::vector<AchievementEntry>& entries() const { return entries_; }
-  rex::ui::AchievementIconCache* icons() const;
+  AchievementIconCache* icons() { return &icons_; }
   const AchievementLoadDiagnostics& diagnostics() const { return diag_; }
   uint64_t refresh_count() const { return refresh_count_; }
-  bool owns_temporary_runtime() const;
 
  private:
-  struct TempRuntime;
-
   void LoadFromLiveRuntime(const AchievementLoadRequest& request);
-  void LoadFromTemporaryRuntime(const AchievementLoadRequest& request);
+  void LoadFromGameFiles(const AchievementLoadRequest& request);
+  bool Publish(std::vector<AchievementEntry> loaded);
 
-  rex::Runtime* external_runtime_ = nullptr;
-  rex::system::AchievementManager* external_manager_ = nullptr;
-  rex::ui::ImmediateDrawer* immediate_drawer_ = nullptr;
-
-  std::unique_ptr<TempRuntime> temp_;
-  std::unique_ptr<rex::ui::AchievementIconCache> live_icons_;
+  rex::kernel::TitleRuntime* live_runtime_ = nullptr;
+  AchievementIconCache icons_;
 
   AchievementLoadRequest last_request_{};
   bool has_request_ = false;
@@ -90,5 +82,12 @@ class LauncherAchievementsLoader {
   AchievementLoadDiagnostics diag_{};
   uint64_t refresh_count_ = 0;
 };
+
+// Builds the entries of an XDBF reader in `language`, filling `icons`. `unlocked` answers per achievement id.
+std::vector<AchievementEntry> ReadAchievementEntries(const rex::filesystem::IXDBFTitleData& xdbf,
+                                                     uint32_t requested_language,
+                                                     const std::function<bool(uint32_t)>& unlocked,
+                                                     AchievementIconCache* icons, uint32_t* resolved_language,
+                                                     int* icons_available);
 
 }  // namespace crackdown

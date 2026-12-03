@@ -58,8 +58,8 @@ void TestAppImageCarriesOneExecutable() {
     executables += !leaf.empty() && leaf.find('/') == std::string::npos && leaf.find('.') == std::string::npos;
   }
   CHECK(executables == 1);
-  CHECK(expected.count("usr/bin/librexruntime.so"));
-  CHECK(expected.count("usr/bin/librexgpu-xenos.so"));
+  CHECK(Has(script, "RUNTIME_LIBS"));
+  CHECK(Has(script, "$(printf 'usr/bin/%s\\n' \"${RUNTIME_LIBS[@]}\")"));
   for (const std::string& entry : expected) {
     const std::string lower = [&] {
       std::string out = entry;
@@ -74,11 +74,11 @@ void TestAppImageCarriesOneExecutable() {
     CHECK(!Has(lower, ".header"));
     CHECK(!Has(lower, "4d5307dc"));
   }
-  CHECK(Has(script, "for f in crackdown librexruntime.so librexgpu-xenos.so crackdown.toml"));
+  CHECK(Has(script, "for f in crackdown \"${RUNTIME_LIBS[@]}\" crackdown.toml"));
   CHECK(Has(script, "strip --strip-unneeded \"$APPDIR/usr/bin/crackdown\"\n"));
   CHECK(Has(script, "check-guest-code.sh\" \"$ROOT\" tu6"));
   CHECK(Has(script, "readelf -d \"$APPDIR/usr/bin/crackdown\" | grep -q 'R.*PATH"));
-  CHECK(Has(script, "for f in usr/bin/crackdown usr/bin/librexruntime.so"));
+  CHECK(Has(script, "for f in usr/bin/crackdown \"${RUNTIME_LIBS[@]/#/usr/bin/}\""));
   // Nothing but the retired name is left of the second executable; the scanner refuses it.
   CHECK(Has(script, "crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* |"));
   CHECK(!Has(script, "$BIN/crackdown_tu6"));
@@ -116,7 +116,7 @@ void TestWindowsPackageCarriesOneExecutable() {
   CHECK(Has(script, "'VkLayer_*'"));
   CHECK(Has(script, "'renderdoc*'"));
   CHECK(Has(Read("tools/test-release-check.ps1"), "'save snapshots'"));
-  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml'))"));
+  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles)"));
   CHECK(Has(script, "$Updater = Join-Path $UpdaterBuild 'trg-updater.exe'"));
   CHECK(Has(script, "Copy-Item -LiteralPath $Updater $Stage"));
   CHECK(!Has(script, "Copy-Item (Join-Path $ReleaseBuild 'crackdown_tu6.exe')"));
@@ -178,7 +178,7 @@ void TestPersistentContentIsOutsideTheProgramFolder() {
     CHECK(!Has(text, "getenv"));
   }
   const std::string app = Read("src/crackdown_app.h");
-  CHECK(Has(app, "paths.update_data_root = crackdown::TitleUpdateFolder(paths.user_data_root);"));
+  CHECK(Has(app, "update_root.SetText(") && Has(app, "crackdown::TitleUpdateFolder(user_root)"));
   CHECK(!Has(app, "game_data_root = crackdown::TitleUpdateFolder"));
 }
 

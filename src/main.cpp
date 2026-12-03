@@ -2,4 +2,4 @@
 
 #include "crackdown_app.h"
 
-REX_DEFINE_APP(crackdown, CrackdownApp::Create)
+REX_DETAIL_ENTRY_POINTS(CrackdownApp::Main)

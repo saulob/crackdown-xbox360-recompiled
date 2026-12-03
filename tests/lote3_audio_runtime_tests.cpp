@@ -1,32 +1,40 @@
-// Headless runtime regression tests for Lote 3 audio, XMA and mixer hardening (patches 0119-0123).
-// Runs against the patched rexruntime.dll with a headless audio sink (zero audio playback, no window).
+// Headless runtime regression tests for Lote 3 audio, XMA and mixer hardening.
+// Runs the SDK kernel APU against a headless audio system (zero audio playback, no window).
 
 #include <atomic>
 #include <bit>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
+#include <string>
 #include <thread>
 #include <vector>
 
-#include <rex/audio/audio_driver.h>
-#include <rex/audio/audio_system.h>
-#include <rex/audio/xma/context.h>
-#include <rex/audio/xma/decoder.h>
-#include <rex/audio/xma/register_file.h>
-#include <rex/graphics/device_loss.h>
-#include <rex/image_info.h>
-#include <rex/kernel/init.h>
-#include <rex/logging/api.h>
+#include <rex/app/app.h>
+#include <rex/apu/audio_driver.h>
+#include <rex/apu/audio_system.h>
+#include <rex/cli.h>
+#include <rex/kernel/object/kernel_thread.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/platform/thread.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <rex/ppc/image.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include "gpu/xenos/device_loss.h"
+#include "kernel/apu.h"
+#include "kernel/title_state.h"
+#include "kernel/xma/decoder.h"
+#include "setting_access.h"
 
 namespace {
 
@@ -42,14 +50,14 @@ void Expect(bool cond, const char* expr, int line) {
 
 #define EXPECT(expr) Expect(static_cast<bool>(expr), #expr, __LINE__)
 
-using rex::X_STATUS;
-using rex::audio::AudioDriver;
-using rex::audio::AudioSystem;
-using rex::audio::XMA_CONTEXT_DATA;
-using rex::audio::XmaDecoder;
-using rex::audio::XmaRegister;
-using rex::system::object_ref;
-using rex::system::XThread;
+using rex::kernel::APU;
+using rex::kernel::KernelThread;
+using rex::kernel::TitleRuntime;
+using rex::kernel::X_HANDLE;
+using rex::kernel::X_STATUS;
+using rex::kernel::XMA_CONTEXT_DATA;
+using rex::kernel::XMADecoder;
+using rex::kernel::XMARegister;
 
 constexpr uint32_t kCodeBase = 0x82000000;
 constexpr uint32_t kCbBlocking = kCodeBase + 0x10;
@@ -57,54 +65,122 @@ constexpr uint32_t kCbSelfUnregister = kCodeBase + 0x20;
 constexpr uint32_t kCbCounting = kCodeBase + 0x30;
 constexpr uint32_t kThreadDummyEntry = kCodeBase + 0x40;
 
-class HeadlessAudioDriver : public AudioDriver {
+// Headless audio system with the contract of the device system: a stream queues at most max_queued_frames frames, the
+// device consumes one queued frame per 256 sample period (an underrun when none is queued) and reports it to the stream.
+class HeadlessAudioSystem final : public rex::apu::IAudioSystem {
  public:
-  HeadlessAudioDriver(rex::memory::Memory* memory, rex::thread::Semaphore* semaphore,
-                      std::atomic<int>* submits, std::atomic<int>* destroys)
-      : AudioDriver(memory), semaphore_(semaphore), submits_(submits), destroys_(destroys) {}
+  static constexpr auto kPeriod = std::chrono::microseconds(rex::apu::kAudioChannelSamples * 1000000ull /
+                                                            rex::apu::kAudioSampleRate);
 
-  ~HeadlessAudioDriver() override { destroys_->fetch_add(1, std::memory_order_acq_rel); }
+  HeadlessAudioSystem() : pump_([this](const std::stop_token& stop) {
+      auto next = std::chrono::steady_clock::now();
+      while (!stop.stop_requested()) {
+        {
+          std::lock_guard lock(mutex_);
+          for (auto& stream : streams_) {
+            if (!stream.on_played) {
+              continue;
+            }
+            if (stream.queued > 0) {
+              --stream.queued;
+            } else {
+              underruns.fetch_add(1, std::memory_order_acq_rel);
+            }
+            stream.on_played();
+          }
+        }
+        next += kPeriod;
+        std::this_thread::sleep_until(next);
+      }
+    }) {}
 
-  void SubmitFrame(uint32_t /*samples_ptr*/) override {
-    submits_->fetch_add(1, std::memory_order_acq_rel);
-    if (semaphore_) {
-      semaphore_->Release(1, nullptr);
-    }
+  ~HeadlessAudioSystem() override {
+    pump_.request_stop();
+    pump_.join();
   }
-
- private:
-  rex::thread::Semaphore* semaphore_ = nullptr;
-  std::atomic<int>* submits_ = nullptr;
-  std::atomic<int>* destroys_ = nullptr;
-};
-
-class HeadlessAudioSystem : public AudioSystem {
- public:
-  explicit HeadlessAudioSystem(rex::runtime::FunctionDispatcher* dispatcher)
-      : AudioSystem(dispatcher) {}
-  ~HeadlessAudioSystem() override { Shutdown(); }
 
   std::atomic<bool> fail_next_create{false};
   std::atomic<int> create_count{0};
   std::atomic<int> destroy_count{0};
   std::atomic<int> submit_count{0};
+  std::atomic<int> submit_refused{0};
+  std::atomic<uint64_t> underruns{0};
 
- protected:
-  X_STATUS CreateDriver(size_t /*index*/, rex::thread::Semaphore* semaphore,
-                        AudioDriver** out_driver) override {
+  rex::apu::AudioSettings& GetSettings() override { return settings_; }
+
+  rex::Result<rex::apu::AudioStreamID> OpenStream(rex::MoveOnlyFunction<void()> on_frame_played) override {
     if (fail_next_create.exchange(false, std::memory_order_acq_rel)) {
-      return X_STATUS_UNSUCCESSFUL;
+      return rex::Err<rex::apu::AudioStreamID>(rex::ErrorCategory::kRuntime, "stream refused");
     }
-    create_count.fetch_add(1, std::memory_order_acq_rel);
-    *out_driver = new HeadlessAudioDriver(memory_, semaphore, &submit_count, &destroy_count);
-    return X_STATUS_SUCCESS;
+    std::lock_guard lock(mutex_);
+    for (size_t i = 0; i < streams_.size(); ++i) {
+      if (!streams_[i].on_played) {
+        streams_[i].on_played = std::move(on_frame_played);
+        streams_[i].queued = 0;
+        create_count.fetch_add(1, std::memory_order_acq_rel);
+        return rex::apu::AudioStreamID(i + 1);
+      }
+    }
+    return rex::Err<rex::apu::AudioStreamID>(rex::ErrorCategory::kRuntime, "no free stream");
   }
 
-  void DestroyDriver(AudioDriver* driver) override { delete driver; }
+  void CloseStream(rex::apu::AudioStreamID stream) override {
+    std::lock_guard lock(mutex_);
+    const size_t index = static_cast<size_t>(stream) - 1;
+    if (index < streams_.size() && streams_[index].on_played) {
+      streams_[index].on_played = nullptr;
+      streams_[index].queued = 0;
+      destroy_count.fetch_add(1, std::memory_order_acq_rel);
+    }
+  }
+
+  rex::Result<void> Submit(rex::apu::AudioStreamID stream, rex::apu::AudioFrame) override {
+    std::lock_guard lock(mutex_);
+    const size_t index = static_cast<size_t>(stream) - 1;
+    if (index >= streams_.size() || !streams_[index].on_played) {
+      submit_refused.fetch_add(1, std::memory_order_acq_rel);
+      return std::unexpected(rex::Error(rex::ErrorCategory::kNotFound, "unknown stream"));
+    }
+    if (streams_[index].queued >= settings_.max_queued_frames.Get()) {
+      submit_refused.fetch_add(1, std::memory_order_acq_rel);
+      return std::unexpected(rex::Error(rex::ErrorCategory::kRuntime, "stream queue is full"));
+    }
+    ++streams_[index].queued;
+    submit_count.fetch_add(1, std::memory_order_acq_rel);
+    return {};
+  }
+
+  uint32_t GetOutputChannels() const override { return rex::apu::kAudioFrameChannels; }
+
+  rex::apu::AudioStats GetStats() const override {
+    std::lock_guard lock(mutex_);
+    rex::apu::AudioStats stats;
+    for (const auto& stream : streams_) {
+      if (stream.on_played) {
+        ++stats.open_streams;
+        stats.queued_frames += stream.queued;
+      }
+    }
+    stats.underruns = underruns.load(std::memory_order_acquire);
+    return stats;
+  }
+
+  void SetFocused(bool) override {}
+
+ private:
+  struct Stream {
+    rex::MoveOnlyFunction<void()> on_played;
+    uint32_t queued = 0;
+  };
+
+  rex::apu::AudioSettings settings_;
+  mutable std::mutex mutex_;
+  std::array<Stream, rex::apu::IAudioSystem::kMaxStreams> streams_;
+  std::jthread pump_;
 };
 
 struct CallbackHarness {
-  HeadlessAudioSystem* audio = nullptr;
+  APU* apu = nullptr;
   std::atomic<bool> in_blocking_cb{false};
   std::atomic<bool> release_blocking_cb{false};
   std::atomic<int> blocking_cb_calls{0};
@@ -115,7 +191,7 @@ struct CallbackHarness {
 
 CallbackHarness g_cb;
 
-void GuestBlockingCallback(PPCContext& /*ctx*/, uint8_t* /*base*/) {
+REX_FUNC(GuestBlockingCallback) {
   g_cb.blocking_cb_calls.fetch_add(1, std::memory_order_acq_rel);
   g_cb.in_blocking_cb.store(true, std::memory_order_release);
   while (!g_cb.release_blocking_cb.load(std::memory_order_acquire)) {
@@ -124,18 +200,18 @@ void GuestBlockingCallback(PPCContext& /*ctx*/, uint8_t* /*base*/) {
   g_cb.in_blocking_cb.store(false, std::memory_order_release);
 }
 
-void GuestSelfUnregisterCallback(PPCContext& /*ctx*/, uint8_t* /*base*/) {
+REX_FUNC(GuestSelfUnregisterCallback) {
   g_cb.self_unregister_calls.fetch_add(1, std::memory_order_acq_rel);
-  if (g_cb.audio) {
-    g_cb.audio->UnregisterClient(g_cb.self_unregister_index.load(std::memory_order_acquire));
+  if (g_cb.apu) {
+    g_cb.apu->UnregisterClient(g_cb.self_unregister_index.load(std::memory_order_acquire));
   }
 }
 
-void GuestCountingCallback(PPCContext& /*ctx*/, uint8_t* /*base*/) {
+REX_FUNC(GuestCountingCallback) {
   g_cb.counting_cb_calls.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void GuestDummyThread(PPCContext& /*ctx*/, uint8_t* /*base*/) {
+REX_FUNC(GuestDummyThread) {
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 
@@ -156,31 +232,48 @@ bool WaitUntil(const std::function<bool()>& pred, std::chrono::milliseconds time
   return true;
 }
 
-void TestAudioSystemLifecycleAndUnregister(rex::Runtime* runtime) {
+class HostApp final : public rex::app::App {
+ public:
+  HostApp() : App("crackdown_lote3_audio_runtime_tests") {}
+};
+
+rex::ppc::PPCImage MakeImage() {
+  rex::ppc::PPCImage image{};
+  image.code_base = kCodeBase;
+  image.code_size = 0x1000;
+  image.image_base = kCodeBase;
+  image.image_size = 0x10000;
+  image.func_mappings = kTestMappings;
+  return image;
+}
+
+void TestAudioSystemLifecycleAndUnregister(TitleRuntime& runtime) {
   std::printf("[1] AudioSystem unregister-during-callback, self-unregister, partial fail, shutdown\n");
-  HeadlessAudioSystem audio(runtime->function_dispatcher());
-  g_cb.audio = &audio;
-  EXPECT(audio.Setup(runtime->kernel_state()) == X_STATUS_SUCCESS);
+  HeadlessAudioSystem audio;
+  APU apu(runtime, &audio);
+  g_cb.apu = &apu;
+  EXPECT(apu.Setup());
 
   // Partial init failure: CreateDriver fails -> returns error, drains semaphore, slot stays free.
   audio.fail_next_create.store(true, std::memory_order_release);
-  size_t failed_idx = 99;
-  EXPECT(audio.RegisterClient(kCbCounting, 0x1111, &failed_idx) == X_STATUS_UNSUCCESSFUL);
+  auto failed = apu.RegisterClient(kCbCounting, 0x1111);
+  EXPECT(!failed && rex::kernel::ToXStatus(failed.error()) == rex::kernel::X_STATUS_UNSUCCESSFUL);
   EXPECT(audio.create_count.load() == 0);
 
   // Register blocking client 0 and verify UnregisterClient waits for active callback before DestroyDriver.
   g_cb.in_blocking_cb.store(false);
   g_cb.release_blocking_cb.store(false);
   g_cb.blocking_cb_calls.store(0);
-  size_t idx0 = 99;
-  EXPECT(audio.RegisterClient(kCbBlocking, 0x2222, &idx0) == X_STATUS_SUCCESS);
+  auto client0 = apu.RegisterClient(kCbBlocking, 0x2222);
+  EXPECT(client0);
+  const uint32_t idx0 = client0 ? *client0 : 99;
   EXPECT(idx0 == 0);
   EXPECT(WaitUntil([] { return g_cb.in_blocking_cb.load(std::memory_order_acquire); },
                    std::chrono::milliseconds(2000)));
 
   std::atomic<bool> unregister_done{false};
   std::thread unreg_thread([&] {
-    audio.UnregisterClient(idx0);
+    apu.UnregisterClient(idx0);
     unregister_done.store(true, std::memory_order_release);
   });
 
@@ -196,16 +289,17 @@ void TestAudioSystemLifecycleAndUnregister(rex::Runtime* runtime) {
   EXPECT(audio.destroy_count.load(std::memory_order_acquire) == 1);
 
   // Double unregister and SubmitFrame on unregistered/invalid indices are safe no-ops.
-  audio.UnregisterClient(idx0);
-  audio.UnregisterClient(99);
-  audio.SubmitFrame(idx0, 0);
-  audio.SubmitFrame(99, 0);
+  apu.UnregisterClient(idx0);
+  apu.UnregisterClient(99);
+  apu.SubmitFrame(idx0, 0);
+  apu.SubmitFrame(99, 0);
   EXPECT(audio.destroy_count.load(std::memory_order_acquire) == 1);
 
   // Self-unregister from inside callback must not deadlock.
   g_cb.self_unregister_calls.store(0);
-  size_t idx_self = 99;
-  EXPECT(audio.RegisterClient(kCbSelfUnregister, 0x3333, &idx_self) == X_STATUS_SUCCESS);
+  auto client_self = apu.RegisterClient(kCbSelfUnregister, 0x3333);
+  EXPECT(client_self);
+  const uint32_t idx_self = client_self ? *client_self : 99;
   g_cb.self_unregister_index.store(idx_self, std::memory_order_release);
   EXPECT(WaitUntil([&] { return audio.destroy_count.load(std::memory_order_acquire) == 2; },
                    std::chrono::milliseconds(2000)));
@@ -213,40 +307,79 @@ void TestAudioSystemLifecycleAndUnregister(rex::Runtime* runtime) {
 
   // Independent clients: destroying client A does not stop client B.
   g_cb.counting_cb_calls.store(0);
-  size_t idx_a = 99, idx_b = 99;
-  EXPECT(audio.RegisterClient(kCbCounting, 0x4444, &idx_a) == X_STATUS_SUCCESS);
-  EXPECT(audio.RegisterClient(kCbCounting, 0x5555, &idx_b) == X_STATUS_SUCCESS);
-  audio.UnregisterClient(idx_a);
+  auto client_a = apu.RegisterClient(kCbCounting, 0x4444);
+  auto client_b = apu.RegisterClient(kCbCounting, 0x5555);
+  EXPECT(client_a);
+  EXPECT(client_b);
+  apu.UnregisterClient(client_a ? *client_a : 99);
   const int before_b = g_cb.counting_cb_calls.load(std::memory_order_acquire);
   EXPECT(WaitUntil([&] { return g_cb.counting_cb_calls.load(std::memory_order_acquire) > before_b; },
                    std::chrono::milliseconds(2000)));
 
+  // Callbacks are paced at the device period: at least 5.2 ms apart, so one client cannot be called back to back.
+  {
+    g_cb.counting_cb_calls.store(0);
+    const auto window = std::chrono::milliseconds(300);
+    const auto start = std::chrono::steady_clock::now();
+    const int first = g_cb.counting_cb_calls.load(std::memory_order_acquire);
+    std::this_thread::sleep_for(window);
+    const int calls = g_cb.counting_cb_calls.load(std::memory_order_acquire) - first;
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    const int ceiling = static_cast<int>(elapsed / std::chrono::microseconds(5333 * 39 / 40)) + 2;
+    EXPECT(calls > 0);
+    EXPECT(calls <= ceiling);
+  }
+  EXPECT(audio.GetStats().open_streams == 1);
+
+  // The audio system refuses a frame beyond max_queued_frames and a frame for a stream that is not open.
+  {
+    std::array<float, rex::apu::kAudioFrameSamples> frame{};
+    uint32_t live = 0;
+    for (uint32_t id = 1; id <= rex::apu::IAudioSystem::kMaxStreams && live == 0; ++id) {
+      if (audio.Submit(rex::apu::AudioStreamID(id), frame)) {
+        live = id;
+      }
+    }
+    EXPECT(live != 0);
+    if (live != 0) {
+      const uint32_t limit = audio.GetSettings().max_queued_frames.Get();
+      uint32_t accepted = 0;
+      uint32_t refused = 0;
+      for (uint32_t i = 0; i < limit * 2; ++i) {
+        (audio.Submit(rex::apu::AudioStreamID(live), frame) ? accepted : refused)++;
+      }
+      EXPECT(refused > 0);
+      EXPECT(accepted <= limit);
+    }
+    EXPECT(!audio.Submit(rex::apu::AudioStreamID(0), frame));
+  }
+
   // Pause -> Shutdown must not deadlock, and repeated Shutdown must be idempotent.
-  audio.Pause();
-  audio.Shutdown();
-  audio.Shutdown();
+  apu.SetPaused(true);
+  apu.Shutdown();
+  apu.Shutdown();
   EXPECT(audio.destroy_count.load(std::memory_order_acquire) == audio.create_count.load(std::memory_order_acquire));
-  g_cb.audio = nullptr;
+  g_cb.apu = nullptr;
 }
 
-void TestXmaDecoderLifecycleAndGuards(rex::Runtime* runtime) {
+void TestXmaDecoderLifecycleAndGuards(TitleRuntime& runtime) {
   std::printf("[2] XmaDecoder context reuse, stall guard, continuation-pending, invalid input, shutdown\n");
-  auto decoder = std::make_unique<XmaDecoder>(runtime->function_dispatcher());
-  EXPECT(decoder->Setup(runtime->kernel_state()) == X_STATUS_SUCCESS);
+  auto decoder = std::make_unique<XMADecoder>(StateOf(runtime).GetFunctionDispatcher());
+  EXPECT(decoder->Setup() == rex::kernel::X_STATUS_SUCCESS);
 
-  auto* mem = runtime->memory();
+  auto* mem = StateOf(runtime).GetAddressSpace();
   const uint32_t ctx_ptr = decoder->AllocateContext();
   EXPECT(ctx_ptr != 0);
-  auto* ctx_host = mem->TranslateVirtual(ctx_ptr);
+  auto* ctx_host = mem->TranslateVirtual<uint8_t*>(ctx_ptr);
 
   // Allocate guest input & output buffers.
-  const uint32_t in_buf0 = mem->SystemHeapAlloc(4096, 2048, rex::memory::kSystemHeapPhysical);
-  const uint32_t out_buf = mem->SystemHeapAlloc(8192, 256, rex::memory::kSystemHeapPhysical);
+  const uint32_t in_buf0 = mem->SystemHeapAlloc(4096, 2048, rex::kernel::kSystemHeapPhysical);
+  const uint32_t out_buf = mem->SystemHeapAlloc(8192, 256, rex::kernel::kSystemHeapPhysical);
   EXPECT(in_buf0 != 0 && out_buf != 0);
   const uint32_t in_buf0_phys = mem->GetPhysicalAddress(in_buf0);
   const uint32_t out_buf_phys = mem->GetPhysicalAddress(out_buf);
-  std::memset(mem->TranslateVirtual(in_buf0), 0, 4096);
-  std::memset(mem->TranslateVirtual(out_buf), 0, 8192);
+  std::memset(mem->TranslateVirtual<uint8_t*>(in_buf0), 0, 4096);
+  std::memset(mem->TranslateVirtual<uint8_t*>(out_buf), 0, 8192);
 
   // Case A: Input-starved context -> 0096 stall guard aligns output_buffer_write_offset == read_offset.
   {
@@ -262,7 +395,7 @@ void TestXmaDecoderLifecycleAndGuards(rex::Runtime* runtime) {
     d.output_buffer_ptr = out_buf_phys;
     d.Store(ctx_host);
 
-    const uint32_t kick_addr = 0x7FEA0000u + static_cast<uint32_t>(XmaRegister::Context0Kick) * 4u;
+    const uint32_t kick_addr = 0x7FEA0000u + static_cast<uint32_t>(XMARegister::Context0Kick) * 4u;
     decoder->WriteRegister(kick_addr, std::byteswap(1u));
     EXPECT(decoder->BlockOnContext(ctx_ptr, false));
 
@@ -273,7 +406,7 @@ void TestXmaDecoderLifecycleAndGuards(rex::Runtime* runtime) {
 
   // Case B: Split frame header at end of buffer 0 with buffer 1 invalid -> 0123 waits (no error_status=4).
   {
-    uint8_t* pkt = mem->TranslateVirtual(in_buf0);
+    uint8_t* pkt = mem->TranslateVirtual<uint8_t*>(in_buf0);
     std::memset(pkt, 0, 2048);
     // XMA2 packet with 1 frame starting at bit 2048*8 - 8 (last 8 bits < 15-bit header), skip=0.
     const uint32_t first_rel = 2048 * 8 - 8 - 32;
@@ -295,7 +428,7 @@ void TestXmaDecoderLifecycleAndGuards(rex::Runtime* runtime) {
     d.subframe_decode_count = 1;
     d.Store(ctx_host);
 
-    const uint32_t kick_addr = 0x7FEA0000u + static_cast<uint32_t>(XmaRegister::Context0Kick) * 4u;
+    const uint32_t kick_addr = 0x7FEA0000u + static_cast<uint32_t>(XMARegister::Context0Kick) * 4u;
     decoder->WriteRegister(kick_addr, std::byteswap(1u));
     EXPECT(decoder->BlockOnContext(ctx_ptr, false));
 
@@ -321,60 +454,85 @@ void TestXmaDecoderLifecycleAndGuards(rex::Runtime* runtime) {
   decoder->Shutdown();
 }
 
-void TestAudioPriorityAndGpuLossShutdown(rex::Runtime* runtime) {
-  std::printf("[3] Guest audio thread priority (0121) and shutdown after GPU device loss\n");
-  object_ref<XThread> t(
-      new XThread(runtime->kernel_state(), 64 * 1024, 0, kThreadDummyEntry, 0, 0, true, false));
-  EXPECT(t->Create() == X_STATUS_SUCCESS);
-  t->SetPriority(15);
-  EXPECT(t->QueryPriority() == rex::thread::ThreadPriority::kHighest);
-  t->SetPriority(16);
-  EXPECT(t->QueryPriority() == rex::thread::ThreadPriority::kHighest);
-  t->SetPriority(0);
-  EXPECT(t->QueryPriority() == rex::thread::ThreadPriority::kNormal);
-  t->Wait(0, 0, 0, nullptr);
-  t.reset();
+void TestAudioPriorityAndGpuLossShutdown(TitleRuntime& runtime) {
+  std::printf("[3] Guest audio thread priority and shutdown after GPU device loss\n");
+  auto dummy = std::make_unique<KernelThread>(runtime, 64 * 1024, 0, kThreadDummyEntry, 0, 0, true, false);
+  auto launched = runtime.GetThreadRegistry().Launch(std::move(dummy));
+  EXPECT(launched);
+  if (launched) {
+    {
+      auto t = runtime.GetThreadRegistry().FindByHandle(*launched);
+      EXPECT(t);
+      if (t) {
+        t->SetPriority(15);
+        EXPECT(t->GetHostPriority() == rex::platform::ThreadPriority::kHighest);
+        t->SetPriority(16);
+        EXPECT(t->GetHostPriority() == rex::platform::ThreadPriority::kHighest);
+        t->SetPriority(0);
+        EXPECT(t->GetHostPriority() == rex::platform::ThreadPriority::kNormal);
+      }
+    }
+    runtime.GetThreadRegistry().GetObjectWaiter().WaitGuestObject(*launched, 0, 0, 0, nullptr);
+    rex::kernel::CloseOwned(runtime.GetObjectTable(), *launched);
+  }
 
-  // Simulated terminal GPU device loss triggers AudioSystem::Shutdown cleanly and keeps first fault.
-  HeadlessAudioSystem audio(runtime->function_dispatcher());
-  EXPECT(audio.Setup(runtime->kernel_state()) == X_STATUS_SUCCESS);
-  size_t idx = 99;
-  EXPECT(audio.RegisterClient(kCbCounting, 0x7777, &idx) == X_STATUS_SUCCESS);
+  // Simulated terminal GPU device loss triggers APU::Shutdown cleanly and keeps first fault.
+  HeadlessAudioSystem audio;
+  APU apu(runtime, &audio);
+  EXPECT(apu.Setup());
+  auto client = apu.RegisterClient(kCbCounting, 0x7777);
+  EXPECT(client);
 
-  rex::graphics::GpuDeviceLossMonitor monitor;
+  rex::gpu::GpuDeviceLossMonitor monitor;
   const bool reported = monitor.ReportFatal(
-      rex::graphics::GpuBackend::kD3D12, rex::graphics::GpuFaultOperation::kQueueSubmit,
-      "Lote3AudioGpuLoss", rex::graphics::gpu_codes::kDxgiErrorDeviceHung,
-      rex::graphics::gpu_codes::kDxgiErrorDeviceHung, [](const auto&) {},
-      [&](const auto&) { audio.Shutdown(); });
+      rex::gpu::GpuBackend::kD3D12, rex::gpu::GpuFaultOperation::kQueueSubmit,
+      "Lote3AudioGpuLoss", rex::gpu::gpu_codes::kDxgiErrorDeviceHung,
+      rex::gpu::gpu_codes::kDxgiErrorDeviceHung, [](const auto&) {},
+      [&](const auto&) { apu.Shutdown(); });
   EXPECT(reported);
   EXPECT(monitor.IsLost());
   EXPECT(audio.destroy_count.load(std::memory_order_acquire) == 1);
+  EXPECT(monitor.phase() == rex::gpu::GpuDeviceLossPhase::kShutdownRequested);
+
+  // A second fault keeps the first record and does not shut the audio down again.
+  int second_shutdowns = 0;
+  const bool second = monitor.ReportFatal(
+      rex::gpu::GpuBackend::kVulkan, rex::gpu::GpuFaultOperation::kQueueSubmit, "Lote3SecondFault",
+      rex::gpu::gpu_codes::kVkErrorDeviceLost, 0, [](const auto&) {},
+      [&](const auto&) { ++second_shutdowns; apu.Shutdown(); });
+  EXPECT(!second);
+  EXPECT(second_shutdowns == 0);
+  EXPECT(monitor.secondary_suppressed() == 1);
+  EXPECT(monitor.HasRecord());
+  EXPECT(std::string(monitor.record().site) == "Lote3AudioGpuLoss");
+  EXPECT(monitor.record().backend == rex::gpu::GpuBackend::kD3D12);
+
+  // Shutdown after the loss is idempotent and leaves nothing open.
+  apu.Shutdown();
+  EXPECT(audio.destroy_count.load(std::memory_order_acquire) == 1);
+  EXPECT(audio.GetStats().open_streams == 0);
 }
 
 }  // namespace
 
 int main() {
-  rex::InitLoggingEarly();
   const auto user_data = std::filesystem::temp_directory_path() / "crackdown_lote3_audio_runtime_tests";
   std::filesystem::create_directories(user_data);
 
-  auto runtime = std::make_unique<rex::Runtime>(std::filesystem::path{}, user_data);
-  rex::RuntimeConfig config;
-  config.kernel_init = rex::kernel::InitializeKernel;
-  rex::PPCImageInfo image{};
-  image.code_base = kCodeBase;
-  image.code_size = 0x1000;
-  image.image_base = kCodeBase;
-  image.image_size = 0x10000;
-  image.func_mappings = kTestMappings;
-  EXPECT(runtime->Setup(image, std::move(config)) == X_STATUS_SUCCESS);
-
-  TestAudioSystemLifecycleAndUnregister(runtime.get());
-  TestXmaDecoderLifecycleAndGuards(runtime.get());
-  TestAudioPriorityAndGpuLossShutdown(runtime.get());
+  HostApp app;
+  const std::string root_argument = "--app.root=" + user_data.string();
+  EXPECT(app.Init(rex::CLIArgList::Parse(std::vector<std::string>{root_argument})));
+  EXPECT(crackdown::SetSettingText("title.entry", ""));
+  auto runtime = std::make_unique<TitleRuntime>(MakeImage());
+  EXPECT(runtime->Load());
+  if (runtime->IsLoaded()) {
+    TestAudioSystemLifecycleAndUnregister(*runtime);
+    TestXmaDecoderLifecycleAndGuards(*runtime);
+    TestAudioPriorityAndGpuLossShutdown(*runtime);
+  }
 
   runtime.reset();
+  app.Shutdown();
   std::error_code ec;
   std::filesystem::remove_all(user_data, ec);
   std::printf("%s: %d failure(s)\n", g_failures ? "FAIL" : "PASS", g_failures);

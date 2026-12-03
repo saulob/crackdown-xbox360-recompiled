@@ -9,13 +9,13 @@
 #include <thread>
 #include <vector>
 
-#include <rex/graphics/device_loss.h>
+#include <gpu/xenos/device_loss.h>
 
 #include "check.h"
 
 namespace {
 
-using namespace rex::graphics;
+using namespace rex::gpu;
 
 std::string ReadPatch(const char* prefix) {
   for (const auto& entry : std::filesystem::directory_iterator(CRACKDOWN_PATCH_DIR)) {
@@ -275,30 +275,32 @@ void TestVulkanVramFallbackPolicy() {
 
 void TestLote2PatchStackAndAbiGuards() {
   const std::string p113 = ReadPatch("0113-");
-  const std::string p114 = ReadPatch("0114-");
+  const std::string p114_d3d12 =
+      check::ReadText(std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/gpu/xenos/d3d12/pipeline_cache.cpp");
+  const std::string p114_vulkan =
+      check::ReadText(std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/gpu/xenos/vulkan/pipeline_cache.cpp");
   const std::string p115 = ReadPatch("0115-");
   const std::string p116 = ReadPatch("0116-");
   const std::string p117 = ReadPatch("0117-");
   const std::string p118 = ReadPatch("0118-");
 
-  CHECK(!p113.empty() && !p114.empty() && !p115.empty() && !p116.empty() && !p117.empty() &&
+  CHECK(!p113.empty() && !p114_d3d12.empty() && !p114_vulkan.empty() && !p115.empty() && !p116.empty() && !p117.empty() &&
         !p118.empty());
 
   // 0113: idempotent CommandProcessor::Shutdown and GraphicsSystem diagnostic preservation,
   // without altering GraphicsSystem header layout (ABI preservation).
   CHECK(Has(p113, "if (write_ptr_index_event_)"));
-  CHECK(Has(p113, "if (worker_thread_)"));
+  CHECK(Has(p113, "worker_thread_ = ScopeGuard();"));
   CHECK(Has(p113, "monitor.record().summary"));
-  CHECK(!Has(p113, "include/rex/graphics/graphics_system.h"));
+  CHECK(!Has(p113, "include/rex/gpu/graphics_system.h"));
 
-  // 0114: D3D12 + Vulkan pipeline cache pending flush fix.
-  CHECK(Has(p114, "src/graphics/d3d12/pipeline_cache.cpp"));
-  CHECK(Has(p114, "src/graphics/vulkan/pipeline_cache.cpp"));
-  CHECK(Has(p114, "if (!shader && !write_pipeline && !flush_shaders && !flush_pipelines)"));
+  // 0114 is upstream in v0.12: both pipeline caches keep the pending-flush condition.
+  CHECK(Has(p114_d3d12, "if (!shader && !write_pipeline && !flush_shaders && !flush_pipelines)"));
+  CHECK(Has(p114_vulkan, "if (!shader && !write_pipeline && !flush_shaders && !flush_pipelines)"));
 
   // 0115: D3D12 DRED cvar, Close/Reset/Signal HRESULT checks, bounded fence wait, UINT64_MAX
   // check, safe async submission shutdown, presenter DEVICE_HUNG/DRIVER_INTERNAL_ERROR.
-  CHECK(Has(p115, "REXCVAR_DEFINE_BOOL(d3d12_crash_tracking, true"));
+  CHECK(Has(p115, "REX_SETTING(bool, crash_tracking, true"));
   CHECK(Has(p115, "if (completed_value == UINT64_MAX)"));
   CHECK(Has(p115, "WaitForSingleObject(fence_completion_event_, 100)"));
   CHECK(Has(p115, "GpuFaultOperation::kCommandListClose"));
@@ -314,7 +316,7 @@ void TestLote2PatchStackAndAbiGuards() {
 
   // 0117: Vulkan VK_EXT_device_fault without altering VulkanDevice struct layout (ABI),
   // null-device fallback, bounded VRAM fallback, bounded submission tracker wait.
-  CHECK(!Has(p117, "include/rex/ui/vulkan/device.h"));
+  CHECK(!Has(p117, "ui/vulkan/device.h"));
   CHECK(Has(p117, "EXT_device_fault"));
   CHECK(Has(p117, "BuildMemoryTypeFallbackOrder"));
   CHECK(Has(p117, "AllocateMemoryWithFallback"));
@@ -328,7 +330,8 @@ void TestLote2PatchStackAndAbiGuards() {
   CHECK(Has(p118, "spv::OpSelect"));
   CHECK(Has(p118, "maxImageDimension2D"));
 
-  // Ensure unique patch numbers across patches/rexglue-sdk and Lote 1 patches preserved.
+  // Patch numbers are unique, and every Lote 1 and Lote 2 number is either a candidate or decided in the ledger.
+  const std::string ledger = check::ReadText(std::filesystem::path(CRACKDOWN_REPO_ROOT) / "docs/rexglue-v0.12-migration-ledger.md");
   std::set<std::string> numbers;
   for (const auto& entry : std::filesystem::directory_iterator(CRACKDOWN_PATCH_DIR)) {
     const std::string name = entry.path().filename().string();
@@ -337,17 +340,17 @@ void TestLote2PatchStackAndAbiGuards() {
     CHECK(numbers.insert(num).second);
   }
   for (const char* lote1 : {"0105", "0106", "0107", "0108", "0109", "0110", "0111", "0112"}) {
-    CHECK(numbers.count(lote1) == 1);
+    CHECK(numbers.count(lote1) == 1 || Has(ledger, (std::string("`") + lote1 + "-").c_str()));
   }
   for (const char* lote2 : {"0113", "0114", "0115", "0116", "0117", "0118"}) {
-    CHECK(numbers.count(lote2) == 1);
+    CHECK(numbers.count(lote2) == 1 || Has(ledger, (std::string("`") + lote2 + "-").c_str()));
   }
 
-  // Ensure tools/rexruntime-patch.ps1 refuses stock GPU plugin as well as stock runtime.
+  // tools/rexruntime-patch.ps1 refuses a stock runtime and a stock GPU library.
   const std::filesystem::path patch_script =
       std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../../tools/rexruntime-patch.ps1";
   const std::string script_text = check::ReadText(patch_script);
-  CHECK(Has(script_text, "if (-not $stock -and $isStock)"));
+  CHECK(Has(script_text, "if (-not $stock -and $isStock -and ($file.IsRuntime -or -not $Layout.Modular))"));
 }
 
 }  // namespace
