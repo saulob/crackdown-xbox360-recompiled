@@ -230,6 +230,19 @@ function Build-TestCatalog {
         $catalog.Add((Test-Step $target -Exe $target -Target $target -Kind 'pure' -Groups $groups -Quiet -Nominal 1))
     }
 
+    $packageRoot = if ($env:CRACKDOWN_DLC_PACKAGES) { $env:CRACKDOWN_DLC_PACKAGES } else { 'E:\Decomp_Downloads\Crackdown' }
+    $realPackages = @()
+    foreach ($pack in @(@('four-play', 'E4DDBC100F97B6954B84E82ED807E79B5A4314C04D'), @('free-for-all', 'AA10729E62721B4EAF674486684E31CD9B94AC4F4D'))) {
+        $found = if (Test-Path -LiteralPath $packageRoot -PathType Container) {
+            Get-ChildItem -LiteralPath $packageRoot -Recurse -File -Filter $pack[1] | Select-Object -First 1
+        }
+        if ($found) { $realPackages += @('--package', $found.FullName, '--expect', $pack[0]) }
+    }
+    if ($realPackages.Count -gt 0 -and $pureGroupMap.ContainsKey('dlc_tests')) {
+        $catalog.Add((Test-Step 'dlc_tests (real Four-Play and Free-For-All packages)' -Exe 'dlc_tests' -Target 'dlc_tests' `
+            -Key 'dlc_tests (real packages)' -Arguments $realPackages -Kind 'pure' -Groups $pureGroupMap['dlc_tests'] -Quiet -Nominal 30))
+    }
+
     $releaseUpdater = Join-Path $script:RepoRoot 'build-release\trg-updater-clang64\trg-updater.exe'
     if (Test-Path -LiteralPath $releaseUpdater -PathType Leaf) {
         $catalog.Add((Test-Step 'update_helper_tests (release CLANG64 trg-updater.exe)' -Exe 'update_helper_tests' -Target 'update_helper_tests' `

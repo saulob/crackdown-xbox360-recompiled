@@ -30,6 +30,7 @@ ContentSnapshot ReadContentSnapshot(const std::filesystem::path& user_data_root,
                                     const TitleUpdateDescriptor& update) {
   ContentSnapshot snapshot;
   snapshot.title_update = CheckTitleUpdate(user_data_root, update);
+  RepairDlcLicenseMasks(user_data_root);
   snapshot.dlc = ListInstalledDlc(user_data_root);
   snapshot.title_update_build_available = title_update_build_available;
   snapshot.saves = CheckSaves(user_data_root);

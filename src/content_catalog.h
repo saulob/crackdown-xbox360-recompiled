@@ -37,10 +37,11 @@ struct DlcIdentity {
   const char* name;
   const char* content_id;     // upper-case hex of the package's content ID, also its folder name
   const char* marker_file;    // a package path only this pack carries
+  uint32_t license_mask;      // what the package's license table grants
 };
 inline constexpr DlcIdentity kDlcIdentities[] = {
-    {DlcPack::kFourPlay, "Four-Play Pack", "E4DDBC100F97B6954B84E82ED807E79B5A4314C0", "Streaming/FullCity_DLCAgents.resblock"},
-    {DlcPack::kFreeForAll, "Free-For-All Pack", "AA10729E62721B4EAF674486684E31CD9B94AC4F", "Digest2.txt"},
+    {DlcPack::kFourPlay, "Four-Play Pack", "E4DDBC100F97B6954B84E82ED807E79B5A4314C0", "Streaming/FullCity_DLCAgents.resblock", 1},
+    {DlcPack::kFreeForAll, "Free-For-All Pack", "AA10729E62721B4EAF674486684E31CD9B94AC4F", "Digest2.txt", 1},
 };
 
 inline const DlcIdentity* IdentityOf(DlcPack pack) {

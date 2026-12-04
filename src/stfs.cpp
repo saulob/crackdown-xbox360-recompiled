@@ -47,6 +47,11 @@ uint32_t Le16(const uint8_t* p) {
   return p[0] | uint32_t(p[1]) << 8;
 }
 
+// All-ones licensee: the license is not bound to a user or console, so its flags stay clear.
+bool IsUnrestrictedLicensee(const uint8_t* entry) {
+  return std::all_of(entry, entry + 8, [](uint8_t byte) { return byte == 0xFF; });
+}
+
 bool HasPackageMagic(const uint8_t* header) {
   return std::memcmp(header, "LIVE", 4) == 0 || std::memcmp(header, "PIRS", 4) == 0 ||
          std::memcmp(header, "CON ", 4) == 0;
@@ -147,7 +152,7 @@ uint32_t Package::license_mask() const {
   uint32_t mask = 0;
   for (size_t i = 0; i < kLicenseEntries; ++i) {
     const uint8_t* entry = header_ + kLicenseOffset + i * kLicenseBytes;
-    if (Be32(entry + 12) != 0) {
+    if (Be32(entry + 12) != 0 || IsUnrestrictedLicensee(entry)) {
       mask |= Be32(entry + 8);
     }
   }

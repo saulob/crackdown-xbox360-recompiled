@@ -436,6 +436,57 @@ ContentResult InstallDlc(const fs::path& package, const fs::path& user_data_root
   return {};
 }
 
+namespace {
+
+bool RewriteLicenseMask(const fs::path& header, uint32_t mask) {
+  Bytes data(kContentHeaderBytes, 0);
+  {
+    std::ifstream in(header, std::ios::binary);
+    in.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()));
+    if (size_t(in.gcount()) != data.size()) {
+      return false;
+    }
+  }
+  for (int shift = 0; shift < 32; shift += 8) {
+    data.push_back(uint8_t(mask >> shift));
+  }
+  fs::path temp = header;
+  temp += ".tmp";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    out.close();
+    if (out.fail()) {
+      return false;
+    }
+  }
+  std::error_code ec;
+  fs::rename(temp, header, ec);
+  if (ec) {
+    fs::remove(temp, ec);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+int RepairDlcLicenseMasks(const fs::path& user_data_root) {
+  int repaired = 0;
+  for (const DlcInfo& info : ListInstalledDlc(user_data_root)) {
+    const content::DlcIdentity* identity = content::IdentityOf(info.pack);
+    if (!info.verified || !identity || !EqualsIgnoreCase(info.content_id, identity->content_id) ||
+        info.license_mask != 0 || identity->license_mask == 0) {
+      continue;
+    }
+    const fs::path header = DlcHeaderPath(user_data_root, info.content_id);
+    if (IsPlainFile(header) && RewriteLicenseMask(header, identity->license_mask)) {
+      ++repaired;
+    }
+  }
+  return repaired;
+}
+
 std::vector<DlcInfo> ListInstalledDlc(const fs::path& user_data_root) {
   std::vector<DlcInfo> installed;
   if (user_data_root.empty()) {

@@ -43,6 +43,7 @@ struct BuildOptions {
   std::u16string display_name;
   uint32_t license_bits = 0;
   uint32_t license_flags = 0;
+  bool first_license_unrestricted = false;  // licensee ID all ones
   uint32_t license3_bits = 0;  // a second licence entry, as the Free-For-All Pack has
   uint32_t license3_flags = 0;
   bool read_only = true;
@@ -98,6 +99,9 @@ inline Bytes BuildPackage(const std::vector<Item>& items, const BuildOptions& op
   for (size_t i = 0; i < options.display_name.size() && i < 127; ++i) {
     image[0x411 + 2 * i] = uint8_t(options.display_name[i] >> 8);
     image[0x412 + 2 * i] = uint8_t(options.display_name[i]);
+  }
+  if (options.first_license_unrestricted) {
+    std::fill_n(&image[0x22C], 8, uint8_t(0xFF));
   }
   PutBe32(image, 0x22C + 8, options.license_bits);
   PutBe32(image, 0x22C + 12, options.license_flags);

@@ -1,13 +1,18 @@
 // DLC installer: classification, the Marketplace layout, the .header file, reinstall, removal and what it leaves alone.
 // Run: dlc_tests [--package FILE --expect four-play|free-for-all]  (with --package, the real package is installed too)
 
+#include <algorithm>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <system_error>
 
 #include "check.h"
+#include "dlc_real_hashes.h"
 #include "dlc.h"
+#include "sha1.h"
 #include "stfs.h"
 #include "stfs_builder.h"
 
@@ -48,6 +53,7 @@ BuildOptions FourPlayOptions() {
   BuildOptions options;
   options.display_name = u"Four-Play Pack";
   options.license_bits = 1;
+  options.first_license_unrestricted = true;
   return options;
 }
 
@@ -55,6 +61,7 @@ BuildOptions FreeForAllOptions() {
   BuildOptions options;
   options.display_name = u"Free-For-All Pack";
   options.license_bits = 1;
+  options.first_license_unrestricted = true;
   options.license3_bits = 1;
   options.license3_flags = 1;
   return options;
@@ -124,7 +131,7 @@ void TestFourPlayInstall() {
   const std::string id = IdOf(bytes);
   CHECK(info.content_id == id && info.pack == DlcPack::kFourPlay && info.verified);
   CHECK(info.display_name == "Four-Play Pack");
-  CHECK(info.license_mask == 0);
+  CHECK(info.license_mask == 1);
 
   const fs::path folder = env.user / kZero / kTitle / "00000002" / id;
   const fs::path header = env.user / kZero / kTitle / "Headers" / "00000002" / (id + ".header");
@@ -137,7 +144,8 @@ void TestFourPlayInstall() {
   CHECK(!fs::exists(env.user / "dlc-install-temp"));
 
   const Bytes h = ReadBytes(header);
-  CHECK(h.size() == 0x148);
+  CHECK(h.size() == 0x148 + 4);
+  CHECK(h[0x148] == 1 && h[0x149] == 0 && h[0x14A] == 0 && h[0x14B] == 0);
   CHECK(h[3] == 1 && h[7] == 2);
   CHECK(h[8] == 0 && h[9] == 'F' && h[10] == 0 && h[11] == 'o');
   CHECK(std::string(reinterpret_cast<const char*>(&h[264]), id.size()) == id);
@@ -427,6 +435,67 @@ void TestFileNameCase() {
   CHECK(Listing(env.user).empty());
 }
 
+void TestLicenseRepair() {
+  std::printf("headers with mask 0 are repaired for the known pack only, nothing else changes\n");
+  Env env;
+  DlcInfo info;
+  CHECK(env.Install(FourPlay(), true, &info).ok());
+  const fs::path synthetic_header = DlcHeaderPath(env.user, info.content_id);
+  Bytes unknown = ReadBytes(synthetic_header);
+  unknown.resize(0x148);
+  WriteBytes(synthetic_header, unknown);
+
+  const std::string real_id = "E4DDBC100F97B6954B84E82ED807E79B5A4314C0";
+  Bytes old = unknown;
+  std::fill(old.begin() + 264, old.begin() + 264 + 42, uint8_t(0));
+  std::memcpy(&old[264], real_id.data(), real_id.size());
+  const fs::path header = DlcHeaderPath(env.user, real_id);
+  fs::create_directories(DlcFolder(env.user) / real_id);
+  WriteBytes(DlcFolder(env.user) / real_id / "Agents.txt", FourPlayItems()[0].data);
+  WriteBytes(header, old);
+
+  CHECK(RepairDlcLicenseMasks(env.user) == 1);
+  const Bytes repaired = ReadBytes(header);
+  CHECK(repaired.size() == 0x148 + 4 && repaired[0x148] == 1);
+  CHECK(Bytes(repaired.begin(), repaired.begin() + 0x148) == old);
+  CHECK(ReadBytes(synthetic_header) == unknown);
+  for (const DlcInfo& listed : ListInstalledDlc(env.user)) {
+    CHECK(listed.verified);
+    CHECK(listed.license_mask == (listed.content_id == real_id ? 1u : 0u));
+  }
+  CHECK(RepairDlcLicenseMasks(env.user) == 0);
+  CHECK(ReadBytes(header) == repaired);
+  CHECK(!fs::exists(fs::path(header) += ".tmp"));
+  CHECK(ReadBytes(DlcFolder(env.user) / real_id / "Agents.txt") == FourPlayItems()[0].data);
+}
+
+std::string HexOf(const Sha1Digest& digest) {
+  static constexpr char kDigits[] = "0123456789abcdef";
+  std::string out;
+  for (const uint8_t byte : digest) {
+    out.push_back(kDigits[byte >> 4]);
+    out.push_back(kDigits[byte & 0xF]);
+  }
+  return out;
+}
+
+// Reads like the guest: sequential 1 MiB requests until the file ends.
+void CheckInstalledBytes(const fs::path& folder, const dlc_real_hashes::File* files, size_t count) {
+  std::vector<char> chunk(1 << 20);
+  for (size_t i = 0; i < count; ++i) {
+    std::ifstream in(folder / fs::path(files[i].path), std::ios::binary);
+    CHECK(bool(in));
+    Sha1 sha;
+    uint64_t total = 0;
+    while (in.read(chunk.data(), std::streamsize(chunk.size())) || in.gcount() > 0) {
+      sha.Update(chunk.data(), size_t(in.gcount()));
+      total += uint64_t(in.gcount());
+    }
+    CHECK(total == files[i].size);
+    CHECK(HexOf(sha.Finish()) == files[i].sha1);
+  }
+}
+
 void TestRealPackage(const fs::path& path, const char* expect) {
   std::printf("real package %s\n", path.filename().string().c_str());
   Env env;
@@ -441,9 +510,28 @@ void TestRealPackage(const fs::path& path, const char* expect) {
   CHECK(info.pack == (four_play ? DlcPack::kFourPlay : DlcPack::kFreeForAll));
   CHECK(info.content_id == (four_play ? "E4DDBC100F97B6954B84E82ED807E79B5A4314C0"
                                       : "AA10729E62721B4EAF674486684E31CD9B94AC4F"));
-  CHECK(info.license_mask == (four_play ? 0u : 1u));
+  CHECK(info.license_mask == 1u);
   const std::vector<DlcInfo> listed = ListInstalledDlc(env.user);
   CHECK(listed.size() == 1 && listed[0].verified && listed[0].pack == info.pack);
+  crackdown::stfs::Package pkg;
+  CHECK(pkg.Open(path).ok() && pkg.LoadFiles().ok());
+  uint64_t installed_bytes = 0;
+  for (const crackdown::stfs::FileInfo& file : pkg.files()) {
+    const fs::path installed = DlcFolder(env.user) / info.content_id / fs::path(file.path);
+    std::error_code size_error;
+    CHECK(fs::is_regular_file(installed) && fs::file_size(installed, size_error) == file.size);
+    installed_bytes += file.size;
+  }
+  CHECK(installed_bytes == pkg.total_bytes() && pkg.file_count() > 0);
+  if (four_play) {
+    CHECK(pkg.file_count() == std::size(dlc_real_hashes::kFourPlay));
+    CheckInstalledBytes(DlcFolder(env.user) / info.content_id, dlc_real_hashes::kFourPlay,
+                        std::size(dlc_real_hashes::kFourPlay));
+  } else {
+    CHECK(pkg.file_count() == std::size(dlc_real_hashes::kFreeForAll));
+    CheckInstalledBytes(DlcFolder(env.user) / info.content_id, dlc_real_hashes::kFreeForAll,
+                        std::size(dlc_real_hashes::kFreeForAll));
+  }
   std::printf("  %s, content ID %s, licence mask %08X\n", info.display_name.c_str(), info.content_id.c_str(),
               info.license_mask);
   CHECK(RemoveDlc(env.user, env.game, info.content_id).ok());
@@ -467,6 +555,7 @@ int main(int argc, char** argv) {
   TestGameFolderInsideContent();
   TestLinks();
   TestFileNameCase();
+  TestLicenseRepair();
   for (int i = 1; i + 3 < argc; ++i) {
     if (std::strcmp(argv[i], "--package") == 0 && std::strcmp(argv[i + 2], "--expect") == 0) {
       TestRealPackage(argv[i + 1], argv[i + 3]);

@@ -54,7 +54,7 @@ class Package {
   std::string content_id_hex() const;
   // The English display name from the package metadata, empty when there is none.
   const std::u16string& display_name() const { return display_name_; }
-  // Licence bits of the entries that have flags set, combined as the SDK's content manager does.
+  // Licence bits of the entries that have flags set or an all-ones licensee.
   uint32_t license_mask() const;
   uint64_t total_bytes() const { return total_bytes_; }
   size_t file_count() const { return files_.size(); }
