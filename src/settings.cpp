@@ -423,8 +423,8 @@ void ApplyMultisampling(rex::SettingLayer layer) {
   if (!SetSettingText("single_sample_surfaces", SingleSampleSurfacesFor(mode) ? "true" : "false", layer)) {
     return;
   }
-  REXLOG_INFO("Multisampling: requested {}, host samples for 2x/4x guest surfaces {}/{}", MultisamplingText(mode),
-              HostSampleCount(mode, 2, true), HostSampleCount(mode, 4, true));
+  REXLOG_INFO("Multisampling: requested {}, host samples for 2x/4x guest surfaces {}/{}, guest EDRAM layout kept",
+              MultisamplingText(mode), HostSampleCount(mode, 2, true), HostSampleCount(mode, 4, true));
 }
 
 // ReXGlue takes the guest video mode from the window cvars while a video_mode cvar holds its default. The window has
@@ -444,17 +444,20 @@ void ApplyAspectRatio(rex::SettingLayer layer) {
 
 void ApplyInternalRenderPath(rex::SettingLayer layer) {
   const int scale = std::atoi(SettingText("internal_render_scale").c_str());
+  const bool single_sample = SingleSampleSurfacesFor(ParseMultisampling(Settings().msaa_mode.Get()));
 #if defined(_WIN32)
   const std::optional<std::string_view> path =
-      RequiredRenderTargetPath(scale, SettingText("render_target_path_d3d12"));
+      RequiredRenderTargetPath(scale, SettingText("render_target_path_d3d12"), single_sample);
   if (path && SetSettingText("render_target_path_d3d12", *path, layer)) {
-    REXLOG_INFO("Internal render resolution: using D3D12 host render targets");
+    REXLOG_INFO("Host render targets: D3D12 rtv path (internal render {}%, multisampling off: {})", scale,
+                single_sample);
   }
 #else
   const std::optional<std::string_view> path =
-      RequiredVulkanRenderTargetPath(scale, SettingText("render_target_path_vulkan"));
+      RequiredVulkanRenderTargetPath(scale, SettingText("render_target_path_vulkan"), single_sample);
   if (path && SetSettingText("render_target_path_vulkan", *path, layer)) {
-    REXLOG_INFO("Internal render resolution: using Vulkan host render targets (fbo)");
+    REXLOG_INFO("Host render targets: Vulkan fbo path (internal render {}%, multisampling off: {})", scale,
+                single_sample);
   }
 #endif
 }

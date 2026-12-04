@@ -85,6 +85,9 @@ void TestVulkanInternalRenderScaleAndPresentation() {
   CHECK(crackdown::RequiredVulkanRenderTargetPath(50, "") == "fbo");
   CHECK(!crackdown::RequiredVulkanRenderTargetPath(75, "fsi").has_value());
   CHECK(crackdown::RequiredRenderTargetPath(75, "") == "rtv");
+  CHECK(crackdown::RequiredVulkanRenderTargetPath(100, "", true) == "fbo");
+  CHECK(!crackdown::RequiredVulkanRenderTargetPath(100, "fsi", true).has_value());
+  CHECK(!crackdown::RequiredVulkanRenderTargetPath(100, "", false).has_value());
 
   const auto linux_vsync = crackdown::VsyncOffSettingsForPlatform(false);
   CHECK(linux_vsync.size() == 3);

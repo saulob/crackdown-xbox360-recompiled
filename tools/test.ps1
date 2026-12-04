@@ -127,6 +127,7 @@ $pureGroupMap = @{
     frame_timing_tests               = @('pure', 'graphics', 'gpu', 'cpu', 'timing', 'lote5', 'lote6', 'lote7', 'lote10')
     internal_render_scale_tests      = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7', 'lote15')
     multisampling_tests              = @('pure', 'graphics', 'gpu', 'launcher', 'display', 'lote6', 'lote7', 'lote9', 'lote15')
+    render_target_host_sampling_tests = @('pure', 'graphics', 'gpu', 'patches', 'lote6', 'lote7', 'lote15')
     launcher_handoff_tests           = @('pure', 'launcher', 'lote9', 'lote10')
     graphics_adapter_tests           = @('pure', 'graphics', 'display', 'lote4', 'lote7', 'lote9', 'lote10', 'lote15')
     guest_fault_region_tests         = @('pure', 'guest', 'diagnostics', 'lote1', 'lote4')
@@ -191,6 +192,7 @@ $conditionalHeaders = @{
     invalid_fetch_log_tests     = 'src\gpu\xenos\pipeline\texture\invalid_fetch_log.h'
     lote2_gpu_hardening_tests   = 'src\gpu\xenos\device_loss.h'
     lote6_gpu_performance_tests = 'include\rex\bit.h'
+    render_target_host_sampling_tests = 'src\gpu\xenos\render_target_sampling.h'
 }
 
 $script:SdkSourceDir = ''

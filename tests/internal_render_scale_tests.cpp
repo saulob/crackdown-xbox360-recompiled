@@ -74,6 +74,11 @@ void TestRenderTargetPath() {
   CHECK(RequiredRenderTargetPath(50, "") == "rtv");
   CHECK(!RequiredRenderTargetPath(75, "rov"));
   CHECK(!RequiredRenderTargetPath(42, ""));
+  // Multisampling off needs host render targets even at the native scale, unless the player chose a path.
+  CHECK(RequiredRenderTargetPath(100, "", true) == "rtv");
+  CHECK(RequiredRenderTargetPath(75, "", true) == "rtv");
+  CHECK(!RequiredRenderTargetPath(100, "rov", true));
+  CHECK(!RequiredRenderTargetPath(100, "", false));
 }
 
 }  // namespace

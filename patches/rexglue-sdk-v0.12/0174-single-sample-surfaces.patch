@@ -1,13 +1,12 @@
-gpu.xenos.single_sample_surfaces: the host models every render target surface as single-sampled.
+gpu.xenos.single_sample_surfaces: host render targets with one sample, the guest EDRAM layout kept.
 
-The guest's RB_SURFACE_INFO is never rewritten. draw_state::GetSurfaceInfo returns a copy that reports 1x while the
-setting is on, and every reader of the surface sample count (render target keys, EDRAM tile layout, resolve extents
-and sample selection, draw extent, pipeline keys and interpolator sampling, the Vulkan render pass and interlock
-flags) goes through it, so layout, host sample count and pipeline identity stay consistent. No multisampled host
-render target, sample-mask narrowing or multisample resolve is created. The setting is read once while the command
-processor sets up its context, so a change applies at the next start. It is not marked kRequiresRestart: that
-mode keeps the value at startup and defers every later write. Resolve sample selection is sanitized against the guest value and
-then reads sample 0, which every guest sample of a single-sample surface equals.
+RB_SURFACE_INFO is read as the title writes it, so the EDRAM tile pitch, footprint, ownership ranges, rectangles and
+resolve addressing keep the guest sample count. The render target key gets a host_single_sample bit next to that
+count, and gpu/xenos/render_target_sampling.h derives the host sample count, the 2x to 4x mapping, the sample mask of
+emulated 2x and the host sample a single-sample target stands for. Draw time consumers (the draw extent rule here, the
+pipeline sample count and alpha to mask in the backends) use the host count. The setting is read once the render
+target path is final: only the host render target path can have single-sample targets, the EDRAM path keeps the guest
+sample counts and warns. The backends follow in the D3D12 and Vulkan patches.
 
 diff --git a/src/base/settings/aliases.cpp b/src/base/settings/aliases.cpp
 index 3533701..ad85156 100644
@@ -21,288 +20,255 @@ index 3533701..ad85156 100644
      {"present_letterbox", "gpu.xenos.present_letterbox"},
      {"user_language", "kernel.user_language"},
      {"hid_mappings_file", "hid.sdl.mappings_file"},
-diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
-index 602118e..d427c3c 100644
---- a/src/gpu/xenos/command_processor.cpp
-+++ b/src/gpu/xenos/command_processor.cpp
-@@ -25,6 +25,7 @@
- #include <rex/logging/log_category.h>
- #include <rex/chrono.h>
- #include "gpu/xenos/command_processor.h"
-+#include "gpu/xenos/draw_state.h"
- #include "gpu/xenos/guest_wake.h"
- #include "gpu/xenos/xenos_graphics_driver_base.h"
- #include "gpu/xenos/physical_memory.h"
-@@ -378,6 +379,7 @@ void CommandProcessor::WorkerThreadMain() {
- }
- 
- bool CommandProcessor::SetupContext() {
-+  draw_state::SetSingleSampleSurfaces(GetXenosSettings().single_sample_surfaces.Get());
-   return true;
- }
- 
-diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index 787f041..62c548a 100644
---- a/src/gpu/xenos/d3d12/command_processor.cpp
-+++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -2271,7 +2271,7 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
-     return IssueCopy();
-   }
- 
--  bool surface_pitch_is_zero = regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 0;
-+  bool surface_pitch_is_zero = draw_state::GetSurfaceInfo(regs).surface_pitch == 0;
- 
-   auto vertex_shader = static_cast<D3D12Shader*>(GetActiveVertexShader());
-   if (!vertex_shader) {
-@@ -3816,7 +3816,7 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
-   auto rb_stencilrefmask = regs.Get<xenos::reg::RB_STENCILREFMASK>();
-   auto rb_stencilrefmask_bf =
-       regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF);
--  auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto rb_surface_info = draw_state::GetSurfaceInfo(regs);
-   auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
-   u32 vgt_indx_offset = regs.Get<xenos::reg::VGT_INDX_OFFSET>().indx_offset;
-   u32 vgt_max_vtx_indx = regs.Get<xenos::reg::VGT_MAX_VTX_INDX>().max_indx;
-diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
-index 6d60886..2520a1a 100644
---- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
-+++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
-@@ -790,7 +790,7 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
-   modification.pixel.interpolator_mask = interpolator_mask;
-   modification.pixel.interpolators_centroid =
-       interpolator_mask & ~xenos::GetInterpolatorSamplingPattern(
--                              regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples,
-+                              draw_state::GetSurfaceInfo(regs).msaa_samples,
-                               regs.Get<xenos::reg::SQ_CONTEXT_MISC>().sc_sample_cntl,
-                               regs.Get<xenos::reg::SQ_INTERPOLATOR_CNTL>().sampling_pattern);
- 
-@@ -1436,7 +1436,7 @@ bool PipelineCache::GetCurrentStateDescription(
-       }
-     }
-   }
--  xenos::MSAASamples host_msaa_samples = regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples;
-+  xenos::MSAASamples host_msaa_samples = draw_state::GetSurfaceInfo(regs).msaa_samples;
-   if (edram_rov_used) {
-     if (host_msaa_samples == xenos::MSAASamples::k2X) {
-       // 2 is not supported in ForcedSampleCount on Nvidia.
-diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
-index a0b46d2..4cdffac 100644
---- a/src/gpu/xenos/d3d12/render_target_cache.cpp
-+++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
-@@ -393,7 +393,9 @@ bool D3D12RenderTargetCache::Initialize() {
-         msaa_2x_supported_ = false;
-       }
-     }
--    if (msaa_2x_supported_) {
-+    if (draw_state::AreSurfacesSingleSample()) {
-+      REXGPU_INFO("Guest MSAA render targets: host 1 sample (multisampling off)");
-+    } else if (msaa_2x_supported_) {
-       REXGPU_INFO("Guest 2x MSAA render targets: host 2x MSAA");
-     } else {
-       REXGPU_WARN(
 diff --git a/src/gpu/xenos/draw_extent_estimator.cpp b/src/gpu/xenos/draw_extent_estimator.cpp
-index 9e5086f..9ec342c 100644
+index 9e5086f..ec602ce 100644
 --- a/src/gpu/xenos/draw_extent_estimator.cpp
 +++ b/src/gpu/xenos/draw_extent_estimator.cpp
-@@ -21,6 +21,7 @@
- #include <rex/xenos/ucode.h>
- #include <rex/xenos/register.h>
- #include "gpu/xenos/draw_extent_estimator.h"
-+#include "gpu/xenos/draw_state.h"
- #include "gpu/xenos/physical_memory.h"
- #include <rex/xenos/fetch.h>
- #include <rex/xenos/format.h>
-@@ -290,7 +291,7 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader, u32* mi
-     max_y_24p8 += regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>().window_y_offset * 256;
-   }
+@@ -292,7 +292,9 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader, u32* mi
    // Top left rule, so the 0.5 sample is exclusive without MSAA and the 1.0 sample with MSAA.
--  auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto rb_surface_info = draw_state::GetSurfaceInfo(regs);
+   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
    return (static_cast<u32>(std::max(static_cast<i32>(0), max_y_24p8)) +
-           ((rb_surface_info.msaa_samples == xenos::MSAASamples::k1X) ? 127 : 255)) >>
+-          ((rb_surface_info.msaa_samples == xenos::MSAASamples::k1X) ? 127 : 255)) >>
++          ((host_single_sample_ || rb_surface_info.msaa_samples == xenos::MSAASamples::k1X)
++               ? 127
++               : 255)) >>
           8;
-diff --git a/src/gpu/xenos/draw_state.cpp b/src/gpu/xenos/draw_state.cpp
-index 14d988e..8469eb0 100644
---- a/src/gpu/xenos/draw_state.cpp
-+++ b/src/gpu/xenos/draw_state.cpp
-@@ -434,6 +434,24 @@ void AddMemExportRanges(const xenos::RegisterFile& regs, const Shader& shader,
-   }
  }
  
-+namespace {
-+std::atomic<bool> single_sample_surfaces{false};
-+}  // namespace
-+
-+void SetSingleSampleSurfaces(bool enabled) {
-+  single_sample_surfaces.store(enabled, std::memory_order_relaxed);
-+}
-+
-+bool AreSurfacesSingleSample() { return single_sample_surfaces.load(std::memory_order_relaxed); }
-+
-+xenos::reg::RB_SURFACE_INFO GetSurfaceInfo(const xenos::RegisterFile& regs) {
-+  auto surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  if (AreSurfacesSingleSample()) {
-+    surface_info.msaa_samples = xenos::MSAASamples::k1X;
-+  }
-+  return surface_info;
-+}
-+
- xenos::CopySampleSelect SanitizeCopySampleSelect(xenos::CopySampleSelect copy_sample_select,
-                                                  xenos::MSAASamples msaa_samples, bool is_depth) {
-   if (msaa_samples >= xenos::MSAASamples::k4X) {
-@@ -587,12 +605,14 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
-   y1 = rex::RoundUpPow2(y1, static_cast<i32>(xenos::kResolveAlignmentPixels));
+diff --git a/src/gpu/xenos/draw_extent_estimator.h b/src/gpu/xenos/draw_extent_estimator.h
+index bbed7ed..83bad5e 100644
+--- a/src/gpu/xenos/draw_extent_estimator.h
++++ b/src/gpu/xenos/draw_extent_estimator.h
+@@ -52,6 +52,9 @@ class DrawExtentEstimator {
+   bool GetAutoIndexedVertexPositions(const Shader& vertex_shader, u32 vertex_count,
+                                      f32 (*positions_out)[4]);
  
-   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
--  if (rb_surface_info.msaa_samples > xenos::MSAASamples::k4X) {
-+  const xenos::MSAASamples guest_msaa_samples = rb_surface_info.msaa_samples;
-+  rb_surface_info = GetSurfaceInfo(regs);
-+  if (guest_msaa_samples > xenos::MSAASamples::k4X) {
-     REX_ASSERT_ALWAYS();
-     REXGPU_FAIL(false,
-                 "{}x MSAA requested by the guest in a resolve, Xenos only supports up "
-                 "to 4x",
--                static_cast<u32>(1) << static_cast<u32>(rb_surface_info.msaa_samples));
-+                static_cast<u32>(1) << static_cast<u32>(guest_msaa_samples));
-   }
- 
-   // The maximum surface pitch is assumed to be the largest resolvable size.
-@@ -627,20 +647,24 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
- 
-   bool is_depth = rb_copy_control.copy_src_select >= xenos::kMaxColorRenderTargets;
-   xenos::CopySampleSelect sample_select = SanitizeCopySampleSelect(
--      rb_copy_control.copy_sample_select, rb_surface_info.msaa_samples, is_depth);
-+      rb_copy_control.copy_sample_select, guest_msaa_samples, is_depth);
-   if (rb_copy_control.copy_sample_select != sample_select) {
-     static std::atomic<u64> logged_sample_selects;
--    const u64 log_bit = u64(1) << ((static_cast<u32>(rb_surface_info.msaa_samples) & 3) << 4 |
-+    const u64 log_bit = u64(1) << ((static_cast<u32>(guest_msaa_samples) & 3) << 4 |
-                                    static_cast<u32>(is_depth) << 3 |
-                                    (static_cast<u32>(rb_copy_control.copy_sample_select) & 7));
-     if (!(logged_sample_selects.fetch_or(log_bit) & log_bit)) {
-       REXGPU_WARN(
-           "Incorrect resolve sample selected for {}-sample {} ({}), treating like "
-           "{} (logged once per combination)",
--          1 << static_cast<u32>(rb_surface_info.msaa_samples), is_depth ? "depth" : "color",
-+          1 << static_cast<u32>(guest_msaa_samples), is_depth ? "depth" : "color",
-           static_cast<u32>(rb_copy_control.copy_sample_select), static_cast<u32>(sample_select));
-     }
-   }
-+  if (rb_surface_info.msaa_samples == xenos::MSAASamples::k1X) {
-+    // Every guest sample of a single-sample surface holds the same value.
-+    sample_select = xenos::CopySampleSelect::k0;
-+  }
-   info_out.copy_dest_coordinate_info.copy_sample_select = sample_select;
-   auto rb_copy_dest_info = regs.Get<xenos::reg::RB_COPY_DEST_INFO>();
-   xenos::TextureFormat dest_format;
-diff --git a/src/gpu/xenos/draw_state.h b/src/gpu/xenos/draw_state.h
-index 5ce6f4a..ef97452 100644
---- a/src/gpu/xenos/draw_state.h
-+++ b/src/gpu/xenos/draw_state.h
-@@ -296,6 +296,20 @@ REX_GPU_XENOS_API void AddMemExportRanges(const xenos::RegisterFile& regs, const
- REX_GPU_XENOS_API xenos::CopySampleSelect SanitizeCopySampleSelect(
-     xenos::CopySampleSelect copy_sample_select, xenos::MSAASamples msaa_samples, bool is_depth);
- 
-+/**
-+ * Makes GetSurfaceInfo model every surface as single-sampled. Set once while the command
-+ * processor sets up its context, before any render target exists.
-+ */
-+REX_GPU_XENOS_API void SetSingleSampleSurfaces(bool enabled);
-+REX_GPU_XENOS_API bool AreSurfacesSingleSample();
++  /** The host rasterizes one sample per pixel whatever sample count the guest surface has. */
++  void SetHostSingleSample(bool host_single_sample) { host_single_sample_ = host_single_sample; }
 +
-+/**
-+ * RB_SURFACE_INFO for the host surface model. The register itself is never rewritten; with
-+ * single-sample surfaces the returned copy reports 1x, so the EDRAM layout, the host sample
-+ * count, the sample mask and the pipeline keys derived from it all agree.
-+ */
-+REX_GPU_XENOS_API xenos::reg::RB_SURFACE_INFO GetSurfaceInfo(const xenos::RegisterFile& regs);
-+
- /** Packed, small enough to be passed to the shaders in root and push constants. */
- union ResolveEDRAMLayout {
-   u32 packed;
+  private:
+   class PositionExportSink : public ShaderInterpreter::ExportSink {
+    public:
+@@ -95,6 +98,7 @@ class DrawExtentEstimator {
+   const xenos::RegisterFile& register_file_;
+   const XenosSettings& settings_;
+   IPhysicalMemory& physical_memory_;
++  bool host_single_sample_ = false;
+ 
+   ShaderInterpreter shader_interpreter_;
+ };
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
-index 4a0f225..03a509e 100644
+index 4a0f225..ed46a37 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.cpp
 +++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
-@@ -462,7 +462,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
-   const xenos::RegisterFile& regs = GetRegisterFile();
-   bool interlock_barrier_only = GetPath() == Path::kPixelShaderInterlock;
+@@ -315,6 +315,17 @@ void RenderTargetCache::InitializeCommon() {
+                                                   RenderTargetKey(), RenderTargetKey()));
+ }
  
--  auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto rb_surface_info = draw_state::GetSurfaceInfo(regs);
-   xenos::MSAASamples msaa_samples = rb_surface_info.msaa_samples;
-   REX_ASSERT(msaa_samples <= xenos::MSAASamples::k4X);
-   if (msaa_samples > xenos::MSAASamples::k4X) {
-@@ -1178,7 +1178,7 @@ u32 RenderTargetCache::GetDrawOverwrittenRenderTargets(
-       sc_mode_cntl.poly_mode != xenos::PolygonModeEnable::kDisabled) {
-     return 0;
-   }
--  auto surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto surface_info = draw_state::GetSurfaceInfo(regs);
-   if (surface_info.msaa_samples != xenos::MSAASamples::k1X) {
-     u32 sample_mask =
-         (static_cast<u32>(1) << (static_cast<u32>(1) << static_cast<u32>(surface_info.msaa_samples))) -
-diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
-index ff718d3..108019e 100644
---- a/src/gpu/xenos/vulkan/command_processor.cpp
-+++ b/src/gpu/xenos/vulkan/command_processor.cpp
-@@ -3439,7 +3439,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
-     return IssueCopy();
-   }
- 
--  bool surface_pitch_is_zero = regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 0;
-+  bool surface_pitch_is_zero = draw_state::GetSurfaceInfo(regs).surface_pitch == 0;
- 
-   const gpu::vulkan::VulkanDevice::Properties& device_properties =
-       GetVulkanDevice()->GetProperties();
-@@ -5653,7 +5653,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
-   auto rb_stencilrefmask = regs.Get<xenos::reg::RB_STENCILREFMASK>();
-   auto rb_stencilrefmask_bf =
-       regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF);
--  auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto rb_surface_info = draw_state::GetSurfaceInfo(regs);
-   auto vgt_dma_size = regs.Get<xenos::reg::VGT_DMA_SIZE>();
-   auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
-   auto vgt_indx_offset = regs.Get<i32>(xenos::Register::VGT_INDX_OFFSET);
-diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
-index 43aabbb..0fc8ca3 100644
---- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
-+++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
-@@ -722,7 +722,7 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
-   modification.pixel.interpolator_mask = interpolator_mask;
-   modification.pixel.interpolators_centroid =
-       interpolator_mask & ~xenos::GetInterpolatorSamplingPattern(
--                              regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples,
-+                              draw_state::GetSurfaceInfo(regs).msaa_samples,
-                               regs.Get<xenos::reg::SQ_CONTEXT_MISC>().sc_sample_cntl,
-                               regs.Get<xenos::reg::SQ_INTERPOLATOR_CNTL>().sampling_pattern);
- 
-diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
-index ab45bb0..bc60e9c 100644
---- a/src/gpu/xenos/vulkan/render_target_cache.cpp
-+++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
-@@ -891,7 +891,9 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
-   last_update_framebuffer_ = VK_NULL_HANDLE;
- 
-   if (path_ == Path::kHostRenderTargets) {
--    if (msaa_2x_attachments_supported_) {
-+    if (draw_state::AreSurfacesSingleSample()) {
-+      REXGPU_INFO("Guest MSAA render targets: host 1 sample (multisampling off)");
-+    } else if (msaa_2x_attachments_supported_) {
-       REXGPU_INFO("Guest 2x MSAA render targets: host 2x MSAA");
-     } else {
-       REXGPU_WARN(
-@@ -1294,7 +1296,7 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
-     return false;
++void RenderTargetCache::ConfigureHostSampling() {
++  host_single_sample_ = settings_.single_sample_surfaces.Get();
++  if (host_single_sample_ && GetPath() != Path::kHostRenderTargets) {
++    host_single_sample_ = false;
++    REXGPU_WARN(
++        "Multisampling off needs the host render target path, the EDRAM path keeps the guest "
++        "sample counts");
++  }
++  draw_extent_estimator_.SetHostSingleSample(host_single_sample_);
++}
++
+ void RenderTargetCache::DestroyAllRenderTargets() noexcept {
+   ++ownership_generation_;
+   ownership_ranges_.clear();
+@@ -642,6 +653,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     rt_key.base_tiles = rt_base;
+     rt_key.pitch_tiles_at_32bpp = pitch_tiles_at_32bpp;
+     rt_key.msaa_samples = msaa_samples;
++    rt_key.host_single_sample = host_single_sample_;
+     rt_key.is_depth = rt_bit_index == 0;
+     rt_key.resource_format = resource_formats[rt_bit_index];
+     if (!interlock_barrier_only) {
+@@ -1064,6 +1076,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+     depth_render_target_key.base_tiles = resolve_info.depth_original_base;
+     depth_render_target_key.pitch_tiles_at_32bpp = pitch_tiles_at_32bpp;
+     depth_render_target_key.msaa_samples = msaa_samples;
++    depth_render_target_key.host_single_sample = host_single_sample_;
+     depth_render_target_key.is_depth = 1;
+     depth_render_target_key.resource_format = resolve_info.depth_edram_info.format;
+     depth_render_target = GetOrCreateRenderTarget(depth_render_target_key);
+@@ -1078,6 +1091,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+     color_render_target_key.base_tiles = resolve_info.color_original_base;
+     color_render_target_key.pitch_tiles_at_32bpp = pitch_tiles_at_32bpp;
+     color_render_target_key.msaa_samples = msaa_samples;
++    color_render_target_key.host_single_sample = host_single_sample_;
+     color_render_target_key.is_depth = 0;
+     color_render_target_key.resource_format = static_cast<u32>(GetColorResourceFormat(
+         static_cast<xenos::ColorRenderTargetFormat>(resolve_info.color_edram_info.format)));
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index c8a8b18..5bbba21 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -30,6 +30,7 @@
+ #include <rex/xenos/register.h>
+ #include "gpu/xenos/draw_state.h"
+ #include "gpu/xenos/draw_extent_estimator.h"
++#include "gpu/xenos/render_target_sampling.h"
+ #include <rex/xenos/format.h>
+ #include <rex/xenos/state.h>
+ #include <rex/types.h>
+@@ -118,6 +119,24 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     return GetDrawResolutionScaleX() > 1 || GetDrawResolutionScaleY() > 1;
    }
  
--  auto rb_surface_info = GetRegisterFile().Get<xenos::reg::RB_SURFACE_INFO>();
-+  auto rb_surface_info = draw_state::GetSurfaceInfo(GetRegisterFile());
++  /**
++   * Whether host render targets have one sample per pixel while the guest keeps its own sample
++   * count in the EDRAM layout, which only the host render target path can do.
++   */
++  bool IsHostSingleSample() const { return host_single_sample_; }
++  /**
++   * Host sample index standing for guest sample 0 of a pixel. A single-sample host render target
++   * addresses the EDRAM samples of its guest layout through it.
++   */
++  static u32 GetSingleSampleRepresentativeSample(xenos::MSAASamples msaa_samples,
++                                                 bool native_2x_msaa_supported) {
++    return render_target_sampling::GetRepresentativeSample(msaa_samples, native_2x_msaa_supported);
++  }
++  /** Host sample count for a surface the guest lays out in EDRAM with msaa_samples. */
++  xenos::MSAASamples GetHostMsaaSamples(xenos::MSAASamples msaa_samples) const {
++    return render_target_sampling::GetHostSamples(msaa_samples, host_single_sample_);
++  }
++
+   u32 GetHostScaleQuartersX() const { return host_scale_quarters_x_; }
+   u32 GetHostScaleQuartersY() const { return host_scale_quarters_y_; }
+   bool AreHostRenderTargetsReduced() const {
+@@ -188,6 +207,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
  
-   RenderPassKey render_pass_key;
-   // Needed on the interlock path too, to pass the sample count to the pipeline cache.
+   /** Initializes the EDRAM ownership ranges as a single empty range. */
+   void InitializeCommon();
++  /** Reads the single-sample setting once the path is final. */
++  void ConfigureHostSampling();
+   void DestroyAllRenderTargets() noexcept;
+   /** Destroys all render targets and EDRAM ownership ranges. */
+   void ShutdownCommon() noexcept;
+@@ -201,10 +222,13 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+        * or use GetPitchTiles.
+        */
+       u32 pitch_tiles_at_32bpp : 8;
++      /** Guest sample count, which sets the EDRAM layout. */
+       xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
+       u32 is_depth : 1;
+       u32 resource_format
+           : xenos::kRenderTargetFormatBits; /**< Ignores blending precision and sRGB. */
++      /** The host render target has one sample whatever msaa_samples says. */
++      u32 host_single_sample : 1;
+     };
+ 
+     RenderTargetKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }
+@@ -244,9 +268,17 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     }
+     u32 GetWidth() const { return GetWidth(pitch_tiles_at_32bpp, msaa_samples); }
+ 
++    /** Host sample count before a backend maps 2x to 4x. */
++    xenos::MSAASamples GetHostMsaaSamples() const {
++      return render_target_sampling::GetHostSamples(msaa_samples, host_single_sample);
++    }
++    bool IsHostMultisampled() const { return GetHostMsaaSamples() != xenos::MSAASamples::k1X; }
++
+     std::string GetDebugName() const {
+-      return std::format("RT @ {}t, <{}t>, {}xMSAA, {}", base_tiles, GetPitchTiles(),
+-                         static_cast<u32>(1) << static_cast<u32>(msaa_samples), GetFormatName());
++      return std::format("RT @ {}t, <{}t>, {}xMSAA layout, {}x host, {}", base_tiles,
++                         GetPitchTiles(), static_cast<u32>(1) << static_cast<u32>(msaa_samples),
++                         static_cast<u32>(1) << static_cast<u32>(GetHostMsaaSamples()),
++                         GetFormatName());
+     }
+   };
+ 
+@@ -595,6 +627,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   u32 resolve_readback_size_limit_ = UINT32_MAX;
+ 
+   DrawExtentEstimator draw_extent_estimator_;
++  bool host_single_sample_ = false;
+ 
+   struct OwnershipRange {
+     u32 end_tiles;
+diff --git a/b/src/gpu/xenos/render_target_sampling.h b/src/gpu/xenos/render_target_sampling.h
+new file mode 100644
+index 0000000..49210b6
+--- /dev/null
++++ b/src/gpu/xenos/render_target_sampling.h
+@@ -0,0 +1,70 @@
++#pragma once
++
++#include <cstdint>
++
++#include <rex/types.h>
++#include <rex/xenos/state.h>
++
++namespace rex::gpu::render_target_sampling {
++
++/**
++ * The guest sample count sets the EDRAM layout, which render target addressing, tile ownership and
++ * resolves depend on. The host sample count only sets what the host render targets and draws use,
++ * and is one when multisampling is off.
++ */
++constexpr xenos::MSAASamples GetHostSamples(xenos::MSAASamples guest_samples,
++                                            bool host_single_sample) {
++  return host_single_sample ? xenos::MSAASamples::k1X : guest_samples;
++}
++
++constexpr bool IsHostMultisampled(xenos::MSAASamples guest_samples, bool host_single_sample) {
++  return GetHostSamples(guest_samples, host_single_sample) != xenos::MSAASamples::k1X;
++}
++
++constexpr u32 GetSampleCountLog2X(xenos::MSAASamples samples) {
++  return samples >= xenos::MSAASamples::k4X ? 1 : 0;
++}
++
++constexpr u32 GetSampleCountLog2Y(xenos::MSAASamples samples) {
++  return samples >= xenos::MSAASamples::k2X ? 1 : 0;
++}
++
++/**
++ * Host sample count of the render target and the pipelines that draw to it, where 2x becomes 4x
++ * without native 2x MSAA.
++ */
++constexpr u32 GetBackendSampleCount(xenos::MSAASamples host_samples,
++                                    bool native_2x_msaa_supported) {
++  if (host_samples == xenos::MSAASamples::k2X && !native_2x_msaa_supported) {
++    return 4;
++  }
++  return static_cast<u32>(1) << static_cast<u32>(host_samples);
++}
++
++/** Without native 2x MSAA, samples 0 and 3 of 4x stand in for the guest samples 0 and 1. */
++constexpr u32 GetBackendSampleMask(xenos::MSAASamples host_samples, bool native_2x_msaa_supported) {
++  if (host_samples == xenos::MSAASamples::k2X && !native_2x_msaa_supported) {
++    return 0b1001;
++  }
++  return UINT32_MAX;
++}
++
++/**
++ * Host sample index, as Direct3D 10 numbers them, of guest sample 0 of a pixel, which a
++ * single-sample host render target stands for when it is transferred to or dumped.
++ */
++constexpr u32 GetRepresentativeSample(xenos::MSAASamples guest_samples,
++                                      bool native_2x_msaa_supported) {
++  return (guest_samples == xenos::MSAASamples::k2X && native_2x_msaa_supported) ? 1 : 0;
++}
++
++/**
++ * Whether the second dword of a 64bpp destination sample that is loaded from a 32bpp source is the
++ * next pixel to the right. In a 4x source, which is only loaded without a sample index when the
++ * host render target is single-sample, it is the next horizontal sample of the same pixel.
++ */
++constexpr bool SecondDwordIsNextPixel(xenos::MSAASamples source_guest_samples) {
++  return source_guest_samples < xenos::MSAASamples::k4X;
++}
++
++}  // namespace rex::gpu::render_target_sampling
 diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
-index 8fce126..251b74b 100644
+index 8fce126..2b978fd 100644
 --- a/src/gpu/xenos/xenos_settings.h
 +++ b/src/gpu/xenos/xenos_settings.h
 @@ -101,6 +101,9 @@ class XenosSettings : public SettingOwner {
@@ -310,75 +276,8 @@ index 8fce126..251b74b 100644
        "stutter but may cause brief visual artifacts while pipelines are being prepared");
    REX_SETTING(bool, native_2x_msaa, true, "Enable native 2x MSAA");
 +  REX_SETTING(bool, single_sample_surfaces, false,
-+              "Model every render target surface as single-sampled whatever MSAA the title sets, "
-+              "so no multisampled host render target is created");
++              "Give host render targets one sample per pixel whatever MSAA the title sets. The "
++              "title keeps its sample count and EDRAM layout. Needs the host render target path");
    REX_SETTING(bool, depth_float24_round, false, "Round float24 depth values");
    REX_SETTING(bool, depth_float24_convert_in_pixel_shader, false,
                "Convert float24 depth in pixel shader");
-diff --git a/tests/unit/gpu/draw_state_test.cpp b/tests/unit/gpu/draw_state_test.cpp
-index a8a6e5d..0dba298 100644
---- a/tests/unit/gpu/draw_state_test.cpp
-+++ b/tests/unit/gpu/draw_state_test.cpp
-@@ -104,3 +104,62 @@ REX_TEST_CASE("The normalized depth control of a never passing test is unchanged
-   CHECK(normalized.z_enable == 1);
-   CHECK(normalized.zfunc == CompareFunction::kNever);
- }
-+
-+namespace {
-+
-+struct SingleSampleSurfaces {
-+  explicit SingleSampleSurfaces(bool enabled) {
-+    rex::gpu::draw_state::SetSingleSampleSurfaces(enabled);
-+  }
-+  ~SingleSampleSurfaces() { rex::gpu::draw_state::SetSingleSampleSurfaces(false); }
-+};
-+
-+std::unique_ptr<RegisterFile> MakeSurface(rex::xenos::MSAASamples msaa_samples) {
-+  auto regs = std::make_unique<RegisterFile>();
-+  reg::RB_SURFACE_INFO surface{};
-+  surface.surface_pitch = 1280;
-+  surface.msaa_samples = msaa_samples;
-+  Write(*regs, surface);
-+  return regs;
-+}
-+
-+}  // namespace
-+
-+REX_TEST_CASE("The surface info keeps the title's sample count by default", "[gpu][draw_state]") {
-+  SingleSampleSurfaces off(false);
-+  for (auto samples : {rex::xenos::MSAASamples::k1X, rex::xenos::MSAASamples::k2X,
-+                       rex::xenos::MSAASamples::k4X}) {
-+    auto regs = MakeSurface(samples);
-+    const reg::RB_SURFACE_INFO info = rex::gpu::draw_state::GetSurfaceInfo(*regs);
-+    CHECK(info.msaa_samples == samples);
-+    CHECK(info.surface_pitch == 1280);
-+  }
-+}
-+
-+REX_TEST_CASE("Single-sample surfaces report 1x without rewriting the register",
-+              "[gpu][draw_state]") {
-+  SingleSampleSurfaces on(true);
-+  CHECK(rex::gpu::draw_state::AreSurfacesSingleSample());
-+  for (auto samples : {rex::xenos::MSAASamples::k1X, rex::xenos::MSAASamples::k2X,
-+                       rex::xenos::MSAASamples::k4X}) {
-+    auto regs = MakeSurface(samples);
-+    const uint32_t register_before = (*regs)[reg::RB_SURFACE_INFO::kRegisterIndex];
-+    const reg::RB_SURFACE_INFO info = rex::gpu::draw_state::GetSurfaceInfo(*regs);
-+    CHECK(info.msaa_samples == rex::xenos::MSAASamples::k1X);
-+    CHECK(info.surface_pitch == 1280);
-+    CHECK((*regs)[reg::RB_SURFACE_INFO::kRegisterIndex] == register_before);
-+    CHECK(regs->Get<reg::RB_SURFACE_INFO>().msaa_samples == samples);
-+  }
-+}
-+
-+REX_TEST_CASE("Single-sample surfaces use the single-sample EDRAM pitch", "[gpu][draw_state]") {
-+  auto regs = MakeSurface(rex::xenos::MSAASamples::k4X);
-+  const reg::RB_SURFACE_INFO guest = regs->Get<reg::RB_SURFACE_INFO>();
-+  const uint32_t guest_tiles =
-+      rex::xenos::GetSurfacePitchTiles(guest.surface_pitch, guest.msaa_samples, false);
-+  SingleSampleSurfaces on(true);
-+  const reg::RB_SURFACE_INFO host = rex::gpu::draw_state::GetSurfaceInfo(*regs);
-+  const uint32_t host_tiles =
-+      rex::xenos::GetSurfacePitchTiles(host.surface_pitch, host.msaa_samples, false);
-+  CHECK(guest_tiles == 2 * host_tiles);
-+}

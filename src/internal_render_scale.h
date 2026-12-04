@@ -33,17 +33,21 @@ inline InternalRenderSplit SplitInternalRenderScale(int resolution_scale, int pe
   return {host_quarters, (host_quarters + 3) / 4};
 }
 
-// The render_target_path_d3d12 value a reduced scale needs; none at 100% or when the player chose a path.
-inline std::optional<std::string_view> RequiredRenderTargetPath(int percent, std::string_view configured) {
-  if (NormalizeInternalRenderScale(percent) == kInternalRenderScaleNative || !configured.empty()) {
+// The render_target_path_d3d12 value a reduced scale or single-sample host render targets (multisampling off) need;
+// none at 100% without them, or when the player chose a path.
+inline std::optional<std::string_view> RequiredRenderTargetPath(int percent, std::string_view configured,
+                                                                bool single_sample = false) {
+  if ((NormalizeInternalRenderScale(percent) == kInternalRenderScaleNative && !single_sample) || !configured.empty()) {
     return std::nullopt;
   }
   return "rtv";
 }
 
-// The render_target_path_vulkan value a reduced scale needs; none at 100% or when the player chose a path.
-inline std::optional<std::string_view> RequiredVulkanRenderTargetPath(int percent, std::string_view configured) {
-  if (NormalizeInternalRenderScale(percent) == kInternalRenderScaleNative || !configured.empty()) {
+// The render_target_path_vulkan value a reduced scale or single-sample host render targets need; none at 100% without
+// them, or when the player chose a path.
+inline std::optional<std::string_view> RequiredVulkanRenderTargetPath(int percent, std::string_view configured,
+                                                                      bool single_sample = false) {
+  if ((NormalizeInternalRenderScale(percent) == kInternalRenderScaleNative && !single_sample) || !configured.empty()) {
     return std::nullopt;
   }
   return "fbo";
