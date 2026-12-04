@@ -94,6 +94,18 @@ python tools/verify-address-map.py game/extracted/default_image.bin out/tu6/defa
 and every binding names a function its own guest declares. `tests/content_state_tests.cpp` covers start-up selection.
 `tests/sdk_patch_guards_tests.cpp` checks that midasm addresses are unique within each override file.
 
+## Getting Busy Bonus Pack
+
+The Getting Busy content (Street Racing, extra equipment, mini games, extra vehicles) is not a separate package. The
+Title Update 6 guest (`cDLCFeatures`, `sub_82408FA0`) reads the Free-For-All Pack's `Capabilities.txt`; its value 2 routes
+bit 0 of the pack's license mask (the mask `XamContentCreateEx` returns from `.header` offset 0x148) to features 5, 8, 9
+and 10. Without that bit those features show the silver padlock.
+
+`crackdown_getting_busy_enabled` (default on) clears or sets only that bit in the installed Free-For-All `.header`. It is
+applied before the runtime exists (`SelectStartup`) and when the launcher's DLC page reads the content, so changing it
+restarts the game like the other start-up settings. Package files, Four-Play, saves, profiles and caches are not touched,
+and a header that fails verification or a pack without the capability is left as it is.
+
 ## Known gaps
 
 - Jump Height is not available with Title Update 6. Its launch code moved to a virtual call on a character sub-object,

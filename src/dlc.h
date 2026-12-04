@@ -17,8 +17,14 @@ struct DlcInfo {
   std::string content_id;    // 40 hex digits: the package's content ID and its folder name
   std::string display_name;  // UTF-8, from the package metadata; the content ID when the header has none
   uint32_t license_mask = 0;
+  uint32_t capabilities = 0;  // the installed Capabilities.txt of a verified known pack, 0 when absent or unreadable
   content::DlcPack pack = content::DlcPack::kUnknown;
   bool verified = false;  // the header names this title, content type and content ID; only then can it be removed
+};
+
+// Which optional entitlements the installed headers carry.
+struct DlcLicensePolicy {
+  bool getting_busy = true;
 };
 
 // <user data>/0000000000000000/4D5307DC/00000002 and the Headers folder beside it: the SDK's Marketplace layout.
@@ -44,8 +50,12 @@ ContentKind KindOfPack(content::DlcPack pack);
 std::vector<DlcInfo> ListInstalledDlc(const std::filesystem::path& user_data_root);
 
 // Headers written before unrestricted licenses were counted carry mask 0 for a known pack whose package grants one.
-// Returns how many headers were rewritten.
-int RepairDlcLicenseMasks(const std::filesystem::path& user_data_root);
+// Free-For-All's Getting Busy bit follows `policy` instead: set when on, clear when off, every other bit kept. Only the
+// 4-byte mask of a verified header is rewritten. Returns how many headers were rewritten.
+int RepairDlcLicenseMasks(const std::filesystem::path& user_data_root, const DlcLicensePolicy& policy = {});
+
+// The value of Capabilities.txt: a number, 0 when the text has none.
+uint32_t ParseCapabilities(std::string_view text);
 
 // Removes the content folder and the header of one installed pack and nothing else. Only packs that ListInstalledDlc
 // reports as verified are removed. `game_dir` must not be, or be inside, the removed folder.

@@ -28,6 +28,7 @@ constexpr size_t kHeaderFileNameOffset = 264;
 constexpr size_t kHeaderFileNameBytes = 42;
 constexpr size_t kHeaderTitleOffset = 0x140;
 constexpr uint32_t kHddDeviceId = 1;
+constexpr uintmax_t kMaxCapabilitiesBytes = 64;
 
 using Bytes = std::vector<uint8_t>;
 
@@ -447,7 +448,7 @@ bool RewriteLicenseMask(const fs::path& header, uint32_t mask) {
       return false;
     }
   }
-  for (int shift = 0; shift < 32; shift += 8) {
+  for (int shift = 0; shift < 32 && mask != 0; shift += 8) {
     data.push_back(uint8_t(mask >> shift));
   }
   fs::path temp = header;
@@ -471,20 +472,69 @@ bool RewriteLicenseMask(const fs::path& header, uint32_t mask) {
 
 }  // namespace
 
-int RepairDlcLicenseMasks(const fs::path& user_data_root) {
+namespace {
+
+uint32_t ReadCapabilitiesFile(const fs::path& file) {
+  std::error_code ec;
+  if (!IsPlainFile(file) || fs::file_size(file, ec) > kMaxCapabilitiesBytes || ec) {
+    return 0;
+  }
+  std::ifstream in(file, std::ios::binary);
+  std::string text(size_t(kMaxCapabilitiesBytes), '\0');
+  in.read(text.data(), std::streamsize(text.size()));
+  text.resize(size_t(in.gcount()));
+  return ParseCapabilities(text);
+}
+
+// The mask a known pack's header should carry. A header that has no mask yet gets what its exact package grants.
+// Free-For-All's Getting Busy bit follows the policy once the installed pack carries the capability that bit unlocks.
+uint32_t WantedLicenseMask(const DlcInfo& info, const content::DlcIdentity& identity, bool exact_content_id,
+                           const DlcLicensePolicy& policy) {
+  uint32_t mask = info.license_mask;
+  if (exact_content_id && mask == 0) {
+    mask = identity.license_mask;
+  }
+  if (identity.pack == content::DlcPack::kFreeForAll && (info.capabilities & content::kGettingBusyCapability) != 0) {
+    mask = policy.getting_busy ? mask | content::kGettingBusyLicenseBit : mask & ~content::kGettingBusyLicenseBit;
+  }
+  return mask;
+}
+
+}  // namespace
+
+int RepairDlcLicenseMasks(const fs::path& user_data_root, const DlcLicensePolicy& policy) {
   int repaired = 0;
   for (const DlcInfo& info : ListInstalledDlc(user_data_root)) {
     const content::DlcIdentity* identity = content::IdentityOf(info.pack);
-    if (!info.verified || !identity || !EqualsIgnoreCase(info.content_id, identity->content_id) ||
-        info.license_mask != 0 || identity->license_mask == 0) {
+    if (!info.verified || !identity) {
+      continue;
+    }
+    const bool exact = EqualsIgnoreCase(info.content_id, identity->content_id);
+    const uint32_t wanted = WantedLicenseMask(info, *identity, exact, policy);
+    if (wanted == info.license_mask) {
       continue;
     }
     const fs::path header = DlcHeaderPath(user_data_root, info.content_id);
-    if (IsPlainFile(header) && RewriteLicenseMask(header, identity->license_mask)) {
+    if (IsPlainFile(header) && RewriteLicenseMask(header, wanted)) {
       ++repaired;
     }
   }
   return repaired;
+}
+
+uint32_t ParseCapabilities(std::string_view text) {
+  size_t at = 0;
+  while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at]))) {
+    ++at;
+  }
+  uint64_t value = 0;
+  for (; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at) {
+    value = value * 10 + uint64_t(text[at] - '0');
+    if (value > 0xFFFFFFFFull) {
+      return 0;
+    }
+  }
+  return uint32_t(value);
 }
 
 std::vector<DlcInfo> ListInstalledDlc(const fs::path& user_data_root) {
@@ -502,6 +552,9 @@ std::vector<DlcInfo> ListInstalledDlc(const fs::path& user_data_root) {
     info.display_name = info.content_id;
     info.pack = ClassifyDlc(info.content_id, {});
     ReadVerifiedHeader(DlcHeaderPath(user_data_root, info.content_id), info);
+    if (info.verified && info.pack != content::DlcPack::kUnknown) {
+      info.capabilities = ReadCapabilitiesFile(it->path() / content::kCapabilitiesFile);
+    }
     installed.push_back(std::move(info));
   }
   std::sort(installed.begin(), installed.end(),

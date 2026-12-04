@@ -395,6 +395,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     content_ = std::make_unique<ContentPage>(
         paths_.user_dir, paths_.game_dir,
         FindGuestImage(content::GuestBuild::kTitleUpdate6) != nullptr, paths_.save_error,
+        settings_.GetBool(kGettingBusySetting, true),
         [this](const std::string& text, double seconds) { launcher_->SetStatus(text, seconds); });
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));

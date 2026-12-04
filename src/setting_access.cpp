@@ -14,6 +14,7 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"crackdown_launcher", "crackdown.launcher"},
     {"crackdown_skip_launcher", "crackdown.skip_launcher"},
     {"crackdown_skip_intro", "crackdown.skip_intro"},
+    {"crackdown_getting_busy_enabled", "crackdown.getting_busy_enabled"},
     {"crackdown_frame_rate", "crackdown.frame_rate"},
     {"crackdown_show_fps", "crackdown.show_fps"},
     {"crackdown_show_render_resolution", "crackdown.show_render_resolution"},

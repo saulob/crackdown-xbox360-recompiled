@@ -44,6 +44,13 @@ inline constexpr DlcIdentity kDlcIdentities[] = {
     {DlcPack::kFreeForAll, "Free-For-All Pack", "AA10729E62721B4EAF674486684E31CD9B94AC4F", "Digest2.txt", 1},
 };
 
+// Getting Busy's resources ship inside Free-For-All, whose Capabilities.txt is 3. The guest (cDLCFeatures, 0x82408FA0 in
+// Title Update 6) routes a pack's license mask to each capability bit its Capabilities.txt sets, and licenses Street
+// Racing, extra equipment, extra vehicles and mini games only from bit 0 of the mask routed to capability bit 1.
+inline constexpr uint32_t kGettingBusyCapability = 2;
+inline constexpr uint32_t kGettingBusyLicenseBit = 1;
+inline constexpr char kCapabilitiesFile[] = "Capabilities.txt";
+
 inline const DlcIdentity* IdentityOf(DlcPack pack) {
   for (const DlcIdentity& identity : kDlcIdentities) {
     if (identity.pack == pack) {
@@ -72,9 +79,24 @@ struct ContentState {
   bool title_update_usable = false;  // installed, verified, and this release carries the Title Update 6 build
   bool title_update_installed = false;
   bool free_for_all_installed = false;
+  bool free_for_all_carries_getting_busy = false;  // verified install whose Capabilities.txt selects the capability
   SaveCompatibility save = SaveCompatibility::kNoSave;
   bool save_switch_failed = false;    // the saves could not be switched to the selected game version
 };
+
+enum class GettingBusyRequirement { kMet, kTitleUpdate, kFreeForAll, kUnverified };
+
+// What Getting Busy needs before it can be switched: Title Update 6 (the guest that holds the license test), then an
+// installed Free-For-All Pack that passes verification and carries the Getting Busy capability.
+inline constexpr GettingBusyRequirement CheckGettingBusy(const ContentState& state) {
+  if (!state.title_update_usable) {
+    return GettingBusyRequirement::kTitleUpdate;
+  }
+  if (!state.free_for_all_installed) {
+    return GettingBusyRequirement::kFreeForAll;
+  }
+  return state.free_for_all_carries_getting_busy ? GettingBusyRequirement::kMet : GettingBusyRequirement::kUnverified;
+}
 
 inline constexpr bool CanInstallDlc(DlcPack pack, const ContentState& state) {
   return !DlcNeedsTitleUpdate(pack) || state.title_update_usable;

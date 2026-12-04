@@ -72,6 +72,7 @@
 #include "skip_intro.h"
 #include "startup_selection.h"
 #include "system_info.h"
+#include "title_memory.h"
 #include "user_data.h"
 #include "window_host.h"
 
@@ -91,9 +92,17 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::SetApplicationId();
     crackdown::ConsumeParentSessionFromEnvironment();
     const std::string explicit_root = std::string(args.Get("user_data_root").value_or(args.Get("app.user_root").value_or("")));
+    std::optional<bool> getting_busy;
+    for (const char* name : {crackdown::kGettingBusySetting, "crackdown.getting_busy_enabled"}) {
+      if (const auto value = args.Get(name)) {
+        getting_busy = crackdown::ParseGettingBusy(*value);
+        break;
+      }
+    }
     crackdown::StartupSelection startup = crackdown::SelectStartup(
         {crackdown::PortFolder(), explicit_root.empty() ? std::filesystem::path() : crackdown::PathFromUtf8(explicit_root)},
-        crackdown::FindGuestImage(crackdown::content::GuestBuild::kTitleUpdate6) != nullptr);
+        crackdown::FindGuestImage(crackdown::content::GuestBuild::kTitleUpdate6) != nullptr, {},
+        crackdown::TitleUpdate6(), {}, getting_busy);
     const crackdown::GuestImage* guest = crackdown::SelectGuest(startup.build);
     if (!guest) {
       crackdown::GlobalLifecycle().RecordStartupFailure(
@@ -181,6 +190,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
       REX_TRY_VOID(GetTitleRuntime().GetRuntimeSettings().xex_patch.SetText(rex::SettingLayer::kRuntime,
                                                                              "update:\\Default.xexp"));
     }
+    REX_TRY_VOID(GetTitleRuntime().GetRuntimeSettings().title_memory_mb.SetText(
+        rex::SettingLayer::kTitle, std::to_string(crackdown::kTitleMemoryCapMb)));
     // The session log is the app's own file, written through the project's filter.
     REX_TRY_VOID(REX_LOGGER().file.SetText(rex::SettingLayer::kTitle, "false"));
 
@@ -308,6 +319,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     TeardownTitleUi();
     REXLOG_INFO("Gameplay: guest main thread starting");
+    LogInstalledContent(title);
     MountCacheDevice(title.GetFileSystem(), UserRoot());
     crackdown::InstallCrashDiagnostics(title.GetMembase().GetBase());
     crackdown::InstallGlyphOverlay(title.GetFileSystem(), &GetInput(), GameRoot(), UserRoot(),
@@ -525,6 +537,16 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
 
   std::string SaveSwitchError() const {
     return startup_.save_switch.blocks_play() ? crackdown::DescribeSaveSwitch(startup_.save_switch) : std::string();
+  }
+
+  void LogInstalledContent(rex::kernel::TitleRuntime& title) {
+    for (const std::string& line : crackdown::DescribeInstalledContent(
+             crackdown::ListInstalledDlc(UserRoot()), crackdown::RunningBuild(),
+             crackdown::Settings().getting_busy_enabled.Get())) {
+      REXLOG_INFO("{}", line);
+    }
+    REXLOG_INFO("Title memory cap: {}",
+                crackdown::DescribeTitleMemoryCap(title.GetRuntimeSettings().title_memory_mb.Get()));
   }
 
   void LogSaveGeneration() const {

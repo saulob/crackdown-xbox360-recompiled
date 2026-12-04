@@ -10,6 +10,8 @@
 
 #include <rex/logging/log_category.h>
 
+#include "getting_busy.h"
+#include "launcher_l10n.h"
 #include "platform.h"
 
 namespace crackdown {
@@ -27,12 +29,19 @@ struct CardAction {
   bool danger = false;
 };
 
+struct CardChoice {
+  std::vector<std::string> labels;
+  int selected = 0;
+  bool enabled = true;
+};
+
 struct CardView {
   std::string title;
   std::string status;
   Tone tone = Tone::kNeutral;
   std::string detail;
   std::vector<CardAction> actions;  // drawn right to left in the order given
+  std::optional<CardChoice> choice;  // a segmented selector in place of the actions
 };
 
 // The theme's only alert colours; destructive actions use them instead of the accent.
@@ -43,8 +52,8 @@ void PushDangerButton(const trg::Theme& t) {
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
 }
 
-// Returns the index of the clicked action, or -1.
-int DrawCard(trg::Ui& ui, const CardView& card, bool busy) {
+// Returns the index of the clicked action, or -1. `choice_clicked` receives the selector option that was picked, or -1.
+int DrawCard(trg::Ui& ui, const CardView& card, bool busy, int* choice_clicked = nullptr) {
   const trg::Theme& t = ui.theme();
   const float s = ui.scale();
   const float height = (card.detail.empty() ? 66.0f : 90.0f) * s;
@@ -106,6 +115,21 @@ int DrawCard(trg::Ui& ui, const CardView& card, bool busy) {
     }
     x -= button_w + 10 * s;
   }
+  if (card.choice) {
+    const float choice_w = 2 * button_w * 0.6f;
+    ImGui::SetCursorScreenPos(ImVec2(origin.x + width - pad - choice_w, origin.y + (66 * s - button_h) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild(card.title.c_str(), ImVec2(choice_w, button_h), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+    ImGui::BeginDisabled(busy || !card.choice->enabled);
+    const int picked = ui.Segmented("##choice", card.choice->labels, card.choice->selected);
+    ImGui::EndDisabled();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    if (choice_clicked) {
+      *choice_clicked = picked;
+    }
+  }
   ImGui::SetCursorScreenPos(next);
   ImGui::Dummy(ImVec2(0, 8 * s));
   return clicked;
@@ -152,11 +176,12 @@ PackageKind PeekPackageKind(const std::filesystem::path& file) {
 }
 
 ContentPage::ContentPage(std::filesystem::path user_dir, std::filesystem::path game_dir, bool update_build_available,
-                         std::string save_error, StatusFn status)
+                         std::string save_error, bool getting_busy, StatusFn status)
     : user_dir_(std::move(user_dir)),
       game_dir_(std::move(game_dir)),
       update_build_available_(update_build_available),
       save_error_(std::move(save_error)),
+      getting_busy_(getting_busy),
       status_(std::move(status)) {
   Refresh();
 }
@@ -164,7 +189,7 @@ ContentPage::ContentPage(std::filesystem::path user_dir, std::filesystem::path g
 ContentPage::~ContentPage() = default;
 
 void ContentPage::Refresh() {
-  snapshot_ = ReadContentSnapshot(user_dir_, update_build_available_);
+  snapshot_ = ReadContentSnapshot(user_dir_, update_build_available_, TitleUpdate6(), DlcLicensePolicy{getting_busy_});
   snapshot_.save_switch_failed = !save_error_.empty();
 }
 
@@ -289,10 +314,50 @@ void ContentPage::Draw(trg::Ui& ui) {
     }
   }
 
+  DrawGettingBusyCard(ui, busy);
+
   if (!failure_.empty()) {
     DrawFailure(ui, failure_, failure_text_);
   }
   DrawRemoveDialog(ui);
+}
+
+void ContentPage::DrawGettingBusyCard(trg::Ui& ui, bool busy) {
+  const bool chosen = ui.settings().GetBool(kGettingBusySetting, true);
+  if (chosen != getting_busy_ && !busy) {
+    getting_busy_ = chosen;
+    Refresh();
+  }
+  const content::GettingBusyRequirement requirement = content::CheckGettingBusy(State());
+  const bool met = requirement == content::GettingBusyRequirement::kMet;
+
+  CardView card;
+  card.title = Tr("Getting Busy Bonus Pack");
+  card.detail = Tr("Additional weapons, Agency vehicles and gameplay activities.");
+  switch (requirement) {
+    case content::GettingBusyRequirement::kMet:
+      card.status = Tr(chosen ? "Active" : "Off");
+      card.tone = chosen ? Tone::kGood : Tone::kNeutral;
+      break;
+    case content::GettingBusyRequirement::kTitleUpdate:
+      card.status = Tr("Requires Title Update 6 and Free-For-All Pack");
+      card.tone = Tone::kWarn;
+      break;
+    case content::GettingBusyRequirement::kFreeForAll:
+      card.status = Tr("Requires Free-For-All Pack");
+      card.tone = Tone::kWarn;
+      break;
+    case content::GettingBusyRequirement::kUnverified:
+      card.status = Tr("Free-For-All Pack could not be verified. Reinstall it from your original package.");
+      card.tone = Tone::kWarn;
+      break;
+  }
+  card.choice = CardChoice{{Tr("Off"), Tr("On")}, chosen ? 1 : 0, met};
+  int picked = -1;
+  DrawCard(ui, card, busy, &picked);
+  if (picked >= 0 && met) {
+    ui.settings().SetBool(kGettingBusySetting, picked == 1);
+  }
 }
 
 void ContentPage::BrowseAndInstall(const char* what, ContentKind expected) {

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "getting_busy.h"
 #include "setting_access.h"
 #include "trg/settings.h"
 
@@ -24,6 +25,8 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(bool, launcher, true, "Show the launcher before the game starts (hold Shift at start to force it)");
   REX_SETTING(bool, skip_launcher, false, "Skip the launcher once (set when the launcher restarts the game)");
   REX_SETTING(bool, skip_intro, false, "Start directly at the title screen");
+  REX_SETTING(bool, getting_busy_enabled, true,
+              "Getting Busy Bonus Pack: its weapons, Agency vehicles and activities, which Free-For-All carries");
   REX_SETTING(rex::i32, frame_rate, 60,
               "Frame rate: 30 (the console's), 60, 90, 120, 144, 165, 240, or 0 for unlimited; other values use 60");
   REX_SETTING(bool, show_fps, true, "Show the frame rate in the window title");
@@ -81,11 +84,6 @@ inline constexpr char kTearingSetting[] = "d3d12_allow_variable_refresh_rate_and
 inline constexpr char kTearingSetting[] = "vulkan_allow_present_mode_immediate";
 #endif
 inline constexpr char kFullscreenKey[] = "fullscreen";
-
-// The player's settings file, loaded over the shipped crackdown.toml.
-inline std::filesystem::path PlayerSettingsPath(const std::filesystem::path& user_data_root) {
-  return user_data_root / "settings.toml";
-}
 
 // The cheats the launcher saved become the values the game starts with.
 void SyncSavedCheats();

@@ -43,6 +43,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
   std::vector<std::string> keys = {
       "crackdown_launcher",
       "crackdown_skip_intro",
+      kGettingBusySetting,
       "crackdown_frame_rate",
       "crackdown_show_fps",
       "crackdown_show_render_resolution",

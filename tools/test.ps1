@@ -112,6 +112,7 @@ $pureGroupMap = @{
     cheat_menu_tests                 = @('pure', 'input', 'lote1', 'lote8')
     compensated_step_clock_tests     = @('pure', 'guest', 'cpu', 'timing', 'lote5', 'lote7')
     sha1_tests                       = @('pure', 'content')
+    getting_busy_tests               = @('pure', 'content', 'launcher')
     content_policy_tests             = @('pure', 'content')
     stfs_tests                       = @('pure', 'content')
     dlc_tests                        = @('pure', 'content')
@@ -281,6 +282,8 @@ function Build-TestCatalog {
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
+    $catalog.Add((Test-Step 'title memory cap refusal and removal on the production heap (headless runtime)' -Exe 'crackdown_title_memory_budget_tests' `
+        -Target 'crackdown_title_memory_budget_tests' -Kind 'runtime' -Groups @('runtime', 'content', 'lote1') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote1', 'lote3', 'lote4', 'lote5') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'audio hook guest memory while the runtime shuts down (headless runtime)' -Exe 'crackdown_guest_memory_shutdown_tests' `
