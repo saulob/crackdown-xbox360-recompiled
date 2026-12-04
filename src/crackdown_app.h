@@ -185,6 +185,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     REX_TRY_VOID(REX_LOGGER().file.SetText(rex::SettingLayer::kTitle, "false"));
 
     if (std::filesystem::exists(shipped_config_)) {
+      crackdown::MigrateRendererSetting(shipped_config_);
       (void)registry.Load(shipped_config_, rex::SettingLayer::kTitle);
     }
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kSettingsLoad);

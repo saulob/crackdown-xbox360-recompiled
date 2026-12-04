@@ -27,6 +27,7 @@
 #include "platform.h"
 #include "player_name.h"
 #include "presentation_setting.h"
+#include "renderer_setting.h"
 #include "settings_file.h"
 
 namespace crackdown {
@@ -216,10 +217,18 @@ void ApplyPlayerSettingsFile(const std::filesystem::path& path) {
 
 }  // namespace
 
+void MigrateRendererSetting(const std::filesystem::path& file) {
+  if (MigratePlayerSettings(file, [](const std::string& text) { return DropUnusableRendererSetting(text); })) {
+    REXLOG_WARN("{} named a renderer this build cannot use; the line was removed and the original kept as a .bak",
+                Utf8(file));
+  }
+}
+
 void LoadPlayerSettings(const std::filesystem::path& path) {
   if (MigratePlayerSettings(path, MigrateLegacyMsaaSetting)) {
     REXLOG_INFO("Player settings: the Multisampling choice moved to {}", kMultisamplingSetting);
   }
+  MigrateRendererSetting(path);
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {

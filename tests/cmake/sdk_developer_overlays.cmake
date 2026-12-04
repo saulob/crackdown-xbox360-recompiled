@@ -1,0 +1,1 @@
+crackdown_add_test(sdk_developer_overlays_tests SOURCES sdk_developer_overlays_tests.cpp SDK_HEADERS)
