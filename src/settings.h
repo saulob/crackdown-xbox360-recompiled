@@ -25,6 +25,7 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(bool, launcher, true, "Show the launcher before the game starts (hold Shift at start to force it)");
   REX_SETTING(bool, skip_launcher, false, "Skip the launcher once (set when the launcher restarts the game)");
   REX_SETTING(bool, skip_intro, false, "Start directly at the title screen");
+  REX_SETTING(bool, free_aim, false, "Free Aim: LT aims without locking on to targets");
   REX_SETTING(bool, getting_busy_enabled, true,
               "Getting Busy Bonus Pack: its weapons, Agency vehicles and activities, which Free-For-All carries");
   REX_SETTING(rex::i32, frame_rate, 60,

@@ -103,6 +103,47 @@ name = "crackdown_cosmetic_timer_step"
 registers = ["f13"]
 after_instruction = true
 
+# Free Aim: the camera takes its aim view on the lock flag, which only a locked target raises.
+[[midasm_hook]]
+address = 0x822B1D94
+name = "crackdown_free_aim_camera_lock"
+registers = ["r31"]
+after_instruction = false
+
+# Free Aim: the aim view's no-target path would turn the controller to the character's heading.
+[[midasm_hook]]
+address = 0x822B8A14
+name = "crackdown_free_aim_camera_yaw"
+registers = ["f1", "r31"]
+after_instruction = false
+
+# Free Aim: GetTarget falls back to the candidate, but the aim view's target branch reads the locked target.
+[[midasm_hook]]
+address = 0x822B8398
+name = "crackdown_free_aim_view_target"
+registers = ["r3", "r31"]
+after_instruction = false
+
+# Free Aim: the aim view's no-target path overwrites the controller pitch with its own framing pitch.
+[[midasm_hook]]
+address = 0x822B8BBC
+name = "crackdown_free_aim_camera_pitch"
+registers = ["f13", "r31"]
+after_instruction = false
+
+# Free Aim: leaving the unlocked aim view, the camera mode change re-aims the controller at a stale target point.
+[[midasm_hook]]
+address = 0x822B3028
+name = "crackdown_free_aim_exit_pitch"
+registers = ["f0", "r31"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822B30C4
+name = "crackdown_free_aim_exit_yaw"
+registers = ["f1", "r31"]
+after_instruction = false
+
 [[midasm_hook]]
 address = 0x822B763C
 name = "crackdown_camera_lift_divisor"

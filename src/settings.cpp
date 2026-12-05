@@ -18,6 +18,7 @@
 #include "cheats.h"
 #include "controller_glyphs.h"
 #include "frame_timing.h"
+#include "free_aim_rules.h"
 #include "graphics_adapters.h"
 #include "internal_render_scale.h"
 #include "keybinds.h"
@@ -43,6 +44,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
   std::vector<std::string> keys = {
       "crackdown_launcher",
       "crackdown_skip_intro",
+      free_aim::kSetting,
       kGettingBusySetting,
       "crackdown_frame_rate",
       "crackdown_show_fps",

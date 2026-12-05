@@ -159,6 +159,9 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Idioma dos textos do jogo a partir dos arquivos localizados do disco. Aplicado ao iniciar o jogo."},
       {"Skip intro", "Pular introdu\xC3\xA7\xC3\xA3o"},
       {"Start directly at the title screen", "Iniciar diretamente na tela inicial"},
+      {"Free Aim", "Mira Livre"},
+      {"Disable automatic target lock-on while aiming.",
+       "Desativa a mira autom\xC3\xA1tica em inimigos ao mirar."},
       {"Frame rate", "Taxa de quadros"},
       {"The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
        "console's own timing.",

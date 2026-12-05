@@ -44,6 +44,15 @@ fn,play video,82624A30,82696DA0,,,144,144,videos-disabled singleton byte +152 un
 fn,sequence frame,82653FC0,826CD158,,,808,840,callback of the step table 4 5 6 7 8 10 8 10; calls the advance function; ratio 0.84
 fn,apply language,823819A0,823C1188,,,136,216,locale table order unchanged; call site maps; ratio 0.36
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
+fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
+fn,target lock,82578660,825E2FF8,,,560,560,posts the TargetLocked and TargetUnLocked messages; lock flags moved by 12; ratio 1.00
+fn,find best target,82576860,825E11F8,,,2568,2600,only call is in target selection; ratio 0.98
+fn,aim ray,825765A8,825E0F40,,,696,696,camera aim ray; the aim update calls it in both; ratio 1.00
+scan,camera aim flag,8228A828,822B1AF0,,,2248,2248,camera update that clears and sets the lock framing flag; state 0 or 1 to 4 on it; ratio 1.00
+scan,camera aim yaw,82290398,822B82A0,,,2728,2720,state 4 handler; its no-target path sets the controller yaw; ratio 1.00
+scan,camera mode change,8228BAB8,822B2E18,,,1680,1696,SetState; leaving state 4 for 0 it turns the controller toward the aim view target point
+scan,targeting get target,8257A040,825E49F8,,,64,64,targeting vtable slot +32: the locked link else the candidate link; ratio 1.00
+scan,targeting locked aim point,825797C8,825E4160,,,272,272,targeting vtable slot +44: loads the locked link with no null check; ratio 1.00
 call,movie singleton,8232EA18,82363DE8,,,160,184,singleton constructor maps; ratio 0.79
 call,sequence advance,826544E0,826CD5E0,,,320,432,step table advance; callback calls it; ratio 0.84
 site,crackdown_audio_barrier_escape,82A500DC,82AD8F94,7F2A5800,7F2A5800,,,same function r=1.0
@@ -62,6 +71,12 @@ site,crackdown_ragdoll_tick_window,822BA48C,822E74F8,394B000F,394B000F,,,addi r1
 site,crackdown_projectile_probe_dt,823672B0,8239E708,392101DC,392101DC,,,same stack slot r1+476
 site,crackdown_crowd_anim_step,823308DC,82365AA4,C00AD7CC,C00A8154,,,lfs f0 of 1/30 (value verified)
 site,crackdown_cosmetic_timer_step,823FF534,8244D8D4,C1AAF2B4,C1AA27E0,,,lfs f13 of 0.033 (value verified)
+site,crackdown_free_aim_camera_lock,8228AACC,822B1D94,38C10050,38C10050,,,after the lock flag is decided; same function and state transitions
+site,crackdown_free_aim_camera_yaw,82290B0C,822B8A14,807F1640,807F1650,,,state 4 no-target path before the controller yaw is set; reached only from that path
+site,crackdown_free_aim_view_target,82290490,822B8398,C33BE528,C33BE404,,,state 4 after the GetTarget call; r3 chooses the target or no-target path
+site,crackdown_free_aim_camera_pitch,82290CB8,822B8BBC,FF0D0000,FF0D0000,,,state 4 no-target path compares the pitch it computed before storing it to the controller
+site,crackdown_free_aim_exit_pitch,8228BCCC,822B3028,D00B1490,D00B16F8,,,state 4 or 10 to 0 before the re-aim pitch is stored to the controller
+site,crackdown_free_aim_exit_yaw,8228BD68,822B30C4,48278151,482B4685,,,the same exit before SetYaw takes the re-aim yaw
 site,crackdown_camera_lift_divisor,8228FDDC,822B763C,EC006824,EF806824,,,fdivs f28,f0,f13; f13 forward y
 site,crackdown_mouse_look_camera_a,824FC15C,8255EC60,7F83E378,7F63DB78,,,yaw f22 pitch f30
 site,crackdown_mouse_look_camera_b,824FABF0,8255D588,7F63DB78,7F63DB78,,,yaw f28 pitch f31
@@ -111,6 +126,7 @@ data,thrown_weapon_vtable_0,820991D8,820A0530,,,,,constructor maps with ratio 1.
 data,thrown_weapon_vtable_1,8209C3D0,8209C2B0,,,,,constructors map with ratio 1.0
 data,thrown_weapon_vtable_2,8209CA90,8209C988,,,,,constructor maps with ratio 1.0
 data,thrown_weapon_vtable_3,8209D0D8,8209CFE8,,,,,constructor maps with ratio 1.0
+data,aim_action,82D94DB8,82E27C94,,,,,action id the targeting input asks the input object about
 layout,character_look_target,5040,3088,,,,,both look target readers
 layout,character_ragdoll_flags,4220,2436,,,,,start ragdoll: byte set became bit 0x20 of a flags byte
 layout,character_ragdoll_mask,255,32,,,,,start ragdoll: byte set became bit 0x20 of a flags byte
@@ -118,6 +134,15 @@ layout,character_primary_equipment,6304,4304,,,,,weapon equip code
 layout,character_secondary_equipment,6308,4308,,,,,weapon swap code
 layout,character_vehicle,5580,3588,,,,,driving checks
 layout,character_vehicle_flags,5457,3473,,,,,driving checks; bit 0x10 unchanged
+layout,character_targeting,5152,3188,,,,,targeting input and aim update
+layout,controller_zoomed,4976,7503,,,,,zoom getter of the controller vtable; stick scaling
+layout,targeting_forced_target,1956,1968,,,,,lock update and target selection
+layout,camera_aim_framing,6059,6091,,,,,camera update flag raised by a locked target
+layout,camera_state,6508,6540,,,,,camera update state; 4 is the aim view
+layout,camera_controller,5696,5712,,,,,state 4 handler controller load before the yaw call
+layout,controller_yaw,5268,5884,,,,,yaw setter and the state 4 read back
+layout,controller_pitch,5264,5880,,,,,state 4 pitch store after the pitch compare
+layout,targeting_locked,732,748,,,,,targeting slot +44 load; slot +32 reads it before the candidate
 layout,vehicle_state,3064,3048,,,,,engine torque function
 layout,controller_desired_velocity,5072,5696,,,,,stick to world block of the walk velocity function
 layout,controller_aim_0,5152,5760,,,,,aim update

@@ -42,6 +42,7 @@
 #include "diagnostics.h"
 #include "frame_counter.h"
 #include "frame_rate.h"
+#include "free_aim.h"
 #include "game_files.h"
 #include "glyph_overlay.h"
 #include "graphics_adapters.h"
@@ -310,6 +311,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::main_menu_quit::SetQuitHandler([this] { RequestHardExitFromUIThread(); });
     crackdown::main_menu_quit::Install();
     InstallSkipIntro();
+    InstallFreeAim();
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kRunning);
     crackdown::GlobalLifecycle().RecordSubsystemTransition("running");
     crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kLifecycle, "App initialized");

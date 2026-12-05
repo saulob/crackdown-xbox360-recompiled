@@ -55,6 +55,20 @@ struct GuestLayout {
   uint32_t hit_merge_ticks;
   bool jump_height_cheat;
 
+  // Free Aim (src/free_aim.cpp); aim_action is the LT action id the lock-on input reads.
+  uint32_t aim_action;
+  uint32_t character_targeting;
+  uint32_t controller_zoomed;
+  uint32_t targeting_forced_target;
+  // The camera's lock framing flag, its state, the controller it follows, that controller's yaw and pitch, and the
+  // targeting object's locked-target link.
+  uint32_t camera_aim_framing;
+  uint32_t camera_state;
+  uint32_t camera_controller;
+  uint32_t controller_yaw;
+  uint32_t controller_pitch;
+  uint32_t targeting_locked;
+
   // The orb map overlay (src/orb_map.cpp). cPickup's own vtable, and the list-entry descriptor vtable the minimap and
   // pause map markers share with supply points; the supply point table global; and the two float constants the pause
   // map view's world-to-layout conversion reads (an "unset" pan sentinel and the pan blend factor).
@@ -105,6 +119,16 @@ inline constexpr GuestLayout kLayoutBase = {
     .camera_listener_point = 6384,
     .hit_merge_ticks = 10,
     .jump_height_cheat = true,
+    .aim_action = 0x82D94DB8,
+    .character_targeting = 5152,
+    .controller_zoomed = 4976,
+    .targeting_forced_target = 1956,
+    .camera_aim_framing = 6059,
+    .camera_state = 6508,
+    .camera_controller = 5696,
+    .controller_yaw = 5268,
+    .controller_pitch = 5264,
+    .targeting_locked = 732,
     .orb_pickup_vtable = 0x820B39C8,
     .orb_list_vtable = 0x820A83C8,
     .orb_supply_points = 0x82DE2678,
@@ -150,6 +174,16 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .camera_listener_point = 6416,
     .hit_merge_ticks = 5,
     .jump_height_cheat = false,
+    .aim_action = 0x82E27C94,
+    .character_targeting = 3188,
+    .controller_zoomed = 7503,
+    .targeting_forced_target = 1968,
+    .camera_aim_framing = 6091,
+    .camera_state = 6540,
+    .camera_controller = 5712,
+    .controller_yaw = 5884,
+    .controller_pitch = 5880,
+    .targeting_locked = 748,
     .orb_pickup_vtable = 0x820BAD38,
     .orb_list_vtable = 0x820AD9D8,
     .orb_supply_points = 0x82E79AD4,

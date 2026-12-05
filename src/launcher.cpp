@@ -41,6 +41,7 @@
 #include "decoded_image_probe.h"
 #include "dpi.h"
 #include "frame_timing.h"
+#include "free_aim_rules.h"
 #include "game_files.h"
 #include "graphics_adapters.h"
 #include "guest_image.h"
@@ -1438,6 +1439,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       }
     }
     ui.Toggle("Skip intro", "Start directly at the title screen", "crackdown_skip_intro", false, "Off", "On");
+    ui.Toggle("Free Aim", "Disable automatic target lock-on while aiming.", free_aim::kSetting, false, "Off", "On");
     ui.Combo("Frame rate",
              "The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
              "console's own timing.",

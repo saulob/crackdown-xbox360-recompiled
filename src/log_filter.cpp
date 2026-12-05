@@ -31,6 +31,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "Save compatibility:",
     "Content: ",
     "Getting Busy:",
+    "Free Aim:",
     "Title memory cap:",
     "Startup phase:",
     "Lifecycle:",

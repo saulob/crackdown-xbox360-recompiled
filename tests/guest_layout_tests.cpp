@@ -124,6 +124,16 @@ std::map<std::string, Accessor> Accessors() {
   a["orb_supply_points"] = [](const GuestLayout& l) { return l.orb_supply_points; };
   a["orb_unset_pan"] = [](const GuestLayout& l) { return l.orb_unset_pan; };
   a["orb_pan_factor"] = [](const GuestLayout& l) { return l.orb_pan_factor; };
+  a["aim_action"] = [](const GuestLayout& l) { return l.aim_action; };
+  a["character_targeting"] = [](const GuestLayout& l) { return l.character_targeting; };
+  a["controller_zoomed"] = [](const GuestLayout& l) { return l.controller_zoomed; };
+  a["targeting_forced_target"] = [](const GuestLayout& l) { return l.targeting_forced_target; };
+  a["camera_aim_framing"] = [](const GuestLayout& l) { return l.camera_aim_framing; };
+  a["camera_state"] = [](const GuestLayout& l) { return l.camera_state; };
+  a["camera_controller"] = [](const GuestLayout& l) { return l.camera_controller; };
+  a["controller_yaw"] = [](const GuestLayout& l) { return l.controller_yaw; };
+  a["controller_pitch"] = [](const GuestLayout& l) { return l.controller_pitch; };
+  a["targeting_locked"] = [](const GuestLayout& l) { return l.targeting_locked; };
   return a;
 }
 
@@ -344,8 +354,8 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
   }
   const std::vector<crackdown::ppc::LocatorDescriptor> base_sites = crackdown::ppc::BaseLocatorInventory();
   const std::vector<crackdown::ppc::LocatorDescriptor> tu6_sites = crackdown::ppc::Tu6LocatorInventory();
-  CHECK(base_sites.size() == 18);
-  CHECK(tu6_sites.size() == 17);
+  CHECK(base_sites.size() == 25);
+  CHECK(tu6_sites.size() == 24);
   for (const crackdown::ppc::LocatorDescriptor& site : base_sites) {
     CHECK(!site.pattern.empty());
     const std::string address = Hex8(site.guest_address);
@@ -358,7 +368,7 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
     CHECK(tu6.count(address) == 1);
     CHECK(base.count(address) == 0);
   }
-  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 35);
+  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 49);
 }
 
 }  // namespace

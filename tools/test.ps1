@@ -172,6 +172,7 @@ $pureGroupMap = @{
     mouse_look_tests                 = @('pure', 'input', 'lote1', 'lote8')
     nan_guard_rules_tests            = @('pure', 'graphics', 'gpu', 'lote6')
     orb_map_rules_tests              = @('pure', 'guest')
+    free_aim_tests                   = @('pure', 'guest', 'input', 'launcher', 'patches')
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10', 'lote15')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10', 'lote15')
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
