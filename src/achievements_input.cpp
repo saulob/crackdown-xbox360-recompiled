@@ -14,6 +14,7 @@
 #include "cheat_hooks.h"
 #include "cheat_menu_input.h"
 #include "guest_hooks.h"
+#include "input_context.h"
 
 namespace crackdown {
 namespace {
@@ -76,6 +77,9 @@ float AchievementsScrollAxis() { return g_scroll_axis.load(std::memory_order_rel
 void crackdown::hooks::FilterPadState(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
+  if (user == 0) {
+    crackdown::input_context::BeforeTitlePadRead(base);
+  }
   original(ctx, base);
   if (state && ctx.r3.u32 == 0) {
     crackdown::cheats::FilterMenuInput(base, user, state);

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <imgui.h>
 #include <rex/input_keys.h>
@@ -18,35 +21,87 @@ struct KeyboardAction {
   const char* key;
   const char* label;
   const char* default_binding;
+  // What the control does in the game.
+  const char* hint = nullptr;
 };
 
 // keybind_guide is omitted: it is empty by default and the pad ignores it.
 inline constexpr std::array<KeyboardAction, 24> kKeyboardActions = {{
-    {"keybind_a", "A", "Semicolon,Space"},
-    {"keybind_b", "B", "Quote,Backspace"},
-    {"keybind_x", "X", "L"},
-    {"keybind_y", "Y", "P"},
-    {"keybind_left_shoulder", "Left bumper", "1"},
-    {"keybind_right_shoulder", "Right bumper", "3"},
-    {"keybind_left_trigger", "Left trigger", "Q,I,RMB"},
-    {"keybind_right_trigger", "Right trigger", "E,O,LMB"},
-    {"keybind_lstick_up", "Left stick up", "W"},
-    {"keybind_lstick_down", "Left stick down", "S"},
-    {"keybind_lstick_left", "Left stick left", "A"},
-    {"keybind_lstick_right", "Left stick right", "D"},
-    {"keybind_lstick_press", "Left stick press", "F"},
-    {"keybind_rstick_up", "Right stick up", "Up"},
-    {"keybind_rstick_down", "Right stick down", "Down"},
-    {"keybind_rstick_left", "Right stick left", "Left"},
-    {"keybind_rstick_right", "Right stick right", "Right"},
-    {"keybind_rstick_press", "Right stick press", "K"},
+    {"keybind_a", "A", "Semicolon,Space", "Jump, handbrake"},
+    {"keybind_b", "B", "Quote,Backspace", "Melee, hold to interact, horn"},
+    {"keybind_x", "X", "L", "Switch weapon, hold to pick up"},
+    {"keybind_y", "Y", "P", "Enter or leave a vehicle"},
+    {"keybind_left_shoulder", "Left bumper", "1", "Reload, zoom out"},
+    {"keybind_right_shoulder", "Right bumper", "3", "Grenade, detonator, zoom in"},
+    {"keybind_left_trigger", "Left trigger", "Q,I,RMB", "Aim and lock on, brake and reverse"},
+    {"keybind_right_trigger", "Right trigger", "E,O,LMB", "Fire, accelerate"},
+    {"keybind_lstick_up", "Left stick up", "W", "Move forward"},
+    {"keybind_lstick_down", "Left stick down", "S", "Move back"},
+    {"keybind_lstick_left", "Left stick left", "A", "Move left, steer"},
+    {"keybind_lstick_right", "Left stick right", "D", "Move right, steer"},
+    {"keybind_lstick_press", "Left stick press", "F", "Jump"},
+    {"keybind_rstick_up", "Right stick up", "Up", "Camera"},
+    {"keybind_rstick_down", "Right stick down", "Down", "Camera"},
+    {"keybind_rstick_left", "Right stick left", "Left", "Camera"},
+    {"keybind_rstick_right", "Right stick right", "Right", "Camera"},
+    {"keybind_rstick_press", "Right stick press", "K", "Rear view"},
     {"keybind_dpad_up", "D-pad up", "Shift+Up"},
     {"keybind_dpad_down", "D-pad down", "Shift+Down"},
     {"keybind_dpad_left", "D-pad left", "Shift+Left"},
     {"keybind_dpad_right", "D-pad right", "Shift+Right"},
-    {"keybind_back", "View / Back", "Z,Tab"},
-    {"keybind_start", "Menu / Start", "X,Return"},
+    {"keybind_back", "View / Back", "Z,Tab", "Map"},
+    {"keybind_start", "Menu / Start", "X,Return", "Pause"},
 }};
+
+inline constexpr char kPcDrivingSetting[] = "crackdown_pc_driving";
+
+// Keys the port adds for gameplay: they act only while the game reads the player's gameplay input.
+inline constexpr std::array<KeyboardAction, 1> kGameplayActions = {{
+    {"crackdown_keybind_next_weapon", "Next weapon (X)", "WheelUp,WheelDown", "Works only while playing"},
+}};
+
+// PC-style driving: they replace their other keyboard bindings while the local player drives.
+inline constexpr std::array<KeyboardAction, 4> kDrivingActions = {{
+    {"crackdown_keybind_drive_accelerate", "Accelerate (RT)", "W"},
+    {"crackdown_keybind_drive_reverse", "Brake / Reverse (LT)", "S"},
+    {"crackdown_keybind_drive_left", "Steer left", "A"},
+    {"crackdown_keybind_drive_right", "Steer right", "D"},
+}};
+
+// An action the player cleared. ReXGlue reads it as no inputs, and unlike an empty value it is not taken as missing.
+inline constexpr char kUnboundBinding[] = ",";
+
+struct MouseInput {
+  const char* name;
+  const char* label;
+};
+
+// The ReXGlue mouse inputs; the first five are buttons in left, right, middle, X1, X2 order.
+inline constexpr std::array<MouseInput, 7> kMouseInputs = {{
+    {"LMB", "Left mouse button"},
+    {"RMB", "Right mouse button"},
+    {"MMB", "Middle mouse button"},
+    {"Mouse4", "Mouse button 4"},
+    {"Mouse5", "Mouse button 5"},
+    {"WheelUp", "Mouse wheel up"},
+    {"WheelDown", "Mouse wheel down"},
+}};
+
+inline constexpr int kMouseButtonCount = 5;
+
+inline const MouseInput* FindMouseInput(std::string_view name) {
+  const auto found = std::ranges::find(kMouseInputs, name, [](const MouseInput& input) {
+    return std::string_view(input.name);
+  });
+  return found == kMouseInputs.end() ? nullptr : &*found;
+}
+
+inline bool IsBindingKey(std::string_view key) {
+  const auto named = [key](const auto& actions) {
+    return std::ranges::any_of(actions, [key](const KeyboardAction& action) { return key == action.key; });
+  };
+  return named(kKeyboardActions) || named(kGameplayActions) || named(kDrivingActions);
+}
 
 namespace keybind_detail {
 
@@ -188,53 +243,149 @@ inline bool KeyboardBindingIsReserved(ImGuiKey key) {
   }
 }
 
-// The binding to store for a captured key, e.g. "Space" or "Shift+Up".
-inline std::string KeyboardBindingFor(ImGuiKey key, bool shift, bool ctrl, bool alt) {
-  const char* name = KeyboardKeyName(key);
-  if (!name || KeyboardBindingIsReserved(key)) {
-    return {};
-  }
+struct KeyModifiers {
+  bool shift = false;
+  bool ctrl = false;
+  bool alt = false;
+  bool operator==(const KeyModifiers&) const = default;
+};
+
+// An input name behind its modifier prefixes, such as "Up" with Shift for "Shift+Up".
+inline std::string BindingFor(std::string_view name, KeyModifiers held) {
   std::string binding;
-  if (shift) {
+  if (held.shift) {
     binding += "Shift+";
   }
-  if (ctrl) {
+  if (held.ctrl) {
     binding += "Ctrl+";
   }
-  if (alt) {
+  if (held.alt) {
     binding += "Alt+";
   }
   binding += name;
   return binding;
 }
 
+// The binding to store for a captured key, e.g. "Space" or "Shift+Up".
+inline std::string KeyboardBindingFor(ImGuiKey key, bool shift, bool ctrl, bool alt) {
+  const char* name = KeyboardKeyName(key);
+  if (!name || KeyboardBindingIsReserved(key)) {
+    return {};
+  }
+  return BindingFor(name, {shift, ctrl, alt});
+}
+
+struct BindingToken {
+  KeyModifiers modifiers;
+  std::string_view input;
+};
+
+inline BindingToken SplitBindingToken(std::string_view token) {
+  BindingToken split{{}, keybind_detail::Trim(token)};
+  for (std::size_t plus = split.input.find('+'); plus != std::string_view::npos && plus != 0;
+       plus = split.input.find('+')) {
+    const std::string_view head = split.input.substr(0, plus);
+    if (head == "Shift") {
+      split.modifiers.shift = true;
+    } else if (head == "Ctrl" || head == "Control") {
+      split.modifiers.ctrl = true;
+    } else if (head == "Alt") {
+      split.modifiers.alt = true;
+    } else {
+      break;
+    }
+    split.input.remove_prefix(plus + 1);
+  }
+  return split;
+}
+
+inline bool SameBindingInput(std::string_view a, std::string_view b) {
+  const BindingToken left = SplitBindingToken(a);
+  const BindingToken right = SplitBindingToken(b);
+  return left.input == right.input && left.modifiers == right.modifiers;
+}
+
+// The alternatives of a comma separated binding; empty items hold none.
+inline std::vector<std::string> BindingTokens(std::string_view binding) {
+  std::vector<std::string> tokens;
+  while (!binding.empty()) {
+    const std::size_t comma = binding.find(',');
+    const std::string_view token = keybind_detail::Trim(binding.substr(0, comma));
+    if (!token.empty()) {
+      tokens.emplace_back(token);
+    }
+    binding = comma == std::string_view::npos ? std::string_view() : binding.substr(comma + 1);
+  }
+  return tokens;
+}
+
+inline std::string JoinBinding(const std::vector<std::string>& tokens) {
+  if (tokens.empty()) {
+    return kUnboundBinding;
+  }
+  std::string binding = tokens.front();
+  for (std::size_t i = 1; i < tokens.size(); ++i) {
+    binding += ',';
+    binding += tokens[i];
+  }
+  return binding;
+}
+
+inline bool BindingContains(const std::vector<std::string>& tokens, std::string_view input) {
+  return std::ranges::any_of(tokens, [input](const std::string& token) { return SameBindingInput(token, input); });
+}
+
+// Each edit returns whether the binding changed.
+inline bool AddBinding(std::string& binding, std::string_view input) {
+  std::vector<std::string> tokens = BindingTokens(binding);
+  if (input.empty() || BindingContains(tokens, input)) {
+    return false;
+  }
+  tokens.emplace_back(input);
+  binding = JoinBinding(tokens);
+  return true;
+}
+
+inline bool RemoveBinding(std::string& binding, std::size_t index) {
+  std::vector<std::string> tokens = BindingTokens(binding);
+  if (index >= tokens.size()) {
+    return false;
+  }
+  tokens.erase(tokens.begin() + static_cast<std::ptrdiff_t>(index));
+  binding = JoinBinding(tokens);
+  return true;
+}
+
+// Replacing with an input the action already has drops the replaced one, so no input is listed twice.
+inline bool ReplaceBinding(std::string& binding, std::size_t index, std::string_view input) {
+  std::vector<std::string> tokens = BindingTokens(binding);
+  if (index >= tokens.size() || input.empty() || SameBindingInput(tokens[index], input)) {
+    return false;
+  }
+  if (BindingContains(tokens, input)) {
+    return RemoveBinding(binding, index);
+  }
+  tokens[index] = input;
+  binding = JoinBinding(tokens);
+  return true;
+}
+
 // "Semicolon,Space" -> "Semicolon or Space".
 inline std::string KeyboardBindingLabel(std::string_view binding) {
-  if (binding.empty()) {
-    return "None";
-  }
   std::string label;
-  std::size_t start = 0;
-  for (;;) {
-    const std::string_view rest = binding.substr(start);
-    const std::size_t comma = rest.find(',');
-    const std::string_view part = keybind_detail::Trim(rest.substr(0, comma));
+  for (const std::string& token : BindingTokens(binding)) {
     if (!label.empty()) {
       label += " or ";
     }
-    label += part;
-    if (comma == std::string_view::npos) {
-      break;
-    }
-    start += comma + 1;
+    label += token;
   }
-  return label;
+  return label.empty() ? "None" : label;
 }
 
 namespace keybind_detail {
 
 inline bool NameIsBindable(std::string_view name) {
-  if (name == "LMB" || name == "RMB" || name == "MMB") {
+  if (FindMouseInput(name)) {
     return true;
   }
   for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_GamepadStart; ++k) {
@@ -264,7 +415,14 @@ inline bool BindingPartIsValid(std::string_view part) {
 
 }  // namespace keybind_detail
 
+inline bool IsUnboundBinding(std::string_view binding) {
+  return binding.find(',') != std::string_view::npos && binding.find_first_not_of(", ") == std::string_view::npos;
+}
+
 inline bool KeyboardBindingIsValid(std::string_view binding) {
+  if (IsUnboundBinding(binding)) {
+    return true;
+  }
   bool any = false;
   std::size_t start = 0;
   for (;;) {
@@ -283,82 +441,69 @@ inline bool KeyboardBindingIsValid(std::string_view binding) {
   return any;
 }
 
+// A missing or unreadable value shows the default; a cleared action stays cleared.
 inline std::string SavedKeyboardBinding(const trg::SettingsStore& settings, const KeyboardAction& action) {
   const std::string saved = settings.Get(action.key);
   return KeyboardBindingIsValid(saved) ? saved : std::string(action.default_binding);
 }
 
-inline void ResetKeyboardDefaults(trg::SettingsStore& settings) {
-  for (const KeyboardAction& action : kKeyboardActions) {
+inline void ResetBindings(trg::SettingsStore& settings, std::span<const KeyboardAction> actions) {
+  for (const KeyboardAction& action : actions) {
     settings.Set(action.key, action.default_binding);
   }
 }
 
+inline void ResetKeyboardDefaults(trg::SettingsStore& settings) { ResetBindings(settings, kKeyboardActions); }
+
 inline void ResetKeyboardAndMouseDefaults(trg::SettingsStore& settings) {
   ResetKeyboardDefaults(settings);
+  ResetBindings(settings, kGameplayActions);
+  ResetBindings(settings, kDrivingActions);
+  settings.SetBool(kPcDrivingSetting, false);
   settings.Set("mnk_sensitivity", std::to_string(mouse_look::kDefaultSensitivity));
+}
+
+// The labels of the other actions in use at the same time that already have `input`. Driving keys deliberately reuse
+// on-foot keys, so the two groups never conflict with each other.
+inline std::vector<const char*> BindingConflicts(const trg::SettingsStore& settings, std::string_view target_key,
+                                                 std::string_view input) {
+  std::vector<const char*> labels;
+  if (input.empty()) {
+    return labels;
+  }
+  const auto scan = [&](std::span<const KeyboardAction> actions) {
+    for (const KeyboardAction& other : actions) {
+      if (target_key != other.key && BindingContains(BindingTokens(SavedKeyboardBinding(settings, other)), input)) {
+        labels.push_back(other.label);
+      }
+    }
+  };
+  const bool driving = std::ranges::any_of(kDrivingActions, [target_key](const KeyboardAction& action) {
+    return target_key == action.key;
+  });
+  if (driving) {
+    scan(kDrivingActions);
+  } else {
+    scan(kKeyboardActions);
+    scan(kGameplayActions);
+  }
+  return labels;
 }
 
 // Returns the label of another action that already uses `candidate_binding`, or nullptr if none.
 inline const char* FindConflictingKeyboardAction(const trg::SettingsStore& settings, std::string_view target_key,
                                                  std::string_view candidate_binding) {
-  if (candidate_binding.empty()) {
-    return nullptr;
-  }
-  for (const KeyboardAction& other : kKeyboardActions) {
-    if (target_key == other.key) {
-      continue;
-    }
-    const std::string saved = SavedKeyboardBinding(settings, other);
-    std::string_view rest = saved;
-    while (!rest.empty()) {
-      const std::size_t comma = rest.find(',');
-      const std::string_view token = keybind_detail::Trim(rest.substr(0, comma));
-      if (token == candidate_binding) {
-        return other.label;
-      }
-      if (comma == std::string_view::npos) {
-        break;
-      }
-      rest.remove_prefix(comma + 1);
-    }
-  }
-  return nullptr;
+  const std::vector<const char*> labels = BindingConflicts(settings, target_key, candidate_binding);
+  return labels.empty() ? nullptr : labels.front();
 }
-
-struct KeyModifiers {
-  bool shift = false;
-  bool ctrl = false;
-  bool alt = false;
-};
 
 // The MnK driver's rule: a token fires only when its modifier prefixes equal the held modifiers exactly.
 template <typename Parse>
 bool BindingHasKey(std::string_view binding, rex::VirtualKey key, KeyModifiers held, Parse parse) {
-  while (!binding.empty()) {
-    const size_t comma = binding.find(',');
-    std::string_view token = keybind_detail::Trim(binding.substr(0, comma));
-    binding = comma == std::string_view::npos ? std::string_view() : binding.substr(comma + 1);
-    KeyModifiers wanted;
-    for (size_t plus = token.find('+'); plus != std::string_view::npos && plus != 0; plus = token.find('+')) {
-      const std::string_view head = token.substr(0, plus);
-      if (head == "Shift") {
-        wanted.shift = true;
-      } else if (head == "Ctrl" || head == "Control") {
-        wanted.ctrl = true;
-      } else if (head == "Alt") {
-        wanted.alt = true;
-      } else {
-        break;
-      }
-      token.remove_prefix(plus + 1);
-    }
-    if (wanted.shift == held.shift && wanted.ctrl == held.ctrl && wanted.alt == held.alt && !token.empty() &&
-        parse(token) == key) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(BindingTokens(binding), [&](const std::string& text) {
+    const BindingToken token = SplitBindingToken(text);
+    return token.modifiers == held && !token.input.empty() && parse(token.input) == key;
+  });
 }
 
 // Escape, or a key bound to the pad's Start or Back: the player is heading for a menu, not playing.

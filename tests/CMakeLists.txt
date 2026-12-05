@@ -184,6 +184,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             lote8_sdl_input_tests.cpp
             ../src/controller_db.cpp
             ../src/privacy.cpp
+            ../src/setting_access.cpp
             ${_hid}/assignment.cpp
             ${_hid}/binding.cpp
             ${_hid}/idle_pad.cpp
@@ -193,7 +194,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             ${_hid}/keystroke.cpp
             ${_hid}/merge.cpp
         )
+        target_include_directories(crackdown_lote8_sdl_input_tests PRIVATE "${CRACKDOWN_SRC_DIR}/../third_party/trg-launcher/include")
         target_compile_definitions(crackdown_lote8_sdl_input_tests PRIVATE REX_BUILDING_HID)
+        target_link_libraries(crackdown_lote8_sdl_input_tests PRIVATE SDL3::SDL3-shared)
     else()
         message(STATUS "crackdown_lote8_sdl_input_tests skipped: it compiles the private SDK hid sources")
     endif()

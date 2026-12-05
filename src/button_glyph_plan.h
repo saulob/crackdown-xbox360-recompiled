@@ -64,6 +64,12 @@ inline std::string PromptKeyFromBind(std::string_view bind, bool prefer_mouse) {
       }
     }
   }
+  // The side buttons and the wheel have no glyph art, so another alternative names the control better.
+  for (const std::string& key : alternatives) {
+    if (!key.starts_with("Wheel") && key != "Mouse4" && key != "Mouse5") {
+      return key;
+    }
+  }
   return alternatives.front();
 }
 

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,12 +17,16 @@
 #include <rex/hid/input_driver.h>
 #include <rex/hid/input_system.h>
 #include <rex/hid/pad.h>
+#include <rex/input_keys.h>
 #include <rex/result.h>
+#include <rex/settings_registry.h>
 
 #include "hid/input_system.h"
 
 #include "controller_db.h"
 #include "input_activity.h"
+#include "input_context_rules.h"
+#include "keybinds.h"
 #include "test_isolation.h"
 
 namespace {
@@ -276,11 +281,237 @@ void TestInputSystemSharedAndSlotAssignmentHotplugRumbleFocus() {
   EXPECT(!input.GetState(0).has_value());
 }
 
+std::vector<rex::hid::KeyboardLayerBind> LayerFor(const rex::hid::InputSystem& input,
+                                                  const crackdown::input_context::Context& context) {
+  using namespace crackdown;
+  const input_context::PortBindings bindings{true,
+                                             kGameplayActions[0].default_binding,
+                                             kDrivingActions[0].default_binding,
+                                             kDrivingActions[1].default_binding,
+                                             kDrivingActions[2].default_binding,
+                                             kDrivingActions[3].default_binding};
+  std::vector<rex::hid::KeyboardLayerBind> binds;
+  for (const input_context::LayerEntry& entry : input_context::ComposeLayer(context, bindings)) {
+    rex::hid::KeyboardLayerBind bind{entry.output, {}, entry.exclusive};
+    for (const std::string& token : BindingTokens(entry.binding)) {
+      const auto source = input.ParseInputSource(token);
+      EXPECT(source.has_value());
+      if (source) bind.sources.push_back(*source);
+    }
+    binds.push_back(std::move(bind));
+  }
+  return binds;
+}
+
+void Key(rex::hid::InputSystem& input, rex::VirtualKey key, bool down) {
+  rex::InputEvent event;
+  event.type = down ? rex::InputEvent::Type::kKeyDown : rex::InputEvent::Type::kKeyUp;
+  event.key = key;
+  input.OnInputEvent(event);
+}
+
+void Button(rex::hid::InputSystem& input, rex::MouseButton button, bool down) {
+  rex::InputEvent event;
+  event.type = down ? rex::InputEvent::Type::kButtonDown : rex::InputEvent::Type::kButtonUp;
+  event.button = button;
+  input.OnInputEvent(event);
+}
+
+void Wheel(rex::hid::InputSystem& input, float detents, bool flipped = false) {
+  rex::InputEvent event;
+  event.type = rex::InputEvent::Type::kWheel;
+  event.scroll_y = detents;
+  event.scroll_flipped = flipped;
+  input.OnInputEvent(event);
+}
+
+void Focus(rex::hid::InputSystem& input, bool focused) {
+  rex::InputEvent event;
+  event.type = focused ? rex::InputEvent::Type::kFocusGained : rex::InputEvent::Type::kFocusLost;
+  input.OnInputEvent(event);
+}
+
+rex::hid::PadState Read(rex::hid::InputSystem& input) {
+  const auto state = input.GetState(0);
+  EXPECT(state.has_value());
+  return state ? state->state : rex::hid::PadState{};
+}
+
+bool Neutral(const rex::hid::PadState& s) {
+  return s.buttons == 0 && s.left_trigger == 0 && s.right_trigger == 0 && s.thumb_lx == 0 && s.thumb_ly == 0;
+}
+
+// Reads like a title for `ms` and counts the presses of `button`.
+int CountPresses(rex::hid::InputSystem& input, uint16_t button, int ms) {
+  int presses = 0;
+  bool held = false;
+  for (const uint64_t end = SDL_GetTicks() + uint64_t(ms); SDL_GetTicks() < end; SDL_Delay(8)) {
+    const bool down = (Read(input).buttons & button) != 0;
+    presses += down && !held;
+    held = down;
+  }
+  EXPECT(!held);
+  return presses;
+}
+
+void DrainKeystrokes(rex::hid::InputSystem& input) {
+  for (int i = 0; i < 32 && input.GetKeystroke(0, rex::hid::KeystrokeSource::kPad).has_value(); ++i) {
+  }
+}
+
+void TestLauncherBindingsParse(const rex::hid::InputSystem& input) {
+  std::printf("[4] Every input the launcher offers is one the runtime reads\n");
+  const auto parses = [&input](std::string_view name) {
+    const auto source = input.ParseInputSource(name);
+    if (!source) std::printf("  unparsed: %.*s\n", int(name.size()), name.data());
+    return source.has_value();
+  };
+  for (const crackdown::MouseInput& mouse : crackdown::kMouseInputs) {
+    EXPECT(parses(mouse.name));
+    EXPECT(parses(crackdown::BindingFor(mouse.name, {true, true, true})));
+  }
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_GamepadStart; ++k) {
+    const auto key = static_cast<ImGuiKey>(k);
+    const char* name = crackdown::KeyboardKeyName(key);
+    if (name && !crackdown::KeyboardBindingIsReserved(key)) {
+      EXPECT(parses(name));
+    }
+  }
+}
+
+void TestKeyboardMouseBindingsAndContextLayer() {
+  std::printf("[3] Multiple bindings, wheel pulses and the driving layer on the InputSystem (patch 0179)\n");
+  using rex::VirtualKey;
+  rex::hid::InputSystem input;
+  MockInputDriver driver;
+  MockDevice pad;
+  pad.id = rex::hid::PadDeviceID{1};
+  pad.name = "Xbox Wireless Controller";
+  driver.devices = {pad};
+
+  rex::SettingsRegistry& registry = rex::GetSettingsRegistry();
+  EXPECT(input.GetSettings().shared_pads.Set(true).has_value());
+  EXPECT(input.GetSettings().mnk_mode.Set(true).has_value());
+  EXPECT(input.RegisterBindings(registry).has_value());
+  EXPECT(registry.SetText("hid.keybind_right_trigger", "E,LMB,Mouse4").has_value());
+  rex::hid::IInputDriver* sources[] = {&driver};
+  EXPECT(input.Start(sources).has_value());
+  Focus(input, true);
+
+  TestLauncherBindingsParse(input);
+  EXPECT(Neutral(Read(input)));
+
+  // Each alternative alone presses the action.
+  Key(input, VirtualKey::kE, true);
+  EXPECT(Read(input).right_trigger == 0xFF);
+  Key(input, VirtualKey::kE, false);
+  for (const rex::MouseButton button : {rex::MouseButton::kLeft, rex::MouseButton::kX1}) {
+    Button(input, button, true);
+    EXPECT(Read(input).right_trigger == 0xFF);
+    Button(input, button, false);
+    Read(input);
+    EXPECT(Neutral(Read(input)));
+  }
+
+  // On foot W walks; driving it only accelerates, and switching while it is held leaves nothing behind.
+  const auto on_foot = LayerFor(input, {true, false});
+  const auto driving = LayerFor(input, {true, true});
+  input.SetKeyboardLayer(on_foot);
+  Key(input, VirtualKey::kW, true);
+  rex::hid::PadState s = Read(input);
+  EXPECT(s.thumb_ly > 0 && s.right_trigger == 0);
+  input.SetKeyboardLayer(driving);
+  s = Read(input);
+  EXPECT(s.right_trigger == 0xFF && s.thumb_ly == 0 && s.buttons == 0);
+  input.SetKeyboardLayer(on_foot);
+  s = Read(input);
+  EXPECT(s.thumb_ly > 0 && s.right_trigger == 0);
+  input.SetKeyboardLayer(driving);
+  Key(input, VirtualKey::kW, false);
+  Read(input);
+  EXPECT(Neutral(Read(input)));
+
+  Key(input, VirtualKey::kS, true);
+  s = Read(input);
+  EXPECT(s.left_trigger == 0xFF && s.thumb_ly == 0 && s.right_trigger == 0);
+  Key(input, VirtualKey::kS, false);
+  Key(input, VirtualKey::kA, true);
+  EXPECT(Read(input).thumb_lx < 0);
+  Key(input, VirtualKey::kA, false);
+  Key(input, VirtualKey::kD, true);
+  EXPECT(Read(input).thumb_lx > 0);
+  Key(input, VirtualKey::kD, false);
+  Button(input, rex::MouseButton::kLeft, true);
+  EXPECT(Read(input).right_trigger == 0xFF);
+  Button(input, rex::MouseButton::kLeft, false);
+  Read(input);
+
+  // The controller reads the same with the layer set.
+  driver.devices[0].state.buttons = rex::hid::kPadA;
+  driver.devices[0].state.right_trigger = 100;
+  driver.devices[0].state.thumb_ly = -20000;
+  s = Read(input);
+  EXPECT(s.buttons == rex::hid::kPadA && s.right_trigger == 100 && s.left_trigger == 0 && s.thumb_ly == -20000);
+  driver.devices[0].state = {};
+  Read(input);
+
+  // Menu keystrokes keep the on-foot bindings.
+  DrainKeystrokes(input);
+  Key(input, VirtualKey::kW, true);
+  const auto stroke = input.GetKeystroke(0, rex::hid::KeystrokeSource::kPad);
+  EXPECT(stroke.has_value() && stroke->virtual_key == static_cast<uint16_t>(VirtualKey::kXInputPadLThumbUp));
+  Key(input, VirtualKey::kW, false);
+  DrainKeystrokes(input);
+  Read(input);
+
+  // A notch taps X once while playing; two notches tap it twice.
+  input.SetKeyboardLayer(on_foot);
+  Wheel(input, 1.0f);
+  EXPECT(CountPresses(input, rex::hid::kPadX, 450) == 1);
+  Wheel(input, -2.0f);
+  EXPECT(CountPresses(input, rex::hid::kPadX, 700) == 2);
+  input.SetKeyboardLayer({});
+  Wheel(input, 1.0f);
+  EXPECT(CountPresses(input, rex::hid::kPadX, 300) == 0);
+
+  // The wheel presses its own bindings too, and a reversed system wheel keeps its physical direction.
+  EXPECT(registry.SetText("hid.keybind_y", "WheelUp").has_value());
+  EXPECT(registry.SetText("hid.keybind_b", "WheelDown").has_value());
+  Focus(input, true);
+  Wheel(input, 1.0f);
+  EXPECT(CountPresses(input, rex::hid::kPadY, 450) == 1);
+  Wheel(input, 1.0f, true);
+  EXPECT(CountPresses(input, rex::hid::kPadB, 450) == 1);
+
+  // Focus loss releases everything and forgets queued turns.
+  input.SetKeyboardLayer(driving);
+  Key(input, VirtualKey::kW, true);
+  Wheel(input, 3.0f);
+  EXPECT(Read(input).right_trigger == 0xFF);
+  Focus(input, false);
+  EXPECT(Neutral(Read(input)));
+  Wheel(input, 1.0f);
+  Focus(input, true);
+  EXPECT(Neutral(Read(input)));
+  EXPECT(CountPresses(input, rex::hid::kPadY, 300) == 0);
+
+  // So does an overlay or menu of the port taking the input.
+  Wheel(input, 3.0f);
+  input.AcquireUIBlock();
+  EXPECT(Neutral(Read(input)));
+  input.ReleaseUIBlock();
+  EXPECT(CountPresses(input, rex::hid::kPadY, 300) == 0);
+
+  input.Stop();
+  input.UnregisterBindings();
+}
+
 }  // namespace
 
 int main() {
   TestSdlGameControllerDbHeadless();
   TestInputSystemSharedAndSlotAssignmentHotplugRumbleFocus();
+  TestKeyboardMouseBindingsAndContextLayer();
   if (g_failures > 0) {
     std::printf("lote8_sdl_input_tests: %d failure(s)\n", g_failures);
     return 1;

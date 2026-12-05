@@ -36,6 +36,8 @@ std::vector<LocatorDescriptor> BaseLocatorInventory() {
       {0x7D8802A6u, 0x48402A29u, 0x9421FF70u, 0x7C7F1B78u, 0x7C9E2378u, 0x7CBD2B78u, 0x815F2A10u, 0x817F2A1Cu});
   add("Mouse look", "AimUpdate", kExe, 0x824FD840u,
       {0x7D8802A6u, 0x485C06CDu, 0xDBC1FFB8u, 0xDBE1FFC0u, 0x9421FF20u, 0x7C7E1B78u, 0x3B400000u, 0x3B800000u});
+  add("PC controls", "GameplayInput", kExe, 0x824F7B58u,
+      {0x7D8802A6u, 0x485C63B1u, 0xDBE1FFB8u, 0x9421FF60u, 0x3D6082DEu, 0xFFE00890u, 0x7C7E1B78u, 0x816B3EA8u});
   add("Free aim", "TargetingInput", kExe, 0x824FF4A8u,
       {0x7D8802A6u, 0x485BEA69u, 0xDBE1FFC8u, 0x9421FF30u, 0x7C7C1B78u, 0x7CBE2B78u, 0x817C0124u, 0x2B0B0000u});
   add("Free aim", "TargetLock", kExe, 0x82578660u,

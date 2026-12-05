@@ -31,10 +31,11 @@ void TestQuitWiring() {
 }
 
 void TestCaptureAndDialogEscape() {
-  const std::string launcher = ReadSource("launcher.cpp");
-  CHECK(Has(launcher, "const std::optional<ImGuiKey> key = ui.KeyBindRow(action.label, nullptr, shown);"));
-  CHECK(Has(launcher, "if (!key) {"));
-  CHECK(Has(launcher, "Click a key, then press the new one. Esc cancels."));
+  const std::string editor = ReadSource("binding_editor.cpp");
+  CHECK(Has(editor, "ImGui::IsKeyPressed(ImGuiKey_Escape, false)"));
+  CHECK(Has(editor, "capture_.Cancel();"));
+  CHECK(Has(editor, "ImGui::BeginPopupModal(kCapturePopup"));
+  CHECK(Has(editor, "Esc or controller B cancels."));
 }
 
 void TestFallbackLauncher() {

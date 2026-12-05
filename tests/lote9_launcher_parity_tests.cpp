@@ -228,10 +228,7 @@ void TestBugReportKeepsWholeHangBlocks() {
   for (int i = 0; i < 48; ++i) thread.frames.push_back("00007FF600000000 crackdown!Frame" + std::to_string(i));
   for (int i = 0; i < 40; ++i) report.threads.push_back(thread);
   const std::string block = crackdown::FormatHangReport(report);
-  check::WriteText(log, "start
-" + block + std::string(20000, 'x') + "
-end
-");
+  check::WriteText(log, "start\n" + block + std::string(20000, 'x') + "\nend\n");
 
   const std::string text = crackdown::ReadHangReportBlocks(log, {});
   CHECK(text.find(crackdown::kHangReportBegin) != std::string::npos);

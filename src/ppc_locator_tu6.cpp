@@ -36,6 +36,8 @@ std::vector<LocatorDescriptor> Tu6LocatorInventory() {
       {0x7D8802A6u, 0x48402CB1u, 0x9421FF70u, 0x7C7F1B78u, 0x7C9E2378u, 0x7CBD2B78u, 0x815F2A10u, 0x817F2A1Cu});
   add("Mouse look", "AimUpdate", kExp, 0x82560740u,
       {0x7D8802A6u, 0x485E6DEDu, 0xDBC1FFB8u, 0xDBE1FFC0u, 0x9421FF20u, 0x7C7E1B78u, 0x3B400000u, 0x3B800000u});
+  add("PC controls", "GameplayInput", kExp, 0x825591D0u,
+      {0x7D8802A6u, 0x485EE339u, 0xDBC1FF70u, 0xDBE1FF78u, 0x9421FF10u, 0x3D6082E8u, 0xFFE00890u, 0x7C7E1B78u});
   add("Free aim", "TargetingInput", kExp, 0x82562630u,
       {0x7D8802A6u, 0x485E4F01u, 0xDBE1FFC8u, 0x9421FF30u, 0x7C7C1B78u, 0x7CBE2B78u, 0x817C0124u, 0x2B0B0000u});
   add("Free aim", "TargetLock", kExp, 0x825E2FF8u,

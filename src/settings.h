@@ -26,6 +26,12 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(bool, skip_launcher, false, "Skip the launcher once (set when the launcher restarts the game)");
   REX_SETTING(bool, skip_intro, false, "Start directly at the title screen");
   REX_SETTING(bool, free_aim, false, "Free Aim: LT aims without locking on to targets");
+  REX_SETTING(bool, pc_driving, false, "PC-style driving: the driving keys replace their other bindings while driving");
+  REX_SETTING(std::string, keybind_next_weapon, "WheelUp,WheelDown", "Keys that switch equipment during gameplay");
+  REX_SETTING(std::string, keybind_drive_accelerate, "W", "PC-style driving keys that accelerate");
+  REX_SETTING(std::string, keybind_drive_reverse, "S", "PC-style driving keys that brake and reverse");
+  REX_SETTING(std::string, keybind_drive_left, "A", "PC-style driving keys that steer left");
+  REX_SETTING(std::string, keybind_drive_right, "D", "PC-style driving keys that steer right");
   REX_SETTING(bool, getting_busy_enabled, true,
               "Getting Busy Bonus Pack: its weapons, Agency vehicles and activities, which Free-For-All carries");
   REX_SETTING(rex::i32, frame_rate, 60,

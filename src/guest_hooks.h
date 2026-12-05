@@ -55,6 +55,8 @@ void MenuBlockDestroyed(PPCContext&, uint8_t*, GuestFunction original);
 void AimUpdate(PPCContext&, uint8_t*, GuestFunction original);
 void CameraUpdate(PPCContext&, uint8_t*, GuestFunction original);
 
+void GameplayInput(PPCContext&, uint8_t*, GuestFunction original);
+
 void TargetingInput(PPCContext&, uint8_t*, GuestFunction original);
 void TargetLock(PPCContext&, uint8_t*, GuestFunction original);
 void AimRay(PPCContext&, uint8_t*, GuestFunction original);

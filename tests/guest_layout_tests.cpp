@@ -354,8 +354,8 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
   }
   const std::vector<crackdown::ppc::LocatorDescriptor> base_sites = crackdown::ppc::BaseLocatorInventory();
   const std::vector<crackdown::ppc::LocatorDescriptor> tu6_sites = crackdown::ppc::Tu6LocatorInventory();
-  CHECK(base_sites.size() == 25);
-  CHECK(tu6_sites.size() == 24);
+  CHECK(base_sites.size() == 26);
+  CHECK(tu6_sites.size() == 25);
   for (const crackdown::ppc::LocatorDescriptor& site : base_sites) {
     CHECK(!site.pattern.empty());
     const std::string address = Hex8(site.guest_address);
@@ -368,7 +368,7 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
     CHECK(tu6.count(address) == 1);
     CHECK(base.count(address) == 0);
   }
-  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 49);
+  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 51);
 }
 
 }  // namespace

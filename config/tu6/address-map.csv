@@ -44,6 +44,7 @@ fn,play video,82624A30,82696DA0,,,144,144,videos-disabled singleton byte +152 un
 fn,sequence frame,82653FC0,826CD158,,,808,840,callback of the step table 4 5 6 7 8 10 8 10; calls the advance function; ratio 0.84
 fn,apply language,823819A0,823C1188,,,136,216,locale table order unchanged; call site maps; ratio 0.36
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
+fn,gameplay input,824F7B58,825591D0,,,1696,3096,local player gameplay input; reads the driving actions behind vehicle flags 0x18; the TU6 body calls targeting input; ratio 0.56
 fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
 fn,target lock,82578660,825E2FF8,,,560,560,posts the TargetLocked and TargetUnLocked messages; lock flags moved by 12; ratio 1.00
 fn,find best target,82576860,825E11F8,,,2568,2600,only call is in target selection; ratio 0.98

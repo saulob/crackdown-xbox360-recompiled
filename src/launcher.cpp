@@ -35,6 +35,7 @@
 
 #include "agency_accent.h"
 #include "aspect_ratio.h"
+#include "binding_editor.h"
 #include "build_diagnostics.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
@@ -1512,37 +1513,33 @@ class LauncherDialog final : public rex::ui::DialogBase {
       ResetKeyboardAndMouseDefaults(ui.settings());
       ui.SetStatus("Keyboard and mouse controls reset to defaults.");
     }
+    const bool keyboard = ui.settings().GetBool("mnk_mode", false);
     if (ui.Section("Keyboard controls", true)) {
-      ui.Help("Click a key, then press the new one. Esc cancels.");
-      const bool enabled = ui.settings().GetBool("mnk_mode", false);
-      if (!enabled) {
-        ImGui::BeginDisabled();
-      }
-      for (const KeyboardAction& action : kKeyboardActions) {
-        KeyboardRow(ui, action);
-      }
-      if (!enabled) {
-        ImGui::EndDisabled();
-      }
+      ui.Help("Each action takes several inputs. Click one to replace it, or add another.");
+      ImGui::BeginDisabled(!keyboard);
+      BindingRows(ui, kKeyboardActions);
+      BindingRows(ui, kGameplayActions);
+      ui.EndRows();
+      ImGui::EndDisabled();
     }
+    if (ui.Section("Vehicle controls", true)) {
+      ImGui::BeginDisabled(!keyboard);
+      ui.Toggle("PC-style driving",
+                "While you drive, the keys below only drive and stop doing anything else. Controllers do not change.",
+                kPcDrivingSetting, false, "Off", "On");
+      ImGui::BeginDisabled(!ui.settings().GetBool(kPcDrivingSetting, false));
+      BindingRows(ui, kDrivingActions);
+      ui.EndRows();
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+    }
+    ui.EndRows();
+    binding_editor_.DrawCapture(ui);
   }
 
-  static void KeyboardRow(trg::Ui& ui, const KeyboardAction& action) {
-    const std::string shown = KeyboardBindingLabel(SavedKeyboardBinding(ui.settings(), action));
-    const std::optional<ImGuiKey> key = ui.KeyBindRow(action.label, nullptr, shown);
-    if (!key) {
-      return;
-    }
-    const ImGuiIO& io = ImGui::GetIO();
-    const std::string binding = KeyboardBindingFor(*key, io.KeyShift, io.KeyCtrl, io.KeyAlt);
-    if (binding.empty()) {
-      ui.SetStatus("That key cannot be used.");
-      return;
-    }
-    const char* conflict = FindConflictingKeyboardAction(ui.settings(), action.key, binding);
-    ui.settings().Set(action.key, binding);
-    if (conflict) {
-      ui.SetStatus(std::string(action.label) + " bound to " + binding + " (also used by " + conflict + ").");
+  void BindingRows(trg::Ui& ui, std::span<const KeyboardAction> actions) {
+    for (const KeyboardAction& action : actions) {
+      binding_editor_.Row(ui, action, action.hint);
     }
   }
 
@@ -2636,6 +2633,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::unique_ptr<ContentPage> content_;
   std::unique_ptr<trg::Launcher> launcher_;
   ImGuiGamepad gamepad_;
+  BindingEditor binding_editor_;
   bool nav_taken_ = false;
   bool starting_ = false;
   double play_started_ = 0.0;

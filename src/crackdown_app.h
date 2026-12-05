@@ -50,6 +50,7 @@
 #include "guest_fault_log.h"
 #include "guest_image.h"
 #include "hang_watchdog.h"
+#include "input_context.h"
 #include "input_focus.h"
 #include "internal_render_scale.h"
 #include "language_setting.h"
@@ -304,6 +305,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::StartHangWatchdog(handle);
     crackdown::mouse_look::Install(ui, GetInput());
     crackdown::mouse_look::Configure();
+    crackdown::input_context::Install(GetInput());
     crackdown::CreateFrameCounter(ui);
     crackdown::orb_map::CreateOverlay(ui);
     game_settings_.MarkRuntimeBuilt();
@@ -350,6 +352,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   void OnShutdown() override {
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kShutdown);
     TeardownTitleUi();
+    crackdown::input_context::Uninstall();
     crackdown::mouse_look::Uninstall();
     DetachWindowHost();
     crackdown::DetachFrameRate();

@@ -85,6 +85,13 @@ const std::vector<std::string> kGameSettingKeys = [] {
   for (const KeyboardAction& action : kKeyboardActions) {
     keys.emplace_back(action.key);
   }
+  keys.emplace_back(kPcDrivingSetting);
+  for (const KeyboardAction& action : kGameplayActions) {
+    keys.emplace_back(action.key);
+  }
+  for (const KeyboardAction& action : kDrivingActions) {
+    keys.emplace_back(action.key);
+  }
   return keys;
 }();
 
@@ -107,7 +114,16 @@ bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 // Settings the running session reads itself, so changing one never needs a new process.
 bool IsLiveKey(std::string_view key) {
   return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting ||
-         key == kLocalPlayerNameKey;
+         key == kLocalPlayerNameKey || key == kPcDrivingSetting || key.starts_with("crackdown_keybind_");
+}
+
+// A registered binding holding no text is one the player cleared; the launcher keeps it apart from a missing one.
+std::string CapturedText(const std::string& key) {
+  std::string text = SettingText(key);
+  if (text.empty() && IsBindingKey(key) && FindSetting(key)) {
+    return kUnboundBinding;
+  }
+  return text;
 }
 
 bool IsWindowKey(std::string_view key) {
@@ -307,7 +323,7 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
   saved_.clear();
   unregistered_.clear();
   for (const std::string& key : kGameSettingKeys) {
-    saved_[key] = SettingText(key);
+    saved_[key] = CapturedText(key);
     if (key == "crackdown_frame_rate") {
       saved_[key] = std::to_string(ParseFrameRate(saved_[key]));
     }
@@ -326,7 +342,7 @@ void GameSettings::CaptureLateRegistered() {
       continue;
     }
     if (pending_[key].empty()) {
-      saved_[key] = pending_[key] = SettingText(key);
+      saved_[key] = pending_[key] = CapturedText(key);
     }
     it = unregistered_.erase(it);
   }

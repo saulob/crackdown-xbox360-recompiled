@@ -135,6 +135,8 @@ set(CRACKDOWN_SOURCES
     src/xdvdfs.cpp
     src/skip_intro.cpp
     src/free_aim.cpp
+    src/input_context.cpp
+    src/binding_editor.cpp
 )
 
 set(CRACKDOWN_PAGE_ICON_FILES

@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include "binding_capture.h"
 #include "check.h"
 #include "keybinds.h"
 
@@ -155,18 +156,174 @@ void TestEscapeCancelsCapture() {
   const std::string captured = KeyboardBindingFor(ImGuiKey_Escape, false, false, false);
   CHECK(captured.empty());
 
-  PendingStore store;
-  store.Set("keybind_y", "G");
-  CHECK(store.Save());
-  if (!captured.empty()) {
-    store.Set("keybind_y", captured);
+  BindingCapture capture;
+  capture.Start();
+  capture.Frame(false);
+  capture.Cancel();
+  CHECK(!capture.Frame(true).finished);
+  const BindingCapture::Result cancelled = capture.Frame(false);
+  CHECK(cancelled.finished && !cancelled.input);
+  CHECK(!capture.active());
+}
+
+void TestCaptureWaitsForReleases() {
+  BindingCapture capture;
+  capture.Start();
+  // The click that opened the capture is still down.
+  capture.MouseDown(0, {});
+  CHECK(!capture.Frame(true).finished);
+  CHECK(!capture.listening());
+  capture.Frame(false);
+  CHECK(capture.listening());
+
+  capture.MouseDown(0, {});
+  capture.Key("G");
+  CHECK(!capture.Frame(true).finished);
+  const BindingCapture::Result taken = capture.Frame(false);
+  CHECK(taken.finished && taken.input == "LMB");
+  CHECK(!capture.active());
+  CHECK(!capture.Frame(false).finished);
+
+  const struct {
+    int button;
+    const char* name;
+  } kButtons[] = {{0, "LMB"}, {1, "RMB"}, {2, "MMB"}, {3, "Mouse4"}, {4, "Mouse5"}};
+  for (const auto& button : kButtons) {
+    capture.Start();
+    capture.Frame(false);
+    capture.MouseDown(button.button, {});
+    CHECK(capture.Frame(false).input == button.name);
   }
-  CHECK(SavedKeyboardBinding(store, *Find("keybind_y")) == "G");
+  for (const auto& [turn, name] : {std::pair{1.0f, "WheelUp"}, std::pair{-0.25f, "WheelDown"}}) {
+    capture.Start();
+    capture.Frame(false);
+    capture.Wheel(turn, {});
+    CHECK(capture.Frame(false).input == name);
+  }
+
+  capture.Start();
+  capture.Frame(false);
+  capture.MouseDown(-1, {});
+  capture.MouseDown(kMouseButtonCount, {});
+  capture.Wheel(0.0f, {});
+  capture.Key("");
+  CHECK(capture.listening());
+  capture.Wheel(1.0f, {.shift = true, .alt = true});
+  CHECK(capture.Frame(false).input == "Shift+Alt+WheelUp");
+
+  capture.Start();
+  capture.Frame(false);
+  capture.Key("Shift+Up");
+  capture.Cancel();
+  const BindingCapture::Result late = capture.Frame(false);
+  CHECK(late.finished && !late.input);
+}
+
+void TestEditing() {
+  std::string binding = "E,O,LMB";
+  CHECK(AddBinding(binding, "Shift+Up"));
+  CHECK(binding == "E,O,LMB,Shift+Up");
+  CHECK(!AddBinding(binding, "LMB"));
+  CHECK(!AddBinding(binding, "Shift+Up"));
+  CHECK(!AddBinding(binding, ""));
+  CHECK(AddBinding(binding, "Ctrl+LMB"));
+  CHECK(!AddBinding(binding, "Control+LMB"));
+  CHECK(binding == "E,O,LMB,Shift+Up,Ctrl+LMB");
+
+  CHECK(ReplaceBinding(binding, 1, "MMB"));
+  CHECK(binding == "E,MMB,LMB,Shift+Up,Ctrl+LMB");
+  CHECK(!ReplaceBinding(binding, 1, "MMB"));
+  CHECK(!ReplaceBinding(binding, 9, "G"));
+  CHECK(ReplaceBinding(binding, 0, "LMB"));
+  CHECK(binding == "MMB,LMB,Shift+Up,Ctrl+LMB");
+
+  CHECK(RemoveBinding(binding, 2));
+  CHECK(binding == "MMB,LMB,Ctrl+LMB");
+  CHECK(!RemoveBinding(binding, 3));
+  while (!BindingTokens(binding).empty()) {
+    CHECK(RemoveBinding(binding, 0));
+  }
+  CHECK(binding == kUnboundBinding);
+  CHECK(IsUnboundBinding(binding));
+  CHECK(KeyboardBindingIsValid(binding));
+  CHECK(AddBinding(binding, "Mouse4"));
+  CHECK(binding == "Mouse4");
+
+  std::string spaced = " Z , Tab ";
+  CHECK(AddBinding(spaced, "WheelDown"));
+  CHECK(spaced == "Z,Tab,WheelDown");
+}
+
+void TestUnboundPersists() {
+  PendingStore store;
+  store.Set("keybind_x", kUnboundBinding);
+  store.Set("keybind_right_trigger", "E,O,LMB,WheelUp");
+  CHECK(store.Save());
+  PendingStore reopened;
+  reopened.saved = reopened.pending = store.saved;
+  CHECK(SavedKeyboardBinding(reopened, *Find("keybind_x")) == kUnboundBinding);
+  CHECK(KeyboardBindingLabel(SavedKeyboardBinding(reopened, *Find("keybind_x"))) == "None");
+  CHECK(SavedKeyboardBinding(reopened, *Find("keybind_right_trigger")) == "E,O,LMB,WheelUp");
+  CHECK(SavedKeyboardBinding(reopened, *Find("keybind_y")) == "P");
+  reopened.Set("keybind_x", "Foo");
+  CHECK(SavedKeyboardBinding(reopened, *Find("keybind_x")) == "L");
+}
+
+void TestGameplayAndDrivingActions() {
+  CHECK(std::string_view(kPcDrivingSetting) == "crackdown_pc_driving");
+  CHECK(std::string_view(kGameplayActions[0].default_binding) == "WheelUp,WheelDown");
+  const char* driving[] = {"W", "S", "A", "D"};
+  for (std::size_t i = 0; i < kDrivingActions.size(); ++i) {
+    CHECK(std::string_view(kDrivingActions[i].default_binding) == driving[i]);
+    CHECK(IsBindingKey(kDrivingActions[i].key));
+  }
+  CHECK(IsBindingKey("keybind_a") && IsBindingKey(kGameplayActions[0].key));
+  CHECK(!IsBindingKey("mnk_mode") && !IsBindingKey(kPcDrivingSetting));
+  for (const MouseInput& input : kMouseInputs) {
+    CHECK(KeyboardBindingIsValid(input.name));
+    CHECK(KeyboardBindingIsValid(BindingFor(input.name, {true, true, true})));
+  }
+
+  PendingStore store;
+  for (const KeyboardAction& action : kDrivingActions) {
+    store.Set(action.key, kUnboundBinding);
+  }
+  store.Set(kGameplayActions[0].key, "MMB");
+  store.Set("keybind_b", kUnboundBinding);
+  store.SetBool(kPcDrivingSetting, true);
+  ResetKeyboardAndMouseDefaults(store);
+  CHECK(store.Get(kPcDrivingSetting) == "false");
+  CHECK(store.Get("keybind_b") == "Quote,Backspace");
+  CHECK(store.Get(kGameplayActions[0].key) == "WheelUp,WheelDown");
+  for (const KeyboardAction& action : kDrivingActions) {
+    CHECK(store.Get(action.key) == action.default_binding);
+  }
+}
+
+void TestConflicts() {
+  const auto labels = [](const trg::SettingsStore& store, const char* key, const char* input) {
+    std::string joined;
+    for (const char* label : BindingConflicts(store, key, input)) {
+      joined += label;
+      joined += ';';
+    }
+    return joined;
+  };
+  PendingStore store;
+  CHECK(labels(store, "keybind_a", "W") == "Left stick up;");
+  CHECK(labels(store, "keybind_a", "WheelUp") == "Next weapon (X);");
+  CHECK(labels(store, "keybind_a", "Shift+W").empty());
+  CHECK(labels(store, kDrivingActions[0].key, "W").empty());
+  CHECK(labels(store, kDrivingActions[1].key, "W") == "Accelerate (RT);");
+  CHECK(labels(store, kDrivingActions[0].key, "LMB").empty());
+  store.Set("keybind_lstick_up", kUnboundBinding);
+  CHECK(labels(store, "keybind_a", "W").empty());
 }
 
 void TestValidity() {
   for (const char* good : {"Space", "Semicolon,Space", "Shift+Up", "Ctrl+Shift+W", "NumpadPlus", "F1",
-                           "Shift+Up,Shift+Down", " Z , Tab ", "Q,I,RMB", "E,O,LMB", "LMB"}) {
+                           "Shift+Up,Shift+Down", " Z , Tab ", "Q,I,RMB", "E,O,LMB", "LMB", ",", " , ", "MMB,Mouse4,Mouse5",
+                           "WheelUp,Shift+WheelDown"}) {
     CHECK(KeyboardBindingIsValid(good));
   }
   for (const char* bad : {"", "NotAKey", "Shift", "Shift+", "Foo+Up", "Up,", ",Up", "Up,,Down", "Shift+Escape",
@@ -267,12 +424,25 @@ void TestSources() {
   CHECK(Has(settings, "const std::vector<std::string> kGameSettingKeys"));
   CHECK(Has(settings, "SetSettingText(key, key == \"mnk_sensitivity\" ? ClampedSensitivity(value) : value)"));
 
+  CHECK(Has(settings, "for (const KeyboardAction& action : kGameplayActions)"));
+  CHECK(Has(settings, "for (const KeyboardAction& action : kDrivingActions)"));
+  CHECK(Has(settings, "keys.emplace_back(kPcDrivingSetting);"));
+
+  const std::string editor = ReadSource("binding_editor.cpp");
+  CHECK(Has(editor, "SavedKeyboardBinding(settings, action)"));
+  CHECK(Has(editor, "KeyboardBindingFor(key, io.KeyShift, io.KeyCtrl, io.KeyAlt)"));
+  CHECK(Has(editor, "KeyboardBindingIsReserved(key)"));
+  CHECK(Has(editor, "SDL_MOUSEWHEEL_FLIPPED"));
+  CHECK(Has(editor, "ImGuiWindowFlags_NoNav"));
+
   const std::string launcher = ReadSource("launcher.cpp");
-  CHECK(Has(launcher, "ui.KeyBindRow(action.label, nullptr, shown)"));
+  CHECK(Has(launcher, "binding_editor_.Row(ui, action, action.hint)"));
+  CHECK(Has(launcher, "BindingRows(ui, kKeyboardActions)"));
+  CHECK(Has(launcher, "BindingRows(ui, kDrivingActions)"));
+  CHECK(Has(launcher, "binding_editor_.DrawCapture(ui)"));
+  CHECK(Has(launcher, "ui.Toggle(\"PC-style driving\","));
+  CHECK(Has(launcher, "kPcDrivingSetting, false, \"Off\", \"On\""));
   CHECK(Has(launcher, "ResetKeyboardAndMouseDefaults(ui.settings())"));
-  CHECK(Has(launcher, "KeyboardBindingFor(*key, io.KeyShift, io.KeyCtrl, io.KeyAlt)"));
-  CHECK(Has(launcher, "KeyboardBindingLabel(SavedKeyboardBinding(ui.settings(), action))"));
-  CHECK(Has(launcher, "Click a key, then press the new one. Esc cancels."));
   CHECK(Has(launcher, "\"Keyboard and mouse defaults\""));
   CHECK(Has(launcher, "Restores the default keyboard controls and mouse sensitivity."));
   CHECK(Has(launcher, "ui.Toggle(\"Keyboard and mouse\","));
@@ -280,7 +450,7 @@ void TestSources() {
   CHECK(Has(launcher, "\"mnk_mode\", false,"));
   CHECK(Has(launcher, "\"Off\", \"On\""));
   CHECK(Has(launcher, "ui.settings().GetBool(\"mnk_mode\", false)"));
-  CHECK(Has(launcher, "ImGui::BeginDisabled()"));
+  CHECK(Has(launcher, "ImGui::BeginDisabled(!keyboard)"));
 
   const std::string app = ReadSource("crackdown_app.h");
   CHECK(Has(app, "SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>())"));
@@ -403,6 +573,11 @@ int main() {
   TestCapture();
   TestRejection();
   TestEscapeCancelsCapture();
+  TestCaptureWaitsForReleases();
+  TestEditing();
+  TestUnboundPersists();
+  TestGameplayAndDrivingActions();
+  TestConflicts();
   TestValidity();
   TestLabel();
   TestSaved();

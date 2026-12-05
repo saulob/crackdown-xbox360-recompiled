@@ -172,7 +172,9 @@ $pureGroupMap = @{
     mouse_look_tests                 = @('pure', 'input', 'lote1', 'lote8')
     nan_guard_rules_tests            = @('pure', 'graphics', 'gpu', 'lote6')
     orb_map_rules_tests              = @('pure', 'guest')
-    free_aim_tests                   = @('pure', 'guest', 'input', 'launcher', 'patches')
+    pc_controls_tests                = @('pure', 'input', 'guest', 'lote8')
+    wheel_pulse_tests                = @('pure', 'input', 'patches', 'lote8')
+    free_aim_tests                  = @('pure', 'guest', 'input', 'launcher', 'patches')
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10', 'lote15')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10', 'lote15')
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
@@ -197,6 +199,7 @@ $conditionalHeaders = @{
     lote2_gpu_hardening_tests   = 'src\gpu\xenos\device_loss.h'
     lote6_gpu_performance_tests = 'include\rex\bit.h'
     render_target_host_sampling_tests = 'src\gpu\xenos\render_target_sampling.h'
+    wheel_pulse_tests           = 'src\hid\wheel_pulse.h'
 }
 
 $script:SdkSourceDir = ''
@@ -295,7 +298,7 @@ function Build-TestCatalog {
         -Target 'crackdown_lote3_audio_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'lote3', 'lote4') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 5 CPU performance, timers, waits and MMIO runtime tests (patches 0124-0128)' -Exe 'crackdown_lote5_cpu_runtime_tests' `
         -Target 'crackdown_lote5_cpu_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 6))
-    $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patch 0147)' -Exe 'crackdown_lote8_sdl_input_tests' `
+    $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patches 0147, 0179)' -Exe 'crackdown_lote8_sdl_input_tests' `
         -Target 'crackdown_lote8_sdl_input_tests' -Kind 'runtime' -Groups @('runtime', 'input', 'lote8') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'Lote 11 XDBF, AchievementManager and UserProfile runtime tests (patches 0148-0152)' -Exe 'crackdown_lote11_runtime_tests' `
         -Target 'crackdown_lote11_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11') -Quiet -Nominal 5))
