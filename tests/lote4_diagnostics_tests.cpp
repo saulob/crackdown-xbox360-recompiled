@@ -178,7 +178,7 @@ void TestHardwareAndSessionHeader() {
   CHECK(crackdown::LogicalProcessorCount() > 0);
   const auto mem = crackdown::QueryPhysicalMemory();
   CHECK(mem.total_bytes > 0);
-  CHECK(std::string(crackdown::RuntimePatchFingerprint()) == "640AC84F5186");
+  CHECK(std::string(crackdown::RuntimePatchFingerprint()) == CRACKDOWN_RUNTIME_FINGERPRINT);
 
   crackdown::SessionHardwareSummary s{};
   s.session_id = "20261127-200000-p1000-beef";

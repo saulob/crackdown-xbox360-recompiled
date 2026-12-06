@@ -759,20 +759,23 @@ void TestWiring() {
   CHECK(Has(platform, "BeginSessionLogHandoff();"));
   CHECK(Has(platform, "CancelSessionLogHandoff();"));
 
-  const std::string closing = FunctionBody(app, "void OnClosing(");
-  CHECK(Has(closing, "HardExitFromUIThread();"));
+  const size_t closing_at = app.find("case Type::kClosing:");
+  CHECK(closing_at != std::string::npos);
+  const std::string closing = app.substr(closing_at, app.find("break;", closing_at) - closing_at);
+  CHECK(Has(closing, "BeginShutdown();"));
   CHECK(!Has(closing, "TerminateTitle"));
   CHECK(!Has(closing, "StopTitleThreads"));
 
-  const std::string hard_exit = FunctionBody(app, "void HardExitFromUIThread(");
-  CHECK(Has(hard_exit, "crackdown::FinalizeSessionLog();"));
-  CHECK(Has(hard_exit, "REX_LOGGER().Flush();"));
-  CHECK(Has(hard_exit, "std::_Exit(0);"));
-  CHECK(!Has(hard_exit, "TerminateTitle"));
-  CHECK(!Has(hard_exit, "StopTitleThreads"));
+  const std::string begin_shutdown = FunctionBody(app, "void BeginShutdown(");
+  CHECK(Has(begin_shutdown, "rex::app::RequestShutdown(0);"));
+  CHECK(Has(begin_shutdown, "crackdown::FinalizeSessionLog();"));
+  CHECK(Has(begin_shutdown, "REX_LOGGER().Flush();"));
+  CHECK(Has(begin_shutdown, "std::_Exit(1);"));
+  CHECK(!Has(begin_shutdown, "TerminateTitle"));
+  CHECK(!Has(begin_shutdown, "StopTitleThreads"));
 
-  const std::string shutdown = FunctionBody(app, "void OnShutdown(");
-  CHECK(Has(shutdown, "crackdown::FinalizeSessionLog();"));
+  const std::string release = FunctionBody(app, "void OnRelease(");
+  CHECK(Has(release, "crackdown::FinalizeSessionLog();"));
 }
 
 }  // namespace

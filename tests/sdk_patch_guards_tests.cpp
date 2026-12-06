@@ -28,30 +28,52 @@ bool HasLine(const std::string& text, const std::string& line) {
   return false;
 }
 
-void TestXamEnumerateCountStartsAtZero() {
-  const std::string patch = ReadPatch("0060-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch, "-  uint32_t dummy;"));
-  CHECK(HasLine(patch, "+  uint32_t dummy = 0;"));
-  CHECK(patch.find("src/kernel/xam/xam_enum.cpp") != std::string::npos);
+bool ChangedLinesContain(const std::string& patch, const std::string& text) {
+  size_t at = 0;
+  while (at < patch.size()) {
+    size_t end = patch.find('\n', at);
+    if (end == std::string::npos) end = patch.size();
+    const bool changed = (patch[at] == '+' || patch[at] == '-') && patch.compare(at, 3, "+++") != 0 &&
+                         patch.compare(at, 3, "---") != 0;
+    if (changed && patch.substr(at, end - at).find(text) != std::string::npos) return true;
+    at = end + 1;
+  }
+  return false;
 }
 
-void TestPatchedSourceHasNoUninitialisedCount() {
-  const std::filesystem::path source =
-      std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../../out/rexglue-sdk-src/src/kernel/xam/xam_enum.cpp";
-  if (!std::filesystem::exists(source)) return;
-  const std::string text = check::ReadText(source);
-  CHECK(text.find("uint32_t dummy = 0;") != std::string::npos);
-  CHECK(text.find("uint32_t dummy;") == std::string::npos);
+// The pinned patched SDK source tree; empty when the build has not prepared it.
+std::filesystem::path SdkSourceRoot() {
+  const std::filesystem::path root(CRACKDOWN_SDK_SRC_DIR);
+  return std::filesystem::exists(root / "CMakeLists.txt") ? root : std::filesystem::path();
+}
 
-  const size_t body = text.find("uint32_t xeXamEnumerate(");
-  const size_t body_end = text.find("\n}\n", body);
-  CHECK(body != std::string::npos && body_end != std::string::npos);
-  const std::string enumerate = text.substr(body, body_end - body);
-  const size_t zeroed = enumerate.find("*items_returned = 0;");
-  const size_t first_return = enumerate.find("return ");
-  CHECK(zeroed != std::string::npos && zeroed < first_return);
-  CHECK(enumerate.find("*items_returned = result == X_ERROR_SUCCESS ? item_count : 0;") != std::string::npos);
+std::string ReadSdkSource(const std::filesystem::path& sdk, const char* relative) {
+  const std::filesystem::path file = sdk / relative;
+  CHECK(std::filesystem::exists(file));
+  return check::ReadText(file);
+}
+
+// Patches the SDK absorbed or rewrote stay out of the stack: applying one again would change code that is already right.
+void TestAbsorbedPatchesStayRetired() {
+  for (const char* prefix : {"0060-", "0064-", "0086-", "0088-", "0089-", "0091-", "0093-", "0105-", "0106-", "0109-",
+                             "0111-", "0112-", "0146-"}) {
+    CHECK(ReadPatch(prefix).empty());
+  }
+}
+
+void TestXamEnumerateCountStartsAtZero() {
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/xam/xam_enum.cpp");
+  const size_t entry = text.find("u32 XamEnumerate_entry(");
+  CHECK(entry != std::string::npos);
+  const std::string enumerate = text.substr(entry);
+  CHECK(enumerate.find("u32 item_count = 0;") != std::string::npos);
+  CHECK(enumerate.find("u32 item_count = 0;") < enumerate.find("EnumerateItems("));
+  CHECK(text.find("*items_returned = result == kernel::X_ERROR_SUCCESS ? item_count : 0;") != std::string::npos);
+  const size_t run = text.find("auto run = [handle, buffer_ptr]");
+  CHECK(run != std::string::npos);
+  CHECK(text.find("u32 item_count = 0;", run) < text.find("write_items(", run));
 }
 
 void TestMassiveCountHookIsWired() {
@@ -65,55 +87,62 @@ void TestMassiveCountHookIsWired() {
 }
 
 void TestXamLaunchTitleOwnsPath() {
-  const std::string patch = ReadPatch("0086-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch, "-    auto path = raw_name_ptr.value();"));
-  CHECK(HasLine(patch, "+    std::string path(raw_name_ptr.value());"));
-  CHECK(patch.find("src/kernel/xam/xam_info.cpp") != std::string::npos);
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/xam/xam_info.cpp");
+  CHECK(text.find("std::string path(raw_name_ptr.GetValue());") != std::string::npos);
 }
 
 void TestCompareStringNUsesRealLengths() {
   const std::string patch = ReadPatch("0087-");
   CHECK(!patch.empty());
-  CHECK(HasLine(patch, "-  auto len = std::min(string_1_len, string_2_len);"));
-  CHECK(HasLine(patch, "+  auto len = std::min(len1, len2);"));
-  CHECK(HasLine(patch, "+    ret = int(len1) - int(len2);"));
+  CHECK(patch.find("src/kernel/xboxkrnl/xboxkrnl_rtl.cpp") != std::string::npos);
+  CHECK(HasLine(patch, "+  if (ret == 0) {"));
+  CHECK(HasLine(patch, "+    ret = static_cast<int>(len1) - static_cast<int>(len2);"));
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/kernel/xboxkrnl/xboxkrnl_rtl.cpp");
+  CHECK(text.find("auto len = std::min(len1, len2);") != std::string::npos);
+  CHECK(text.find("auto len = std::min(string_1_len, string_2_len);") == std::string::npos);
 }
 
 void TestScissorEdgesCompareSigned() {
-  const std::string patch = ReadPatch("0089-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch, "+        if (scissor_bottom >= int32_t(xenos::kTexture2DCubeMaxWidthHeight)) {"));
-  CHECK(HasLine(patch, "+          if (scissor_right >= int32_t(xenos::kTexture2DCubeMaxWidthHeight)) {"));
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/gpu/xenos/draw_extent_estimator.cpp");
+  CHECK(text.find("if (scissor_bottom >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {") !=
+        std::string::npos);
+  CHECK(text.find("if (scissor_right >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {") !=
+        std::string::npos);
 }
 
-void TestD3D12TextureSliceSizeInitialised() {
-  const std::string patch = ReadPatch("0088-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch, "-  UINT64 host_slice_size_base;"));
-  CHECK(HasLine(patch, "+  UINT64 host_slice_size_base = 0;"));
+void TestD3D12TextureLayerSizeInitialised() {
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/gpu/xenos/d3d12/texture_cache.cpp");
+  CHECK(text.find("u64 host_layer_size_base = 0;") != std::string::npos);
 }
 
 void TestUnusedResolveCountersRemoved() {
   const std::string patch = ReadPatch("0090-");
   CHECK(!patch.empty());
-  CHECK(HasLine(patch, "-  uint64_t direct_resolve_success_count_ = 0;"));
-  CHECK(HasLine(patch, "-  uint64_t direct_resolve_fallback_count_ = 0;"));
+  CHECK(patch.find("src/gpu/xenos/d3d12/render_target_cache.h") != std::string::npos);
+  CHECK(HasLine(patch, "-  u64 direct_resolve_success_count_ = 0;"));
+  CHECK(HasLine(patch, "-  u64 direct_resolve_fallback_count_ = 0;"));
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string header = ReadSdkSource(sdk, "src/gpu/xenos/d3d12/render_target_cache.h");
+  CHECK(header.find("direct_resolve_attempt_count_") != std::string::npos);
+  CHECK(header.find("direct_resolve_success_count_") == std::string::npos);
+  CHECK(header.find("direct_resolve_fallback_count_") == std::string::npos);
 }
 
 void TestMakePacketType0SetsOneRegister() {
-  const std::string patch = ReadPatch("0091-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch,
-                "+  return (0u << 30) | (((count - 1) & 0x3FFF) << 16) | (uint32_t(one_reg) << 15) | (index & 0x7FFF);"));
-}
-
-void TestUnusedLocalsKeepGuestReads() {
-  const std::string patch = ReadPatch("0093-");
-  CHECK(!patch.empty());
-  CHECK(HasLine(patch, "+  [[maybe_unused]] auto vftable_ptr = *reinterpret_cast<rex::be<uint32_t>*>(thrown);"));
-  CHECK(HasLine(patch, "+[[maybe_unused]] static const char* LifecycleBadge(rex::cvar::Lifecycle lc) {"));
-  CHECK(HasLine(patch, "-  uint8_t rex_w = rex & 0b1000;"));
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "include/rex/xenos/packet.h");
+  CHECK(text.find("(((count - 1) & 0x3FFF) << 16) | (one_reg ? 1u << 15 : 0u) | (index & 0x7FFF)") !=
+        std::string::npos);
 }
 
 void TestLedgeSnapDownHookIsWired() {
@@ -289,11 +318,19 @@ void TestPauseMenuSaveAndQuitStaysGuestOwned() {
 void TestMainMenuQuitUsesWindowCloseExit() {
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   const std::string app = check::ReadText(root / "src/crackdown_app.h");
-  CHECK(app.find("void OnClosing(rex::ui::UIEvent& e) override") != std::string::npos);
+  const size_t closing = app.find("case Type::kClosing:");
+  CHECK(closing != std::string::npos);
+  CHECK(app.find("ExitClassification::kWindowClose", closing) != std::string::npos);
+  CHECK(app.find("BeginShutdown();", closing) != std::string::npos);
   CHECK(app.find("void RequestHardExitFromUIThread()") != std::string::npos);
-  CHECK(app.find("void HardExitFromUIThread()") != std::string::npos);
   CHECK(app.find("SetQuitHandler([this] { RequestHardExitFromUIThread(); })") != std::string::npos);
-  CHECK(app.find("std::_Exit(0);") != std::string::npos);
+  const size_t request = app.find("void RequestHardExitFromUIThread()");
+  const size_t begin = app.find("void BeginShutdown()", request);
+  CHECK(app.find("ExitClassification::kInGameQuit", request) < begin);
+  CHECK(app.find("GetUI().PostTask([this] { BeginShutdown(); });", request) < begin);
+  CHECK(begin != std::string::npos);
+  CHECK(app.find("rex::app::RequestShutdown(0);", begin) != std::string::npos);
+  CHECK(app.find("std::_Exit(0);") == std::string::npos);
   const std::string quit = check::ReadText(root / "src/main_menu_quit.cpp");
   CHECK(quit.find("DEBUG_SAULO") == std::string::npos);
   CHECK(quit.find("InvokeQuitHandler();") != std::string::npos);
@@ -318,14 +355,16 @@ void TestMouseLookHooksAreWired() {
 void TestMouseLookPatchSuppressesStick() {
   const std::string patch = ReadPatch("0055-");
   CHECK(!patch.empty());
-  CHECK(patch.find("REXCVAR_DEFINE_BOOL(mnk_mouse_stick") != std::string::npos);
-  CHECK(patch.find("REXCVAR_GET(mnk_mouse_stick)") != std::string::npos);
-  const std::string source = check::ReadText(
-      std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../../out/rexglue-sdk-src/src/input/mnk/mnk_input_driver.cpp");
-  if (source.empty()) return;
-  CHECK(source.find("mnk_mouse_stick") != std::string::npos);
+  CHECK(patch.find("REX_SETTING(bool, mnk_mouse_stick, true,") != std::string::npos);
+  CHECK(patch.find("settings_.mnk_mouse.Get() && settings_.mnk_mouse_stick.Get()") != std::string::npos);
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/hid/keyboard_mouse_pad.cpp");
+  CHECK(text.find("settings_.mnk_mouse.Get() && settings_.mnk_mouse_stick.Get()") != std::string::npos);
+  const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
+  const std::string source = check::ReadText(root / "src/mouse_look.cpp");
+  CHECK(source.find("settings.mnk_mouse_stick.SetText(rex::SettingLayer::kRuntime") != std::string::npos);
 }
-
 
 struct MidasmHook {
   const char* address;
@@ -427,57 +466,57 @@ void TestFrameTimerNeverPublishesZero() {
   CHECK(pacing.find("crackdown::TakeWhole(g_frame_ms_fraction)") == std::string::npos);
 }
 
-// Every vector multiply-add and dot product the codegen emits goes through the single-rounding helpers, and a build
-// without -mfma still runs on CPUs without FMA3.
+// Vector multiply-add and dot product are bit exact: the codegen default is the exact mode of the SDK's helpers, and a
+// build without -mfma still runs on CPUs without FMA3.
 void TestVectorMultiplyAddIsFused() {
   const std::string patch = ReadPatch("0095-");
   CHECK(!patch.empty());
-  CHECK(patch.find("diff --git a/src/codegen/builders/vector.cpp") != std::string::npos);
-  CHECK(patch.find("diff --git a/resources/templates/codegen/pch_h.inja") != std::string::npos);
-  for (const char* helper : {"rex::ppc::simde_mm_vmaddfp(", "rex::ppc::simde_mm_vnmsubfp(",
-                             "rex::ppc::simde_mm_vmsum3fp(", "rex::ppc::simde_mm_vmsum4fp("}) {
-    CHECK(patch.find(std::string("+      \"\\tsimde_mm_store_ps({}.f32, ") + helper) != std::string::npos);
+  CHECK(patch.find("diff --git a/src/codegen/config.h b/src/codegen/config.h") != std::string::npos);
+  for (const char* member : {"vmaddfp", "vnmsubfp", "vmsum3fp128", "vmsum4fp128"}) {
+    CHECK(patch.find(std::string("-  VectorMath ") + member + " = VectorMath::kFast;") != std::string::npos);
+    CHECK(patch.find(std::string("+  VectorMath ") + member + " = VectorMath::kExact;") != std::string::npos);
   }
-  for (const char* helper : {"+inline simde__m128 simde_mm_vmaddfp(", "+inline simde__m128 simde_mm_vnmsubfp(",
-                             "+inline simde__m128 simde_mm_vmsum3fp(", "+inline simde__m128 simde_mm_vmsum4fp("}) {
-    CHECK(patch.find(helper) != std::string::npos);
-  }
-  CHECK(HasLine(patch, "-      \"\\tsimde_mm_store_ps({}.f32, simde_mm_add_ps(simde_mm_mul_ps(simde_mm_load_ps({}.f32), \""));
-  CHECK(HasLine(patch, "-      \"simde_mm_xor_ps(simde_mm_sub_ps(simde_mm_mul_ps(simde_mm_load_ps({}.f32), \""));
-  CHECK(HasLine(patch, "-      \"\\tsimde_mm_store_ps({}.f32, simde_mm_dp_ps(simde_mm_load_ps({}.f32), \""));
-  CHECK(HasLine(patch, "+inline const bool kHostHasFma = HostHasFma();"));
-  CHECK(HasLine(patch, "+    __asm__(\"vfmadd213ps %2, %1, %0\" : \"+x\"(a) : \"x\"(b), \"x\"(c));"));
-  CHECK(HasLine(patch, "+  return detail::EmulatedVmaddfp(a, b, c);"));
+  CHECK(patch.find("-  VectorMath vrefp") == std::string::npos);
+
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   CHECK(check::ReadText(root / "cmake/rexglue_pregenerated.cmake").find("-mfma") == std::string::npos);
-  const std::filesystem::path source = root / "out/rexglue-sdk-src/src/codegen/builders/vector.cpp";
-  if (!std::filesystem::exists(source)) return;
-  const std::string text = check::ReadText(source);
-  if (text.find("rex::ppc::simde_mm_vmaddfp(") == std::string::npos) return;
-  CHECK(text.find("simde_mm_dp_ps(") == std::string::npos);
-  CHECK(text.find("simde_mm_add_ps(simde_mm_mul_ps(simde_mm_load_ps({}.f32)") == std::string::npos);
+  for (const char* guest : {"generated/default/crackdown_recomp.0.cpp", "generated/tu6/crackdown_recomp.0.cpp"}) {
+    const std::string code = check::ReadText(root / guest);
+    CHECK(code.find("rex::ppc::simd::MultiplyAdd(") != std::string::npos);
+    CHECK(code.find("rex::ppc::simd::NegativeMultiplySubtract(") != std::string::npos);
+    CHECK(code.find("rex::ppc::simd::DotProduct3(") != std::string::npos);
+  }
+
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string config = ReadSdkSource(sdk, "src/codegen/config.h");
+  for (const char* member : {"vmaddfp", "vnmsubfp", "vmsum3fp128", "vmsum4fp128", "vrsqrtefp"}) {
+    CHECK(config.find(std::string("VectorMath ") + member + " = VectorMath::kExact;") != std::string::npos);
+  }
 }
 
 void TestXmaStallGuards() {
   const std::string patch = ReadPatch("0096-");
   CHECK(!patch.empty());
-  CHECK(patch.find("diff --git a/src/audio/xma_context.cpp") != std::string::npos);
+  CHECK(patch.find("diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp") != std::string::npos);
   CHECK(HasLine(patch, "+        current_frame_remaining_subframes_ == 0) {"));
   CHECK(HasLine(patch, "+    data.output_buffer_write_offset = data.output_buffer_read_offset;"));
-  CHECK(HasLine(patch, "+  if (remaining_subframe_blocks_in_output_buffer_ == 0 && output_rb.empty()) {"));
-  CHECK(HasLine(patch, "-  if (output_rb.empty()) {"));
+  CHECK(HasLine(patch, "+  if (remaining_subframe_blocks_in_output_buffer_ == 0 && output_rb.IsEmpty()) {"));
+  CHECK(HasLine(patch, "-  if (output_rb.IsEmpty()) {"));
 }
 
 // Painting waits on the frame-latency object, and every way the swap chain changes keeps or releases it.
 void TestPresentLatencyWait() {
   const std::string patch = ReadPatch("0103-");
   CHECK(!patch.empty());
-  CHECK(patch.find("diff --git a/src/ui/d3d12/d3d12_presenter.cpp") != std::string::npos);
+  CHECK(patch.find("diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp") != std::string::npos);
   CHECK(HasLine(patch, "+      swap_chain_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;"));
-  CHECK(HasLine(patch, "+        SwapChainFlags(paint_context_.swap_chain_allows_tearing,"));
+  CHECK(HasLine(patch, "+    const UINT resize_flags ="));
+  CHECK(HasLine(patch, "+        DXGI_FORMAT_UNKNOWN, resize_flags));"));
   CHECK(HasLine(patch, "+    CloseHandle(frame_latency_waitable);"));
   CHECK(HasLine(patch, "+    WaitForSingleObjectEx(paint_context_.frame_latency_waitable, 100, TRUE);"));
-  CHECK(patch.find("Present(") == std::string::npos);
+  CHECK(HasLine(patch, "+  REX_SETTING(bool, present_latency_wait, true,"));
+  CHECK(!ChangedLinesContain(patch, "Present("));
 }
 
 // The vehicle action hook swaps the hkStepInfo's step for the call and puts the title's words back after it.
@@ -495,12 +534,12 @@ void TestVehicleActionHookIsWired() {
 void TestXexPatchOverride() {
   const std::string patch = ReadPatch("0104-");
   CHECK(!patch.empty());
-  CHECK(patch.find("diff --git a/src/system/user_module.cpp") != std::string::npos);
-  CHECK(HasLine(patch, "+REXCVAR_DEFINE_STRING(xex_patch, \"\", \"Runtime\","));
-  CHECK(HasLine(patch, "+  if (IsXexPatchPath(path_)) {"));
-  CHECK(HasLine(patch, "+    return LoadXexContinue();"));
-  CHECK(patch.find("patch_override.empty() ? path_ + \"p\" : patch_override") != std::string::npos);
-  CHECK(HasLine(patch, "-  auto patch_entry = kernel_state_->file_system()->ResolvePath(path_ + \"p\");"));
+  CHECK(patch.find("diff --git a/src/kernel/user_module.cpp b/src/kernel/user_module.cpp") != std::string::npos);
+  CHECK(HasLine(patch, "+  REX_SETTING(std::string, xex_patch, \"\","));
+  CHECK(HasLine(patch, "+  if (is_xex_patch_path(path)) {"));
+  CHECK(HasLine(patch, "+    return LoadXEXContinue(owning_runtime, *this);"));
+  CHECK(patch.find("patch_override.empty() ? path + \"p\" : patch_override") != std::string::npos);
+  CHECK(HasLine(patch, "-  if (auto patch_entry = fs->Stat(path + \"p\")) {"));
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   const std::string app = check::ReadText(root / "src/crackdown_app.h");
   CHECK(app.find("GetRuntimeSettings().xex_patch.SetText(rex::SettingLayer::kRuntime,") != std::string::npos);
@@ -520,30 +559,60 @@ void TestLote1PatchSeriesIntegrity() {
       CHECK(numbers.insert(match[1].str()).second);
     }
   }
-  CHECK(HasLine(ReadPatch("0105-"), "+    GuestWait wait;"));
-  CHECK(HasLine(ReadPatch("0106-"), "+    rex::system::XThread::CheckTitleTermination();"));
-  CHECK(HasLine(ReadPatch("0107-"), "+  const std::string& recompiled_key() const { return recompiled_key_; }"));
-  CHECK(HasLine(ReadPatch("0108-"), "+    REXSYS_ERROR(\"BaseHeap::Release failed because {:08X} is not a region start (heap {:08X})\","));
-  CHECK(HasLine(ReadPatch("0109-"), "-  memory()->LookupHeap(base_address_)->Reset();"));
+  CHECK(HasLine(ReadPatch("0107-"), "+    key = std::exchange(module->user.recompiled_key, {});"));
+  CHECK(HasLine(ReadPatch("0108-"),
+                "+             \"BaseHeap::Release failed because {:08X} is not a region start (heap {:08X})\","));
   CHECK(HasLine(ReadPatch("0110-"), "+    Platform::InitHostExceptions(csr);"));
-  CHECK(HasLine(ReadPatch("0111-"), "+  if (!parent_heap_->CanProtectRange(GetPhysicalAddress(address), size) ||"));
-  CHECK(HasLine(ReadPatch("0112-"), "+REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)"));
+}
+
+// Behavior that Crackdown's retired kernel patches (0105, 0106, 0109, 0111, 0112) added is part of the SDK source now.
+void TestAbsorbedKernelBehaviorIsInSdkSource() {
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string thread = ReadSdkSource(sdk, "src/kernel/kernel_thread.cpp");
+  const size_t suspend = thread.find("X_STATUS KernelThread::SelfSuspend(");
+  CHECK(suspend != std::string::npos);
+  CHECK(thread.find("CheckStop();", suspend) < thread.find("WaitForResume(lock);", suspend));
+  CHECK(thread.find("thread_state_->IsStopRequested()") != std::string::npos);
+
+  const std::string threading = ReadSdkSource(sdk, "src/kernel/xboxkrnl/xboxkrnl_threading.cpp");
+  CHECK(threading.find("if (stoppable && KernelThread::IsStopPending()) {") != std::string::npos);
+  CHECK(threading.find("throw rex::ThreadStop{};") != std::string::npos);
+
+  const std::string xex = ReadSdkSource(sdk, "src/kernel/xex_module.cpp");
+  CHECK(xex.find("LookupHeap(base_address_)->Reset()") == std::string::npos);
+
+  const std::string memory = ReadSdkSource(sdk, "src/kernel/memory.cpp");
+  const size_t protect = memory.find("bool PhysicalHeap::Protect(");
+  CHECK(protect != std::string::npos);
+  const size_t checks = memory.find("parent_heap_->CheckProtectRangeLocked(", protect);
+  const size_t invalidate = memory.find("TriggerCallbacksLocked(address, size, true, true, false);", protect);
+  CHECK(checks != std::string::npos && checks < invalidate);
+
+  const std::string ob = ReadSdkSource(sdk, "src/kernel/xboxkrnl/xboxkrnl_ob.cpp");
+  CHECK(ob.find("REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)") !=
+        std::string::npos);
+  const std::string table = ReadSdkSource(sdk, "src/kernel/object_table.cpp");
+  CHECK(table.find("++raw->pointer_refs;") != std::string::npos);
 }
 
 void TestHostHooksUseGuestPtr() {
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
-  for (const char* rel : {"src/achievements_input.cpp", "src/cheat_menu_input.cpp", "src/mouse_look.cpp"}) {
+  for (const char* rel : {"src/achievements_input.cpp", "src/cheat_menu_input.cpp"}) {
     const std::string text = check::ReadText(root / rel);
     CHECK(text.find("rex::memory::GuestPtr") != std::string::npos);
     CHECK(text.find("base + ") == std::string::npos);
   }
+  const std::string mouse = check::ReadText(root / "src/mouse_look.cpp");
+  CHECK(mouse.find("crackdown::guest::Load32(base,") != std::string::npos);
+  CHECK(mouse.find("base + ") == std::string::npos);
 }
 
 }  // namespace
 
 int main() {
   TestXamEnumerateCountStartsAtZero();
-  TestPatchedSourceHasNoUninitialisedCount();
+  TestAbsorbedPatchesStayRetired();
   TestMassiveCountHookIsWired();
   TestLedgeSnapDownHookIsWired();
   TestRagdollPoseDtHookIsWired();
@@ -555,10 +624,9 @@ int main() {
   TestXamLaunchTitleOwnsPath();
   TestCompareStringNUsesRealLengths();
   TestScissorEdgesCompareSigned();
-  TestD3D12TextureSliceSizeInitialised();
+  TestD3D12TextureLayerSizeInitialised();
   TestUnusedResolveCountersRemoved();
   TestMakePacketType0SetsOneRegister();
-  TestUnusedLocalsKeepGuestReads();
   TestMouseLookHooksAreWired();
   TestMouseLookPatchSuppressesStick();
   TestHighFrameRateHooksAreWired();
@@ -571,6 +639,7 @@ int main() {
   TestVehicleActionHookIsWired();
   TestXexPatchOverride();
   TestLote1PatchSeriesIntegrity();
+  TestAbsorbedKernelBehaviorIsInSdkSource();
   TestHostHooksUseGuestPtr();
   return check::Finish("sdk_patch_guards_tests");
 }

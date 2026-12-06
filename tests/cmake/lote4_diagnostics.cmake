@@ -9,6 +9,7 @@ crackdown_add_test(lote4_diagnostics_tests SDK_HEADERS SOURCES
     ../src/privacy.cpp
     ../src/system_info.cpp
 )
+target_compile_definitions(lote4_diagnostics_tests PRIVATE CRACKDOWN_RUNTIME_FINGERPRINT="0123456789AB")
 if(WIN32)
     target_link_libraries(lote4_diagnostics_tests PRIVATE shell32 dbghelp)
 endif()

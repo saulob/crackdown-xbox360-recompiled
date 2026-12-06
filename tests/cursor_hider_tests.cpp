@@ -278,32 +278,34 @@ void TestWindowModes() {
 
 void TestCursorWiring() {
   const std::string host = ReadSource("window_host.cpp");
-  CHECK(Has(host, "void OnMouseMove(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseDown(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseWheel(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "MouseMotionIsActivity(e.dx(), e.dy())"));
+  CHECK(Has(host, "class WindowHost final : public rex::ui::IUIEventListener"));
+  CHECK(Has(host, "void OnInputEvent(rex::InputEvent& e) override"));
+  CHECK(Has(host, "void OnUIEvent(const rex::ui::UIEvent& event) override"));
+  CHECK(Has(host, "case Type::kMotion:"));
+  CHECK(Has(host, "case Type::kButtonDown:"));
+  CHECK(Has(host, "case Type::kWheel:"));
+  CHECK(Has(host, "MouseMotionIsActivity(dx, dy)"));
   CHECK(Has(host, "cursor_.last_device()"));
-  CHECK(Has(host, "void OnKeyDown(rex::ui::KeyEvent& e) override"));
-  CHECK(Has(host, "void OnLostFocus(rex::ui::UISetupEvent&) override"));
-  CHECK(Has(host, "void OnGotFocus(rex::ui::UISetupEvent&) override"));
-  CHECK(Has(host, "SetInputActivityCallback(OnControllerActivity)"));
+  CHECK(Has(host, "case Type::kKeyDown:"));
+  CHECK(Has(host, "case Type::kFocus:"));
+  CHECK(Has(host, "case Type::kClosing:"));
+  CHECK(Has(host, "SetInputActivityCallback([this]"));
+  CHECK(Has(host, "SetInputActivityCallback(nullptr)"));
   CHECK(Has(host, "MouseLookOwnsCursor"));
   CHECK(Has(host, "synthetic"));
   CHECK(Has(host, "mnk_mode"));
   CHECK(Has(host, "mnk_mouse"));
-  CHECK(Has(host, "IsMouseLookActive"));
-  CHECK(Has(host, "CreateCursorSync"));
+  CHECK(Has(host, "mouse_look::IsActive()"));
+  CHECK(Has(host, "SetPointerMode(wanted)"));
+  CHECK(Has(host, "ui_->GetImGuiIO().WantCaptureMouse"));
 
-  const std::string update = Between(host, "void UpdateCursor()", "void NoteMouse");
+  const std::string update = Between(host, "void UpdateCursor()", "void OnKeyDown");
   const size_t look = update.find("MouseLookOwnsCursor");
-  const size_t set = update.find("SetCursorVisibility");
+  const size_t set = update.find("SetPointerMode");
   CHECK(look != std::string::npos && set != std::string::npos && look < set);
 
   const std::string app = ReadSource("crackdown_app.h");
   CHECK(Has(app, "AttachWindowHost("));
-  CHECK(Has(app, "WantCaptureMouse"));
-  CHECK(Has(app, "CreateCursorSync(imgui_drawer())"));
-  CHECK(Has(app, "SetCursorOverlayOpen(launcher_open_)"));
   CHECK(Has(app, "SetCursorOverlayOpen(true)"));
   CHECK(Has(app, "SetCursorOverlayOpen(false)"));
   CHECK(Has(app, "DetachWindowHost();"));
@@ -334,8 +336,9 @@ void TestInputActivityPatch() {
   CHECK(Has(patch, "NotifyInputActivity"));
   CHECK(Has(patch, "std::memcmp"));
   CHECK(Has(patch, "bool synthetic"));
-  CHECK(Has(patch, "g_input_activity_callback(id, synthetic, gamepad)"));
-  CHECK(Has(patch, "NotifyInputActivity(id, info && info->synthetic, state.gamepad)"));
+  CHECK(Has(patch, "callback(pending.device, pending.synthetic, pending.state)"));
+  CHECK(Has(patch, "device && device->synthetic, result->state"));
+  CHECK(Has(patch, "NotifyInputActivity(activity)"));
 }
 
 }  // namespace

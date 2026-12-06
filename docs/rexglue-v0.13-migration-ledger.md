@@ -344,8 +344,8 @@ the v0.13 series. No generated file was edited by hand. Compared with the v0.12 
 | RelWithDebInfo | `00E16949241D` | `4311A833C467` |
 | Release | `B0E59528CFCC` | `CFC69D90B89E` |
 
-These are the fingerprints the next build expects. The patched v0.13 runtime has not been built or installed yet;
-`build.ps1` builds it on its next run because the installed stamp names another fingerprint.
+The RelWithDebInfo runtime was built and installed afterwards: the installed stamp names `00E16949241D` (121 patches), and
+the manual session `build/logs/crackdown_042.log` loaded every module as SDK build 0.13.0. Release and Debug are not built.
 
 ## Features
 
@@ -445,8 +445,8 @@ Player data, saves, profiles, DLC, settings and shader caches are never part of 
 
 ## Validation results
 
-Headless only; nothing that opens a window, plays audio or launches the game was run. No full build was run, so the
-patched v0.13 runtime is not installed yet.
+Headless only; nothing that opens a window, plays audio or launches the game was run. No full build was run. The
+RelWithDebInfo runtime is installed (see Runtime fingerprints).
 
 | Check | Result |
 | :--- | :--- |
@@ -455,15 +455,17 @@ patched v0.13 runtime is not installed yet.
 | Linux series files (`-fsyntax-only`) | Passed |
 | 104 Crackdown translation units and generated samples against the patched headers (`-fsyntax-only`) | Passed, 0 warnings |
 | Base and TU6 codegen, stamps and `Test-BuildPrerequisites` | Passed: guest code current |
-| `lote17_5_migration_ledger_tests` (v0.12 and v0.13 ledgers, 4932 checks) | Passed |
-| `build_prereq_tests`, `lote16_incremental_build_tests`, `test_runner_tests`, `progress_script_tests`, `lote16_release_hardening_tests` | Passed |
-| `sdk_workspace_tests` (58 checks) | Passed with Git's `bash`; the test picks the first `bash` on `PATH`, which can be WSL's |
-| `pure` group: 87 of 95, including `retired_settings_tests`, `settings_file_tests`, `multisampling_tests`, `lote11_saves_profiles_achievements_tests`, `sdk_developer_overlays_tests` | Passed, 0 compiler warnings |
-| `sdk_patch_guards_tests` (66 checks), `cursor_hider_tests`, `keyboard_tests`, `launcher_assets_tests`, `relaunch_tests` | Pre-existing failure: they expect v0.10 patch text or app code that is not at `HEAD` either; the v0.12 stack fails the same checks |
-| `lote4_diagnostics_tests` | Pre-existing failure: expects a hardcoded v0.10 fingerprint (`640AC84F5186`) |
-| `lote5_cpu_runtime_tests` (2 checks), `lote7_display_rendering_timing_tests` | Pre-existing failure: PCH lock depth text and patch 0146 are missing with the v0.12 stack too |
-| Runtime-linked tests (`runtime` group) | Blocked by stale runtime until `build.ps1` builds the v0.13 runtime |
+| `lote17_5_migration_ledger_tests` (v0.12 and v0.13 ledgers) | Passed |
+| `pure` group (`tools\test.ps1`): 95 of 95, including `sdk_patch_guards_tests`, `sdk_workspace_tests` (Git Bash) and the eight targets that failed after the migration | Passed, 0 compiler warnings |
+| `runtime` group against the installed RelWithDebInfo runtime (`-RuntimeTests -RuntimeConfig RelWithDebInfo`) | 14 passed, 0 failed; `crackdown_lote1_runtime_tests` and `crackdown_lote3_audio_runtime_tests` are skipped (they link `APU`, `XMADecoder`, `TitleState` and `SocketObject`, which the shared libraries do not export) and `crackdown_shutdown_order_tests` is manual |
 | `rexglue-v012-candidate` replay, Linux build, AppImage, manual tests | Not executed |
 
-Test fixes made during the migration: `lote5_cpu_runtime_tests` received `CRACKDOWN_SDK_SRC_DIR` (it did not build
-before); the 0149 check in `lote11` follows the upstream replace call; the 0064 tests were removed with the patch.
+Test fixes after the migration. The eight failures were outdated tests, not production defects:
+- `sdk_patch_guards_tests` checks the active stack: patches the SDK absorbed or rewrote (0060, 0086, 0088, 0089, 0091, 0093,
+  0105, 0106, 0109, 0111, 0112, 0146) must stay out of it, and the pinned patched source must hold their behavior. The
+  remaining patch checks follow the v0.13 diffs (0087, 0090, 0095, 0096, 0103, 0104, 0107, 0108).
+- `cursor_hider_tests`, `keyboard_tests`, `launcher_assets_tests` and `relaunch_tests` follow the event-listener window host,
+  `shared_pads`, the UI-owned launcher images and `AttachSessionLog`.
+- `lote4_diagnostics_tests` defines its own fingerprint; `lote5_cpu_runtime_tests` and `lote7_display_rendering_timing_tests`
+  follow the interrupt lock of 0132 and the moved SDK sources.
+- `sdk_workspace_tests` selects Git Bash explicitly and never the WSL launcher.

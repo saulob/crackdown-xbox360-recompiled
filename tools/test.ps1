@@ -205,6 +205,7 @@ $conditionalHeaders = @{
     wheel_pulse_tests           = 'src\hid\wheel_pulse.h'
 }
 
+$script:SdkPrivateExports = "$($env:CRACKDOWN_SDK_PRIVATE_EXPORTS)" -eq 'ON'
 $script:SdkSourceDir = ''
 $sdkSourceWorkspace = Get-ReadySdkWorkspace $script:RepoRoot (Get-RexglueLayout $script:RepoRoot 'Release').Baseline
 if ($sdkSourceWorkspace) { $script:SdkSourceDir = $sdkSourceWorkspace.Path }
@@ -295,10 +296,17 @@ function Build-TestCatalog {
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote1', 'lote3', 'lote4', 'lote5') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'audio hook guest memory while the runtime shuts down (headless runtime)' -Exe 'crackdown_guest_memory_shutdown_tests' `
         -Target 'crackdown_guest_memory_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'shutdown', 'lote3') -Quiet -Nominal 5))
-    $catalog.Add((Test-Step 'Lote 1 runtime hardening tests (patches 0105-0112)' -Exe 'crackdown_lote1_runtime_tests' `
-        -Target 'crackdown_lote1_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 5))
-    $catalog.Add((Test-Step 'Lote 3 audio, XMA and mixer runtime tests (patches 0119-0123)' -Exe 'crackdown_lote3_audio_runtime_tests' `
-        -Target 'crackdown_lote3_audio_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'lote3', 'lote4') -Quiet -Nominal 5))
+    $privateExportTests = @(
+        @('Lote 1 runtime hardening tests', 'crackdown_lote1_runtime_tests', @('runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7')),
+        @('Lote 3 audio, XMA and mixer runtime tests', 'crackdown_lote3_audio_runtime_tests', @('runtime', 'audio', 'lote3', 'lote4')))
+    foreach ($entry in $privateExportTests) {
+        if ($script:SdkPrivateExports) {
+            $catalog.Add((Test-Step $entry[0] -Exe $entry[1] -Target $entry[1] -Kind 'runtime' -Groups $entry[2] -Quiet -Nominal 5))
+        } else {
+            $catalog.Add((Test-Step $entry[0] -Target $entry[1] -Kind 'skip' -Groups $entry[2] -Key $entry[1] -Nominal 0 `
+                -SkipReason 'links APU, XMADecoder, TitleState and SocketObject, which ReXGlue shared libraries do not export; set CRACKDOWN_SDK_PRIVATE_EXPORTS=ON with an SDK build that exports them'))
+        }
+    }
     $catalog.Add((Test-Step 'Lote 5 CPU performance, timers, waits and MMIO runtime tests (patches 0124-0128)' -Exe 'crackdown_lote5_cpu_runtime_tests' `
         -Target 'crackdown_lote5_cpu_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patches 0147, 0179)' -Exe 'crackdown_lote8_sdl_input_tests' `
@@ -402,6 +410,7 @@ function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)",
         "-DCRACKDOWN_BUILD_RUNTIME_TESTS=$runtimeWant"
     )
+    if ($EnableRuntime) { $cmakeArgs += "-DCRACKDOWN_SDK_PRIVATE_EXPORTS=$(if ($script:SdkPrivateExports) { 'ON' } else { 'OFF' })" }
     if ($script:SdkSourceDir) { $cmakeArgs += "-DCRACKDOWN_SDK_SRC_DIR=$($script:SdkSourceDir.Replace('\', '/'))" }
     & $Toolchain.CMake @cmakeArgs | Out-Host
     if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }

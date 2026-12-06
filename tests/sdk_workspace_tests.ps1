@@ -45,6 +45,24 @@ function Resolves([scriptblock]$Block) {
     try { $null = & $Block; return $true } catch { return $false }
 }
 
+# Git Bash, never the WSL launcher in System32 or WindowsApps that a bare "bash" can resolve to on Windows.
+function Get-GitBash {
+    if ($env:OS -ne 'Windows_NT') {
+        $found = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { return $found.Source }
+        return $null
+    }
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $git) { return $null }
+    $root = Split-Path (Split-Path $git.Source -Parent) -Parent
+    foreach ($base in $root, (Split-Path $root -Parent)) {
+        foreach ($candidate in (Join-Path $base 'bin\bash.exe'), (Join-Path $base 'usr\bin\bash.exe')) {
+            if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and $candidate -notmatch '\\(Windows|WindowsApps)\\') { return $candidate }
+        }
+    }
+    return $null
+}
+
 $tempRoot = [IO.Path]::GetTempPath()
 $work = Assert-SafeIsolatedPath (Join-Path $tempRoot "crackdown-sdk-workspace-$PID") $tempRoot $repoRoot
 New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -223,8 +241,10 @@ try {
     $env:CRACKDOWN_SDK_SOURCE = $null
 
     # The Bash resolver of the Linux scripts answers the same way.
-    $bash = (Get-Command bash -ErrorAction SilentlyContinue)
-    if ($bash) {
+    $bashPath = Get-GitBash
+    Check ($null -ne $bashPath) 'Git Bash is available for the Linux resolver checks'
+    if ($bashPath) {
+        $bash = [pscustomobject]@{ Source = $bashPath }
         $baselineFile = Join-Path $work 'baseline.env'
         Write-Utf8 $baselineFile "SDK_VERSION=0.12.0`nSDK_COMMIT=$pinnedCommit`n"
         $stackScript = (Join-Path $repoRoot 'tools\rexglue-stack.sh').Replace('\', '/')

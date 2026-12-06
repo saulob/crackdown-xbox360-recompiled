@@ -305,31 +305,35 @@ void TestHighResolutionScalingAndEdramBounds() {
 
 void TestLote7SdkPatchesPresent() {
   const std::filesystem::path patch_dir(CRACKDOWN_PATCH_DIR);
-  const std::array<const char*, 5> required = {
+  const std::array<const char*, 4> required = {
       "0103-d3d12-present-latency-wait.windows.patch",
       "0143-texture-mip-layout.patch",
       "0144-d3d12-scaled-buffer-and-view-size-guards.windows.patch",
       "0145-d3d12-scaled-mip-copy-extent.windows.patch",
-      "0146-d3d12-fxaa-extreme-pipeline-check.windows.patch",
   };
   for (const char* name : required) {
     CHECK(std::filesystem::exists(patch_dir / name));
   }
-  const std::string p146 = check::ReadText(patch_dir / "0146-d3d12-fxaa-extreme-pipeline-check.windows.patch");
-  CHECK(p146.find("+  if (!fxaa_extreme_pipeline_) {") != std::string::npos);
+  CHECK(!std::filesystem::exists(patch_dir / "0146-d3d12-fxaa-extreme-pipeline-check.windows.patch"));
 
   const std::filesystem::path sdk_src(CRACKDOWN_SDK_SRC_DIR);
-  if (std::filesystem::exists(sdk_src / "src/graphics/d3d12/command_processor.cpp")) {
-    const std::string cp = check::ReadText(sdk_src / "src/graphics/d3d12/command_processor.cpp");
-    CHECK(cp.find("if (!fxaa_extreme_pipeline_) {") != std::string::npos);
-    const std::string tc = check::ReadText(sdk_src / "src/graphics/d3d12/texture_cache.cpp");
-    CHECK(tc.find("auto ScaledExtent =") != std::string::npos);
-    CHECK(tc.find("D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP") != std::string::npos);
-    const std::string util = check::ReadText(sdk_src / "src/graphics/pipeline/texture/util.cpp");
-    CHECK(util.find("bool is_wide = log2_width > std::max(log2_height, uint32_t(1));") != std::string::npos);
-    const std::string pres = check::ReadText(sdk_src / "src/ui/presenter.cpp");
-    CHECK(pres.find("surface_paint_connection_was_optimal_at_successful_paint_") != std::string::npos);
+  if (!std::filesystem::exists(sdk_src / "CMakeLists.txt")) {
+    return;
   }
+  const auto read_sdk = [&](const char* relative) {
+    const std::filesystem::path file = sdk_src / relative;
+    CHECK(std::filesystem::exists(file));
+    return check::ReadText(file);
+  };
+  const std::string cp = read_sdk("src/gpu/xenos/d3d12/command_processor.cpp");
+  CHECK(cp.find("if (!fxaa_extreme_pipeline_) {") != std::string::npos);
+  const std::string tc = read_sdk("src/gpu/xenos/d3d12/texture_cache.cpp");
+  CHECK(tc.find("auto ScaledExtent =") != std::string::npos);
+  CHECK(tc.find("D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP") != std::string::npos);
+  const std::string layout = read_sdk("src/xenos/texture_layout.cpp");
+  CHECK(layout.find("bool is_wide = log2_width > std::max(log2_height, static_cast<u32>(1));") != std::string::npos);
+  const std::string pres = read_sdk("src/gpu/xenos/host/presenter.cpp");
+  CHECK(pres.find("surface_paint_connection_was_optimal_at_successful_paint_") != std::string::npos);
 }
 
 }  // namespace

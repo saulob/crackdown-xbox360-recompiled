@@ -226,8 +226,19 @@ void TestInputSystemSharedAndSlotAssignmentHotplugRumbleFocus() {
   st = input.GetState(0);
   EXPECT(st.has_value() && st->state.buttons == 0);
   input.ReleaseUIBlock();
+  // Buttons held when the block ends stay consumed until they are released, so a press that closed the UI does not
+  // reach the title.
+  st = input.GetState(0);
+  EXPECT(st.has_value() && st->state.buttons == 0);
+  driver.devices[0].state.buttons = 0;
+  driver.devices[1].state.buttons = 0;
+  st = input.GetState(0);
+  EXPECT(st.has_value() && st->state.buttons == 0);
+  driver.devices[0].state.buttons = rex::hid::kPadA;
+  driver.devices[1].state.buttons = rex::hid::kPadB;
   st = input.GetState(0);
   EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadA) != 0);
+  EXPECT(st.has_value() && (st->state.buttons & rex::hid::kPadB) != 0);
 
   // Rumble reaches every physical pad of the user and the vibration setting zeroes it.
   rex::hid::PadVibration vib;

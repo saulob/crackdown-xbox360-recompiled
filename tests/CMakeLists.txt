@@ -131,6 +131,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/lifecycle.cpp
         ../src/crash_dump.cpp
         ../src/crash_report.cpp
+        window_host_test_stubs.cpp
     )
     # crackdown_add_runtime_exe(<name> <sources...>): an executable on the SDK runtime with the pinned patched headers.
     function(crackdown_add_runtime_exe name)
@@ -148,10 +149,24 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         endif()
         add_dependencies(crackdown_runtime_tests ${name})
     endfunction()
+    # rex::ui is a runtime-loaded module; the patched install adds the import library that exports the image decoder.
+    add_library(crackdown_rexui SHARED IMPORTED)
+    if(WIN32)
+        set_target_properties(crackdown_rexui PROPERTIES
+            IMPORTED_CONFIGURATIONS "RELEASE;RELWITHDEBINFO;DEBUG"
+            IMPORTED_IMPLIB_RELEASE "${CRACKDOWN_SDK_DIR}/lib/rexui.lib"
+            IMPORTED_IMPLIB_RELWITHDEBINFO "${CRACKDOWN_SDK_DIR}/lib/rexuird.lib"
+            IMPORTED_IMPLIB_DEBUG "${CRACKDOWN_SDK_DIR}/lib/rexuid.lib"
+            IMPORTED_LOCATION_RELEASE "${CRACKDOWN_SDK_DIR}/bin/rexui.dll"
+            IMPORTED_LOCATION_RELWITHDEBINFO "${CRACKDOWN_SDK_DIR}/bin/rexuird.dll"
+            IMPORTED_LOCATION_DEBUG "${CRACKDOWN_SDK_DIR}/bin/rexuid.dll")
+    else()
+        set_target_properties(crackdown_rexui PROPERTIES IMPORTED_LOCATION "${CRACKDOWN_SDK_DIR}/lib/librexui.so")
+    endif()
     function(crackdown_link_settings_closure name)
         target_link_libraries(${name} PRIVATE trg::launcher)
         if(WIN32)
-            target_link_libraries(${name} PRIVATE shell32 dbghelp)
+            target_link_libraries(${name} PRIVATE shell32 dbghelp dxgi shcore)
         endif()
     endfunction()
 
@@ -179,12 +194,12 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     endif()
 
     crackdown_add_headless_runtime_test(crackdown_bug_report_imgui_tests bug_report_imgui_tests.cpp)
-    target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp)
+    target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp ../src/setting_access.cpp)
     target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
     target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
     crackdown_add_headless_runtime_test(crackdown_binding_editor_layout_tests binding_editor_layout_tests.cpp)
-    target_sources(crackdown_binding_editor_layout_tests PRIVATE ../src/binding_editor.cpp ../src/launcher_l10n.cpp)
-    target_link_libraries(crackdown_binding_editor_layout_tests PRIVATE trg::launcher)
+    target_sources(crackdown_binding_editor_layout_tests PRIVATE ../src/binding_editor.cpp ../src/launcher_l10n.cpp ../src/setting_access.cpp)
+    target_link_libraries(crackdown_binding_editor_layout_tests PRIVATE trg::launcher SDL3::SDL3-shared)
 
     # The SDK hid sources are compiled in: rex::hid::InputSystem is not exported by rexhid.
     if(CRACKDOWN_SDK_SRC_READY)
@@ -215,7 +230,10 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/launcher_achievements.cpp
         ../src/launcher_achievements_loader.cpp
         ../src/setting_access.cpp
+        ../src/ui_texture.cpp
+        "${CRACKDOWN_SDK_SRC_DIR}/src/xam/achievement_manager.cpp"
     )
+    target_link_libraries(crackdown_lote11_runtime_tests PRIVATE crackdown_rexui)
     target_compile_definitions(crackdown_lote11_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
 
     crackdown_add_runtime_exe(crackdown_cache_device_tests
@@ -237,7 +255,4 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
 
     crackdown_add_runtime_exe(crackdown_frame_rate_prelaunch_tests frame_rate_prelaunch_tests.cpp ../src/frame_rate.cpp ${CRACKDOWN_SETTINGS_SOURCES})
     crackdown_link_settings_closure(crackdown_frame_rate_prelaunch_tests)
-    if(WIN32)
-        target_link_libraries(crackdown_frame_rate_prelaunch_tests PRIVATE dxgi shcore)
-    endif()
 endif()

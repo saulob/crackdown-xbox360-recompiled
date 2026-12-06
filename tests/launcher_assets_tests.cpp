@@ -159,14 +159,14 @@ void TestWiringAndDependencies() {
   const std::filesystem::path repo = src.parent_path();
 
   const std::string launcher = check::ReadText(src / "launcher.cpp");
-  CHECK(launcher.find("LauncherImagePath(rex::filesystem::GetExecutableFolder(), file)") != std::string::npos);
+  CHECK(launcher.find("LauncherImagePath(rex::platform::GetExecutableFolder(), file)") != std::string::npos);
   CHECK(launcher.find("ComputeHeaderArtDrawPlan") != std::string::npos);
   CHECK(launcher.find("header-art.png") != std::string::npos);
   CHECK(launcher.find("sponsor-heart.png") != std::string::npos);
   CHECK(launcher.find("Gemini_Generated_Image") == std::string::npos);
 
   const std::string app = check::ReadText(src / "crackdown_app.h");
-  CHECK(app.find("game_settings_, {nullptr, immediate_drawer(), nullptr}") != std::string::npos);
+  CHECK(app.find("game_settings_, {nullptr}, MakeLauncherCallbacks()") != std::string::npos);
 
   const std::string cmake = check::ReadText(repo / "CMakeLists.txt");
   CHECK(cmake.find("crackdown_launcher_assets") != std::string::npos);

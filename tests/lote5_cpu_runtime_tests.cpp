@@ -311,10 +311,12 @@ void TestRegeneratedBaseAndTu6Code() {
 
   const std::string base_pch = check::ReadText(gen / "default/crackdown_pch.h");
   const std::string tu6_pch = check::ReadText(gen / "tu6/crackdown_pch.h");
-  CHECK(base_pch.find("ppc_global_lock_depth_()") != std::string::npos);
-  CHECK(base_pch.find("ppc_global_lock_count_()") == std::string::npos);
-  CHECK(tu6_pch.find("ppc_global_lock_depth_()") != std::string::npos);
-  CHECK(tu6_pch.find("ppc_global_lock_count_()") == std::string::npos);
+  for (const std::string* pch : {&base_pch, &tu6_pch}) {
+    CHECK(pch->find("ppc_interrupt_mutex_()") != std::string::npos);
+    CHECK(pch->find("ppc_interrupt_depth_()") != std::string::npos);
+    CHECK(pch->find("ppc_global_lock_depth_()") == std::string::npos);
+    CHECK(pch->find("ppc_global_lock_count_()") == std::string::npos);
+  }
 
   const std::string base_stamp = check::ReadText(gen / "codegen-inputs.stamp");
   const std::string tu6_stamp = check::ReadText(gen / "codegen-inputs-tu6.stamp");

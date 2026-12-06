@@ -338,15 +338,26 @@ void TestMmioWriteWatchCallbackFirstAndContention() {
 void TestGuestInterruptLockThreadState() {
   std::printf("[5] Generated thread-local guest interrupt lock (0132, crackdown_pch.h)\n");
 
-  // Single-thread nested enter/leave balance.
+  // mtmsrd sets the interrupt bit in ctx.msr before REX_LEAVE_GLOBAL_LOCK, as the generated code does.
+  const auto leave = [](PPCContext& context) {
+    context.msr |= 0x8000;
+    ppc_enable_interrupts_();
+  };
+  const auto depth = [] { return ppc_interrupt_depth_().depth; };
+
+  PPCContext ctx{};
+  ctx.msr = 0x8000;
   EXPECT(REX_CHECK_GLOBAL_LOCK() == 0x8000ULL);
   REX_ENTER_GLOBAL_LOCK();
   EXPECT(REX_CHECK_GLOBAL_LOCK() == 0ULL);
+  EXPECT(depth() == 1);
   REX_ENTER_GLOBAL_LOCK();
   EXPECT(REX_CHECK_GLOBAL_LOCK() == 0ULL);
-  REX_LEAVE_GLOBAL_LOCK();
-  EXPECT(REX_CHECK_GLOBAL_LOCK() == 0ULL);
-  REX_LEAVE_GLOBAL_LOCK();
+  EXPECT(depth() == 2);
+  leave(ctx);
+  EXPECT(depth() == 1);
+  leave(ctx);
+  EXPECT(depth() == 0);
   EXPECT(REX_CHECK_GLOBAL_LOCK() == 0x8000ULL);
 
   // Per-thread isolation + real mutual exclusion against another thread.
@@ -355,19 +366,23 @@ void TestGuestInterruptLockThreadState() {
   std::atomic<uint64_t> other_msr_while_held{0};
   std::atomic<bool> other_acquired{false};
   std::thread holder([&]() {
+    PPCContext ctx{};
+    ctx.msr = 0x8000;
     REX_ENTER_GLOBAL_LOCK();
     entered->Set();
     rex::platform::Wait(release.get(), false, 2000ms);
-    REX_LEAVE_GLOBAL_LOCK();
+    leave(ctx);
   });
   EXPECT(rex::platform::Wait(entered.get(), false, 2000ms) == WaitResult::kSuccess);
   other_msr_while_held.store(REX_CHECK_GLOBAL_LOCK(), std::memory_order_release);
   EXPECT(other_msr_while_held.load() == 0x8000ULL);  // lock-free per-thread MSR
 
   std::thread waiter([&]() {
+    PPCContext ctx{};
+    ctx.msr = 0x8000;
     REX_ENTER_GLOBAL_LOCK();
     other_acquired.store(true, std::memory_order_release);
-    REX_LEAVE_GLOBAL_LOCK();
+    leave(ctx);
   });
   std::this_thread::sleep_for(10ms);
   EXPECT(!other_acquired.load(std::memory_order_acquire));  // still excluded
@@ -384,12 +399,14 @@ void TestGuestInterruptLockThreadState() {
   workers.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t) {
     workers.emplace_back([&]() {
+      PPCContext ctx{};
+      ctx.msr = 0x8000;
       for (int i = 0; i < kIters; ++i) {
         REX_ENTER_GLOBAL_LOCK();
         REX_ENTER_GLOBAL_LOCK();
         ++shared_counter;
-        REX_LEAVE_GLOBAL_LOCK();
-        REX_LEAVE_GLOBAL_LOCK();
+        leave(ctx);
+        leave(ctx);
       }
     });
   }

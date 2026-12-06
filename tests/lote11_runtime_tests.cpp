@@ -10,10 +10,13 @@
 #include <string>
 #include <vector>
 
+#include <rex/app/app.h>
+#include <rex/cli.h>
 #include <rex/filesystem/file_system_factory.h>
 #include <rex/init.h>
 #include <rex/filesystem/xdbf.h>
 #include <rex/kernel/types/content.h>
+#include <rex/logging/logger.h>
 #include <rex/xam/achievement_manager.h>
 #include <rex/xam/user_display_name.h>
 #include <rex/xam/user_profile.h>
@@ -414,26 +417,38 @@ void TestLauncherAchievementsLoaderLifecycleAndRealXdbf() {
   EXPECT(iso.SafeCleanup(repo_root));
 }
 
+class HostApp final : public rex::app::App {
+ public:
+  HostApp() : App("crackdown_lote11_runtime_tests") {}
+};
+
 }  // namespace
 
 int main() {
-  rex::Config config;
-  config.modules = {"rexfilesystem"};
-  if (auto started = rex::Init(config); !started) {
-    std::printf("FAIL: crackdown_lote11_runtime_tests (module init: %s)\n", started.error().message.c_str());
+  auto root = crackdown::test_isolation::IsolatedTempDir::Create("lote11_runtime_app", fs::path(CRACKDOWN_REPO_ROOT));
+  if (!root.ok()) {
+    std::printf("FAIL: crackdown_lote11_runtime_tests (isolated app root)\n");
+    return 1;
+  }
+  HostApp app;
+  const std::string root_argument = "--app.root=" + root.path().string();
+  if (!app.Init(rex::CLIArgList::Parse(std::vector<std::string>{root_argument}))) {
+    std::printf("FAIL: crackdown_lote11_runtime_tests (app init)\n");
     return 1;
   }
   g_files = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
   if (!g_files) {
     std::printf("FAIL: crackdown_lote11_runtime_tests (file system factory)\n");
-    rex::Shutdown();
+    app.Shutdown();
     return 1;
   }
   TestXdbfValidAndMalformed();
   TestAchievementManagerPersistenceAndNotifications();
   TestUserProfileLocalDisplayName();
   TestLauncherAchievementsLoaderLifecycleAndRealXdbf();
-  rex::Shutdown();
+  app.Shutdown();
+  REX_LOGGER().DetachFile();
+  EXPECT(root.SafeCleanup(fs::path(CRACKDOWN_REPO_ROOT)));
   if (g_failures == 0) {
     std::printf("PASS: crackdown_lote11_runtime_tests\n");
     return 0;

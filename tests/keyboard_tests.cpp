@@ -453,7 +453,7 @@ void TestSources() {
   CHECK(Has(launcher, "ImGui::BeginDisabled(!keyboard)"));
 
   const std::string app = ReadSource("crackdown_app.h");
-  CHECK(Has(app, "SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>())"));
+  CHECK(Has(app, "shared_pads.SetText(rex::SettingLayer::kTitle, \"true\")"));
 }
 
 void TestKeyboardToggle() {
@@ -490,10 +490,10 @@ void TestKeyboardToggle() {
 }
 
 void TestHotkeySeparation() {
-  CHECK(Has(ReadSource("frame_counter.cpp"), "RegisterBind(\"bind_crackdown_frame_counter\", \"F2\""));
+  CHECK(Has(ReadSource("frame_counter.cpp"), "event.key != rex::VirtualKey::kF2"));
   CHECK(Has(ReadSource("cheat_menu_key.h"), "VirtualKey::kF10"));
   CHECK(Has(ReadSource("window_host.cpp"), "VirtualKey::kF11"));
-  CHECK(Has(ReadSource("crackdown_app.h"), "CreateAchievementsOverlay"));
+  CHECK(Has(ReadSource("crackdown_app.h"), "rex::VirtualKey::kF7"));
   for (const char* file : {"frame_counter.cpp", "cheat_menu_key.h", "achievements_overlay.cpp", "crackdown_app.h"}) {
     CHECK(!Has(ReadSource(file), "mnk_mode"));
   }

@@ -9,11 +9,6 @@
 #include "frame_rate.h"
 #include "settings.h"
 
-// mouse_look.cpp links against the window host; no window exists in this test.
-float WindowContentScale(rex::ui::IUISystem&) {
-  return 1.0f;
-}
-
 namespace {
 
 struct Host {

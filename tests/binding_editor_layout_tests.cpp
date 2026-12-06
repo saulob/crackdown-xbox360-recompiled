@@ -140,7 +140,8 @@ void RunLayout(const Layout& layout, const char* language) {
   }
   std::printf("  %s at %.0f%% in %.0fx%.0f: scale %.2f, %d rows, %d overflow(s)\n", language, layout.scale * 100.0f,
               layout.display.x, layout.display.y, measured_scale, g_rows, g_overflows);
-  CHECK(std::abs(measured_scale - layout.scale) < 0.01f);
+  // ImGui rounds the realized font size to whole pixels, so the scale is exact to half a pixel of the 18 point base.
+  CHECK(std::abs(measured_scale - layout.scale) <= 0.5f / trg::Fonts().size + 0.001f);
   CHECK(g_rows > 20);
   CHECK(window_max.x <= layout.display.x + 1.0f);
   CHECK(prompt_width > 0.0f && prompt_width <= layout.display.x);
