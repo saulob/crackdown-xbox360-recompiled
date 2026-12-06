@@ -84,7 +84,8 @@ bool ShouldShowLauncher(const std::filesystem::path& game_dir, bool content_read
 bool ShiftHeldAfterWindowOpened();
 
 // Call before the window is created when the launcher is shown: the window is Windowed, at the launcher's size, on
-// the primary display.
+// the primary display, and moved to its saved placement before it is first shown. Keeps the player's own window
+// settings for the game first.
 void PrepareLauncherWindow();
 
 // Creates the launcher dialog. Add it with IUISystem::AddDialog(std::move(dialog)) on the UI thread: the UI system
@@ -99,5 +100,8 @@ void LauncherFileDropped(const std::filesystem::path& path);
 // Window state notifications from CrackdownApp so the launcher can throttle minimized work and classify resize stalls.
 void NotifyLauncherWindowMinimized(bool minimized);
 void NotifyLauncherWindowResized();
+
+// Saves the launcher window's placement now, for a window closing before its last move has settled.
+void FlushLauncherPlacement();
 
 }  // namespace crackdown

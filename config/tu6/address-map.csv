@@ -171,3 +171,26 @@ data,orb_list_vtable,820A83C8,820AD9D8,,,,,slots 0/1 are the matched position ge
 data,orb_supply_points,82DE2678,82E79AD4,,,,,allocation size 2816 (44 entries of 64 bytes) in both; the position getter indexes it at +64 with stride 64 in both
 data,orb_unset_pan,820722DC,820725DC,,,,,read by the orb pickup constructor and the pause map view's world-to-layout conversion identically in both
 data,orb_pan_factor,8207047C,82070594,,,,,base of the same constant block as orb_unset_pan in the pause map view's world-to-layout conversion
+site,crackdown_hud_fit_vertices,823D1508,82418998,482E8181,4832A089,,,HUD element draw: bl DrawVerticesUP; r5 vertex count; r6 24-byte vertices; both reach the same draw
+site,crackdown_hud_restore_vertices,823D150C,8241899C,38C00000,38C00000,,,instruction after the HUD element draw
+site,crackdown_hud_fit_vertices,823D98E4,8242157C,482DFDA5,483214A5,,,HUD quad-list batch (first pass) before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823D98E8,82421580,807D0268,807D0268,,,instruction after the first quad-list batch draw
+site,crackdown_hud_fit_vertices,823D998C,82421624,482DFCFD,483213FD,,,HUD quad-list batch (second pass) before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823D9990,82421628,807D0EF4,807D0EF4,,,instruction after the second quad-list batch draw
+site,crackdown_hud_fit_vertices,823FD3F4,8244A9A4,482BC295,482F807D,,,HUD icon batch flush inside the loop before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823FD3F8,8244A9A8,3BC00000,3BC00000,,,instruction after the in-loop icon batch draw
+site,crackdown_hud_fit_vertices,823FD430,8244A9E0,482BC259,482F8041,,,HUD icon batch final flush before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823FD434,8244A9E4,807C00DC,807C00DC,,,instruction after the final icon batch draw (also its skip branch target)
+site,crackdown_hud_marker_x,823E213C,82429F9C,D1A1FFF0,D1A1FFF0,,,HUD world-to-frame projection stores x = ndc.x * 1280 + offset from f13
+site,crackdown_hud_marker_y,823E2148,82429FA8,D001FFF4,D001FFF4,,,HUD world-to-frame projection stores y = ndc.y * 720 + offset from f0
+site,crackdown_hud_target_marker,823F2BE4,8243CFCC,D01C0004,D01A0004,,,lock-on reticle stores the camera projection (f0 x; f13 y) as its position; element register r28 became r26
+site,crackdown_xui_frame_ortho,827094C0,827927B0,38800004,38800004,,,XUI viewport ortho after its transpose and before the c4-c7 upload; r5 = r1+144 holds the rows; the viewport is 32 bytes below
+site,crackdown_font_fit_transform,82409998,82458228,482A95D1,482E40D9,,,font begin: bl SetVertexShaderConstantF(r3 device, 3, r5 = font+148 glyph-to-frame transform, 4)
+site,crackdown_font_restore_transform,8240999C,8245822C,817E0090,817E0090,,,instruction after the font transform upload (also the begin early-out target)
+site,crackdown_xui_text_scissor,8240AF04,824597C4,482A6C5D,482E1735,,,XUI text: second bl SetScissorRect(r3 device, r4 = r1+112 RECT from the element transform)
+site,crackdown_xui_video_fit_vertices,82283DB0,822AAA70,484358D9,48497FB1,,,XUI video element: bl DrawVerticesUP(r3 device, 6, r5 count, r6 vertices, r7 stride 20) in frame pixels
+site,crackdown_xur_splash_backdrop,826FC660,827859A8,815D0000,815D0000,,,XUI binary loader: lwz r10,0(r29) with r29 = scene data, before the XUIB checks
+site,crackdown_xui_picture_matrix,,8269A44C,,480A1EB5,,,TU6 only masked vehicle picture: bl SetVertexShaderConstantF(r3 device, 0, r5 = element+64 matrix, 4)
+site,crackdown_xui_figure_fill,8270A0D0,827933C0,814B0008,814B0008,,,XUI solid fill sub_8270A0A8: lwz r10,8(r11) with r11 = fill mesh and r4 = render context, before its DrawPrimitiveUP or DrawIndexedPrimitiveUP
+site,crackdown_xui_figure_fill_restore,8270A160,82793450,38210070,38210070,,,XUI solid fill: addi r1,r1,112 on the exit shared by both draws
+site,crackdown_xui_element_opacity,826E9E24,8277307C,480213ED,48021485,,,XUI element render state: bl XuiRenderSetColorFactor(r3 dc, r4 factor) with r31 = element

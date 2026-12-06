@@ -1,0 +1,1 @@
+crackdown_add_test(splash_backdrop_tests SOURCES splash_backdrop_tests.cpp)

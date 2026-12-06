@@ -84,7 +84,7 @@ inline std::optional<Rect> RecoverDisconnectedPlacement(const WindowPlacement& s
   if (PlacementIsVisible(saved, work_areas)) {
     return saved.normal;
   }
-  const Rect& target = work_areas.front();
+  const Rect& target = work_areas.front();  // the primary display
   const int target_w = target.width();
   const int target_h = target.height();
   if (target_w < kMinPlacementWidth || target_h < kMinPlacementHeight) {
@@ -105,11 +105,10 @@ struct PreShowPlan {
   bool Needed() const { return normal.has_value() || maximized; }
 };
 
+// `work_areas` lists the primary display first, where a placement whose display is gone is recovered.
 inline PreShowPlan PlanPreShow(const WindowPlacement& saved, std::span<const Rect> work_areas) {
   PreShowPlan plan;
-  if (PlacementIsVisible(saved, work_areas)) {
-    plan.normal = saved.normal;
-  }
+  plan.normal = RecoverDisconnectedPlacement(saved, work_areas);
   plan.maximized = saved.maximized;
   return plan;
 }

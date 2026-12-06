@@ -104,12 +104,20 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
       {"Windowed", "Janela"},
       {"Borderless Fullscreen", "Tela cheia sem bordas"},
       {"Window size", "Tamanho da janela"},
-      {"The game window's size in Windowed mode.", "Tamanho da janela do jogo no modo Janela."},
+      {"The game's picture area in Windowed mode, in screen pixels. Only sizes that fit the monitor are listed.",
+       "A \xC3\xA1rea da imagem do jogo no modo Janela, em pixels da tela. S\xC3\xB3 aparecem os tamanhos que cabem "
+       "no monitor."},
+      {"(shrunk to fit the monitor)", "(reduzido para caber no monitor)"},
+      {"Fit to monitor", "Ajustar ao monitor"},
+      {"(custom)", "(personalizado)"},
       {"Monitor", "Monitor"},
       {"The display the game opens on.", "A tela em que o jogo abre."},
       {"Aspect Ratio", "Propor\xC3\xA7\xC3\xA3o"},
-      {"Sets the game's target rendering format and the Window size choices.",
-       "Define o formato de renderiza\xC3\xA7\xC3\xA3o do jogo e as op\xC3\xA7\xC3\xB5""es de tamanho de janela."},
+      {"The shape the game renders. Wider shapes show more of the scene to the sides. Auto follows the monitor in "
+       "Borderless Fullscreen and the window in Windowed mode.",
+       "O formato em que o jogo renderiza. Formatos mais largos mostram mais da cena nas laterais. Autom\xC3\xA1tico "
+       "segue o monitor em Tela cheia sem bordas e a janela no modo Janela."},
+      {"Auto (match display)", "Autom\xC3\xA1tico (igual ao monitor)"},
       {"VSync", "VSync"},
       {"On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.",
        "Ligado evita tearing. Desligado permite, para menor lat\xC3\xAAncia e G-Sync/FreeSync."},

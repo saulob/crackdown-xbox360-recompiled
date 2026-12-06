@@ -14,7 +14,9 @@
 #include "guest_hooks.h"
 #include "guest_image.h"
 #include "guest_layout.h"
+#include "guest_memory.h"
 #include "settings.h"
+#include "splash_backdrop.h"
 
 namespace {
 
@@ -81,6 +83,15 @@ bool IsPreTitleMovie(uint8_t* base, uint32_t name_object) {
 
 void InstallSkipIntro() {
   REXLOG_INFO("Skip intro: {}", crackdown::Settings().skip_intro.Get() ? "on" : "off");
+}
+
+// Codegen hook before the XUI binary loader reads the scene data at r29.
+void crackdown_xur_splash_backdrop(PPCRegister& data) {
+  uint8_t* base = crackdown::guest::Membase();
+  if (base && crackdown::guest::Plausible(data.u32) &&
+      crackdown::BlackenSplashBackdrop(rex::memory::GuestPtr<uint8_t*>(base, data.u32))) {
+    REXLOG_INFO("Startup: the Splash scene white backdrop is drawn black");
+  }
 }
 
 // The engine logo movies: index 0 and 1.

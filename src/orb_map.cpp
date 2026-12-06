@@ -20,9 +20,11 @@
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "native_ui_layers.h"
 #include "orb_map_rules.h"
 #include "setting_access.h"
 #include "settings.h"
+#include "ui_device.h"
 
 namespace crackdown::orb_map {
 namespace {
@@ -93,15 +95,7 @@ constexpr float kIconLayerPanFactor = 0.5f;
 constexpr float kSupplyPointClearance = 7.0f;
 
 // Frontend screens (pause menu, city map, district map, fades, supply point menu...) all derive from one base. A
-// view belongs to the screen on top when it was built, and its dots show only while that screen is still on top, so
-// a menu or fade over it hides them. Screens are only built and torn down around menus and fades, never during play,
-// so the minimap's dots wait out the fades for a moment after each change. A screen built with none left is a load,
-// such as leaving a supply point: the game updates the minimap under the Agency logo that plays then, so the dots
-// wait for the logo and the fade after it.
-constexpr auto kScreenChangeQuiet = std::chrono::milliseconds(1500);
-constexpr auto kLoadQuiet = std::chrono::milliseconds(6000);
-
-constexpr auto kStaleAfter = std::chrono::milliseconds(150);
+// view belongs to the screen on top when it was built, and its dots show only while that screen is still on top.
 
 // The minimap already uses grey, yellow and red for enemies and white for the player, on a blue map: agility orbs
 // keep their own green and hidden orbs take magenta.
@@ -111,6 +105,10 @@ constexpr ImU32 kOutlineColor = IM_COL32(0, 0, 0, 200);
 constexpr float kMinimapDotRadius = 3.0f;  // layout units
 constexpr float kMapDotRadius = 2.0f;
 
+// XUI element: its id string pointer. The map image ids are short; longer ids are not read through.
+constexpr uint32_t kElementId = 4;
+constexpr size_t kMaxMapImageId = 32;
+
 struct Dot {
   float x, y;  // layout units, from `Frame::origin`
   bool hidden;
@@ -119,7 +117,6 @@ struct Dot {
 struct Frame {
   std::vector<Dot> dots;
   float origin_x = 0.0f, origin_y = 0.0f;  // where the dots are measured from: the minimap's centre, or (0, 0)
-  Clock::time_point time;
 };
 
 std::atomic<uint8_t*> g_base{nullptr};  // the guest memory base, for the UI thread
@@ -141,14 +138,16 @@ struct ViewInfo {
 std::vector<uint32_t> g_views;            // live views, oldest first, guarded by g_views_mutex
 std::map<uint32_t, ViewInfo> g_view_info;  // guarded by g_views_mutex
 std::vector<uint32_t> g_screens;          // live screens, oldest first, guarded by g_views_mutex
-std::atomic<Clock::rep> g_minimap_quiet_until{0};  // after a screen change, as Clock ticks
 
-// Hides the minimap's dots for `quiet` from now, unless they are already hidden for longer.
-void QuietMinimap(Clock::duration quiet) {
-  const Clock::rep until = (Clock::now() + quiet).time_since_epoch().count();
-  Clock::rep current = g_minimap_quiet_until.load();
-  while (current < until && !g_minimap_quiet_until.compare_exchange_weak(current, until)) {
-  }
+std::mutex g_native_mutex;
+NativeUiFrame g_native_frame;          // the guest frame being drawn, guarded by g_native_mutex
+NativeMapVisibility g_presented;       // the last presented one, guarded by g_native_mutex
+// The minimap's centre as last measured, for the render thread's HUD batches.
+std::atomic<float> g_minimap_centre_x{211.5f}, g_minimap_centre_y{577.5f};
+
+NativeMapVisibility Presented() {
+  std::lock_guard lock(g_native_mutex);
+  return g_presented;
 }
 
 // The projection override; set and read on the thread that runs the projection.
@@ -261,7 +260,8 @@ void ProjectOrbs(const PPCContext& entry, const PPCContext& after, uint8_t* base
   }
   frame.origin_x = t_centre_x;
   frame.origin_y = t_centre_y;
-  frame.time = Clock::now();
+  g_minimap_centre_x = t_centre_x;
+  g_minimap_centre_y = t_centre_y;
   std::lock_guard lock(g_minimap_mutex);
   g_minimap = std::move(frame);
 }
@@ -354,7 +354,6 @@ Frame MapFrame(uint8_t* base) {
     }
     frame.dots.push_back({mx, my, hidden});
   }
-  frame.time = Clock::now();
   return frame;
 }
 
@@ -367,37 +366,38 @@ class OrbMapOverlay final : public rex::ui::DialogBase {
     if (!base) {
       return true;
     }
-    const AspectRatio aspect = ParseAspectRatio(Settings().aspect_ratio.Get());
-    const LayoutToWindow window = MapLayoutToWindow(io.DisplaySize.x, io.DisplaySize.y, float(CanvasWidth(aspect)),
-                                                     float(kCanvasHeight), SettingBool("present_letterbox"));
+    const LayoutToWindow window = MapLayoutToWindow(io.DisplaySize.x, io.DisplaySize.y, float(ActiveCanvasWidth()),
+                                                     float(kCanvasHeight), SettingBool("present_letterbox"),
+                                                     ActiveUiFit());
     if (window.scale_x <= 0.0f || window.scale_y <= 0.0f) {
       return true;
     }
-    // A minimap not refreshed lately is not being drawn (menus, loading, cutscenes); a screen just changed means a
-    // fade or the logo is over it.
-    const Clock::time_point now = Clock::now();
-    const Clock::time_point quiet_until{Clock::duration(g_minimap_quiet_until.load())};
-    Frame minimap;
-    {
+    // The dots show as much as the native map they belong to did in the last presented frame.
+    const NativeMapVisibility shown = Presented();
+    if (shown.Minimap() > 0.0f && cheats::Available()) {
       std::lock_guard lock(g_minimap_mutex);
-      if (now - g_minimap.time <= kStaleAfter && now > quiet_until && cheats::Available()) {
-        minimap = g_minimap;
-      }
+      DrawDots(window, g_minimap, kMinimapDotRadius, shown.Minimap());
     }
-    DrawDots(window, minimap, kMinimapDotRadius);
-    DrawDots(window, MapFrame(base), kMapDotRadius);
+    if (shown.Map() > 0.0f) {
+      DrawDots(window, MapFrame(base), kMapDotRadius, shown.Map());
+    }
     return true;
   }
 
  private:
-  static void DrawDots(const LayoutToWindow& window, const Frame& frame, float layout_radius) {
+  static ImU32 Faded(ImU32 color, float opacity) {
+    const uint32_t alpha = uint32_t(float((color >> IM_COL32_A_SHIFT) & 0xFF) * opacity + 0.5f);
+    return (color & ~IM_COL32_A_MASK) | (std::min(alpha, 255u) << IM_COL32_A_SHIFT);
+  }
+
+  static void DrawDots(const LayoutToWindow& window, const Frame& frame, float layout_radius, float opacity) {
     const float radius = std::max(1.5f, layout_radius * window.scale_y);
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     for (const Dot& dot : frame.dots) {
       const ImVec2 at(window.left + (frame.origin_x + dot.x) * window.scale_x,
                       window.top + (frame.origin_y + dot.y) * window.scale_y);
-      draw->AddCircleFilled(at, radius + 1.0f, kOutlineColor);
-      draw->AddCircleFilled(at, radius, dot.hidden ? kHiddenColor : kAgilityColor);
+      draw->AddCircleFilled(at, radius + 1.0f, Faded(kOutlineColor, opacity));
+      draw->AddCircleFilled(at, radius, Faded(dot.hidden ? kHiddenColor : kAgilityColor, opacity));
     }
   }
 };
@@ -405,11 +405,46 @@ class OrbMapOverlay final : public rex::ui::DialogBase {
 OrbMapOverlay g_overlay;
 rex::ScopeGuard g_guard;
 
+constexpr int kLoggedVisibilityChanges = 48;
+
+// The overlay's dots appearing and leaving, with the native opacity and the fade cover that decided it.
+void LogVisibilityChange(const char* map, bool was, bool is, float opacity, float cover) {
+  static std::atomic<int> logged{0};
+  if (was != is && logged.fetch_add(1) < kLoggedVisibilityChanges) {
+    REXLOG_INFO("Orb overlay: {} dots {} (native opacity {:.2f}, full-frame cover {:.2f})", map,
+                is ? "shown" : "hidden", opacity, cover);
+  }
+}
+
 }  // namespace
 
 void CreateOverlay(rex::ui::IUISystem& ui) { g_guard = ui.AddDialog(g_overlay); }
 
 void DestroyOverlay() { g_guard = {}; }
+
+void NoteHudBatch(const HudBatchBounds& batch) {
+  const std::optional<float> opacity = MinimapBatchOpacity(batch, g_minimap_centre_x, g_minimap_centre_y);
+  if (opacity) {
+    std::lock_guard lock(g_native_mutex);
+    g_native_frame.MinimapDrawn(*opacity);
+  }
+}
+
+void NoteFullFrameLayer(float opacity) {
+  std::lock_guard lock(g_native_mutex);
+  g_native_frame.FullFrameLayer(opacity);
+}
+
+void NotePresentedFrame() {
+  NativeMapVisibility before, now;
+  {
+    std::lock_guard lock(g_native_mutex);
+    before = g_presented;
+    now = g_presented = g_native_frame.Present();
+  }
+  LogVisibilityChange("minimap", before.Minimap() > 0.0f, now.Minimap() > 0.0f, now.minimap_opacity, now.minimap_cover);
+  LogVisibilityChange("map image", before.Map() > 0.0f, now.Map() > 0.0f, now.map_opacity, now.map_cover);
+}
 
 }  // namespace crackdown::orb_map
 
@@ -460,7 +495,6 @@ void crackdown::hooks::OrbFrontendScreenConstructed(PPCContext& ctx, uint8_t* ba
   const uint32_t screen = ctx.r3.u32;
   original(ctx, base);
   std::lock_guard lock(g_views_mutex);
-  QuietMinimap(g_screens.empty() ? kLoadQuiet : kScreenChangeQuiet);
   g_screens.push_back(screen);
 }
 
@@ -473,7 +507,6 @@ void crackdown::hooks::OrbFrontendScreenDestroyed(PPCContext& ctx, uint8_t* base
     const uint32_t screen = ctx.r3.u32;
     std::lock_guard lock(g_views_mutex);
     g_screens.erase(std::remove(g_screens.begin(), g_screens.end(), screen), g_screens.end());
-    QuietMinimap(kScreenChangeQuiet);
   }
   original(ctx, base);
 }
@@ -525,4 +558,34 @@ void crackdown::hooks::OrbMinimapProjection(PPCContext& ctx, uint8_t* base, Gues
   t_anchor_seen = now;
   t_anchor_shown = shown;
   ProjectOrbs(entry, ctx, base, marker, shown, show_agility, show_hidden, original);
+}
+
+// Codegen hook where XUI sets an element's colour factor before drawing it: r3 = the render context, r4 = the factor
+// (ARGB, its alpha the element's opacity times its parents'), r31 = the element, whose id string pointer is at +4.
+// Hidden elements and those under a transparent parent are never drawn, so never reach it.
+void crackdown_xui_element_opacity(PPCRegister& context, PPCRegister& factor, PPCRegister& element) {
+  using namespace crackdown::orb_map;
+  uint8_t* base = g_base;
+  if (!base || !Plausible(element.u32) ||
+      (!ShowOnMap(crackdown::cheats::Cheat::AgilityOrbsOnMap) && !ShowOnMap(crackdown::cheats::Cheat::HiddenOrbsOnMap))) {
+    return;
+  }
+  const uint32_t id = Load32(base, element.u32 + kElementId);
+  if (!Plausible(id)) {
+    return;
+  }
+  char16_t name[kMaxMapImageId];
+  size_t length = 0;
+  for (; length < kMaxMapImageId; ++length) {
+    const uint32_t at = id + uint32_t(length) * 2;
+    name[length] = char16_t(crackdown::guest::Load8(base, at) << 8 | crackdown::guest::Load8(base, at + 1));
+    if (name[length] == 0) {
+      break;
+    }
+  }
+  if (length < kMaxMapImageId && crackdown::IsMapImageId(std::u16string_view(name, length)) &&
+      crackdown::DrawsOnUiFrame(base, crackdown::XuiContextD3DDevice(base, context.u32))) {
+    std::lock_guard lock(g_native_mutex);
+    g_native_frame.MapImageDrawn(float(factor.u32 >> 24) / 255.0f);
+  }
 }

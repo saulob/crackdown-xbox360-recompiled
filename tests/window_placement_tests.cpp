@@ -183,14 +183,62 @@ void TestPreShowPlan() {
   const PreShowPlan maximized = PlanPreShow(WindowPlacement{kNormal, true}, kAreas);
   CHECK(maximized.normal == kNormal && maximized.maximized);
 
+  // The display it was on is gone: the same size, centred on the primary display, which WorkAreas lists first.
   const Rect gone{3000, 100, 4280, 820};
+  const Rect centred{320, 160, 1600, 880};
   const PreShowPlan recovered = PlanPreShow(WindowPlacement{gone, true}, kAreas);
-  CHECK(!recovered.normal.has_value() && recovered.maximized && recovered.Needed());
-  CHECK(!PlanPreShow(WindowPlacement{gone, false}, kAreas).Needed());
+  CHECK(recovered.normal == centred && recovered.maximized && recovered.Needed());
+  const PreShowPlan recovered_normal = PlanPreShow(WindowPlacement{gone, false}, kAreas);
+  CHECK(recovered_normal.normal == centred && !recovered_normal.maximized);
 
   const std::vector<Rect> two{{-1920, 0, 0, 1040}, kScreen};
   const PreShowPlan left = PlanPreShow(WindowPlacement{{-1700, 100, -420, 820}, false}, two);
   CHECK(left.normal && left.normal->left == -1700);
+
+  const std::vector<Rect> primary_right{kScreen, {-1920, 0, 0, 1040}};
+  const PreShowPlan to_primary = PlanPreShow(WindowPlacement{{-5000, 100, -3720, 820}, false}, primary_right);
+  CHECK(to_primary.normal == centred);
+
+  // Larger than every display: shrunk to the primary work area, title bar on screen.
+  const PreShowPlan huge = PlanPreShow(WindowPlacement{{4000, -500, 8000, 3000}, false}, kAreas);
+  CHECK(huge.normal && huge.normal->width() == kScreen.width() && huge.normal->top >= kScreen.top);
+}
+
+// The saved placement is applied before the first frame and is not written back over by the start.
+void TestSavedPlacementSurvivesStart() {
+  std::printf("saved placement survives the start\n");
+  const WindowPlacement saved{{-1700, 120, -400, 860}, false};
+  const std::vector<Rect> two{{-1920, 0, 0, 1040}, kScreen};
+  const PreShowPlan plan = PlanPreShow(ReadPlacement(Stored(saved)), two);
+  CHECK(plan.normal == saved.normal && !plan.maximized);
+
+  PlacementTracker tracker(ReadPlacement(Stored(saved)));
+  tracker.Observe(Normal(*plan.normal), false, 0.0);
+  CHECK(!tracker.TakeSettled(10.0).has_value() && !tracker.Flush().has_value());
+
+  // Mixed DPI: a rectangle on a 150% display at negative coordinates is kept to the pixel.
+  const std::vector<Rect> mixed{kScreen, {-2880, -200, 0, 1360}};
+  const WindowPlacement scaled{{-2600, 0, -680, 1080}, false};
+  CHECK(PlanPreShow(scaled, mixed).normal == scaled.normal);
+}
+
+// Closing right after a move, before it settled, still saves where the window is.
+void TestImmediateClose() {
+  std::printf("immediate close\n");
+  PlacementTracker tracker(WindowPlacement{kNormal, false});
+  const Rect moved{40, 30, 1320, 750};
+  tracker.Observe(Normal(moved), false, 1.0);
+  CHECK(!tracker.TakeSettled(1.1).has_value());
+  const auto flushed = tracker.Flush();
+  CHECK(flushed && flushed->normal == moved);
+
+  PlacementTracker maximized(WindowPlacement{kNormal, false});
+  maximized.Observe(WindowState{kScreen, true, false}, false, 1.0);
+  const auto closed = maximized.Flush();
+  CHECK(closed && closed->maximized && closed->normal == kNormal);
+
+  const FakeSettings stored = Stored(*closed);
+  CHECK(ReadPlacement(stored) == *closed);
 }
 
 void TestRestoreAfterMaximizedStart() {
@@ -316,6 +364,8 @@ int main() {
   TestLauncherFullscreenIsSessionOnly();
   TestGameSettingsStayApart();
   TestPreShowPlan();
+  TestSavedPlacementSurvivesStart();
+  TestImmediateClose();
   TestRestoreAfterMaximizedStart();
   TestValues();
   TestVisibility();

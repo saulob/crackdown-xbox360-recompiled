@@ -106,7 +106,7 @@ bool WriteFileAtomic(const std::filesystem::path& file, std::string_view text, s
   return true;
 }
 
-bool MigratePlayerSettings(const std::filesystem::path& file, std::string (*migrate)(const std::string&)) {
+bool MigratePlayerSettings(const std::filesystem::path& file, const std::function<std::string(const std::string&)>& migrate) {
   std::error_code ec;
   if (!std::filesystem::is_regular_file(file, ec)) {
     return false;

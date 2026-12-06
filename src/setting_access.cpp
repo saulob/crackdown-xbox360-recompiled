@@ -39,6 +39,7 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"crackdown_launcher_height", "crackdown.launcher_height"},
     {"crackdown_launcher_maximized", "crackdown.launcher_maximized"},
     {"crackdown_launcher_fullscreen", "crackdown.launcher_fullscreen"},
+    {"crackdown_window_size_units", "crackdown.window_size_units"},
     {"crackdown_launcher_handoff", "crackdown.launcher_handoff"},
     {"crackdown_relaunch_attempt", "crackdown.relaunch_attempt"},
     {"crackdown_button_prompts", "crackdown.button_prompts"},

@@ -1,6 +1,8 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -30,6 +32,7 @@
 #include "presentation_setting.h"
 #include "renderer_setting.h"
 #include "settings_file.h"
+#include "window_size.h"
 
 namespace crackdown {
 
@@ -117,9 +120,17 @@ bool IsLiveKey(std::string_view key) {
          key == kLocalPlayerNameKey || key == kPcDrivingSetting || key.starts_with("crackdown_keybind_");
 }
 
+constexpr const char* kPlayerWindowKeys[] = {kFullscreenKey, "window_width", "window_height", "monitor"};
+
+// The player's window settings from before the launcher borrowed the window for itself.
+std::map<std::string, std::string, std::less<>> g_player_window;
+
+std::atomic<int> g_active_canvas_width{1280};
+std::atomic<bool> g_active_original_picture{true};
+
 // A registered binding holding no text is one the player cleared; the launcher keeps it apart from a missing one.
 std::string CapturedText(const std::string& key) {
-  std::string text = SettingText(key);
+  std::string text = PlayerSettingText(key);
   if (text.empty() && IsBindingKey(key) && FindSetting(key)) {
     return kUnboundBinding;
   }
@@ -253,6 +264,7 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {
     ApplyPlayerSettingsFile(path);
     REXLOG_INFO("Player settings: {}", Utf8(path));
+    MigrateWindowSizeSetting(path);
   }
   SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
   SyncSavedCheats();
@@ -271,6 +283,50 @@ void SyncSavedCheats() {
   cheats::SetSavedValue(Cheat::HiddenOrbsOnMap, Settings().cheat_hidden_orbs_on_map.Get());
 }
 
+// Needs the player's monitor setting, so it runs once the file is loaded. Before SDL starts, only Windows reports the
+// display's scaling; elsewhere the factor is 1 and the numbers stay what the window system took them as.
+void MigrateWindowSizeSetting(const std::filesystem::path& path) {
+  const MonitorInfo display = MonitorForSetting(SettingInt("monitor", 0));
+  const double scale = display.width > 0 ? double(ValidDpiScale(display.scale)) : 1.0;
+  const int width = SettingInt("window_width", 0);
+  const int height = SettingInt("window_height", 0);
+  if (!MigratePlayerSettings(path, [scale](const std::string& text) { return MigrateWindowSizeUnits(text, scale); })) {
+    return;
+  }
+  ApplyPlayerSettingsFile(path);
+  REXLOG_INFO("Player settings: Window size is now physical pixels ({}x{} at {}% scaling is {}x{}); the original "
+              "file is kept as a .bak",
+              width, height, int(std::lround(scale * 100.0)), SettingInt("window_width", 0),
+              SettingInt("window_height", 0));
+}
+
+void RememberPlayerWindow() {
+  for (const char* key : kPlayerWindowKeys) {
+    g_player_window[key] = SettingText(key);
+  }
+}
+
+std::string PlayerSettingText(std::string_view key) {
+  const auto found = g_player_window.find(key);
+  return found == g_player_window.end() ? SettingText(key) : found->second;
+}
+
+int ActiveCanvasWidth() {
+  return g_active_canvas_width.load(std::memory_order_relaxed);
+}
+
+std::optional<double> ActiveCameraAspect() {
+  if (g_active_original_picture.load(std::memory_order_relaxed)) {
+    return std::nullopt;
+  }
+  return double(ActiveCanvasWidth()) / kCanvasHeight;
+}
+
+UiFit ActiveUiFit() {
+  const std::optional<double> aspect = ActiveCameraAspect();
+  return aspect ? UiFitFor(*aspect) : UiFit{};
+}
+
 WindowPlacement SavedLauncherPlacement() {
   struct Cvars {
     int GetInt(const char* key, int) const { return std::atoi(SettingText(key).c_str()); }
@@ -283,21 +339,6 @@ bool SavedLauncherFullscreen() {
   return Settings().launcher_fullscreen.Get();
 }
 
-namespace {
-
-constexpr double kGameWindowDisplayShare = 0.9;
-
-std::pair<int, int> FitWindowSize(int width, int height, const MonitorInfo& display) {
-  if (display.work_width <= 0 || display.work_height <= 0 || display.scale <= 0.0f) {
-    return {width, height};
-  }
-  const int max_width = int(display.work_width * kGameWindowDisplayShare / display.scale);
-  const int max_height = int(display.work_height * kGameWindowDisplayShare / display.scale);
-  return {std::min(width, max_width), std::min(height, max_height)};
-}
-
-}  // namespace
-
 void FitWindowToDisplay() {
   const int width = std::atoi(SettingText("window_width").c_str());
   const int height = std::atoi(SettingText("window_height").c_str());
@@ -305,10 +346,11 @@ void FitWindowToDisplay() {
     return;
   }
   const MonitorInfo display = MonitorForSetting(std::atoi(SettingText("monitor").c_str()));
-  if (display.width == 0) {
+  if (display.work_width <= 0 || display.work_height <= 0) {
     return;
   }
-  const auto [fit_width, fit_height] = FitWindowSize(width, height, display);
+  const auto [fit_width, fit_height] =
+      FitClientToWorkArea({width, height}, PhysicalWorkArea(display), WindowFrameSize(display));
   if (fit_width == width && fit_height == height) {
     return;
   }
@@ -359,10 +401,12 @@ void GameSettings::Set(std::string_view key, std::string value) {
 
 bool GameSettings::Save() {
   std::vector<std::pair<std::string, std::string>> changes;
+  bool window_size = false;
   for (const auto& [key, value] : pending_) {
     const auto saved = saved_.find(key);
     if (saved == saved_.end() || saved->second != value) {
       changes.emplace_back(key, value);
+      window_size |= key == "window_width" || key == "window_height";
     }
   }
   if (changes.empty()) {
@@ -378,6 +422,9 @@ bool GameSettings::Save() {
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
   for (const auto& [key, value] : changes) {
     file.Set(key, TomlValue(key, value));
+  }
+  if (window_size) {
+    file.Set(kWindowSizeUnitsKey, TomlValue(kWindowSizeUnitsKey, kPhysicalWindowUnits));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));
@@ -428,7 +475,9 @@ void GameSettings::Apply() const {
     }
     SetSettingText(key, key == "mnk_sensitivity" ? ClampedSensitivity(value) : value);
   }
-  ApplyAspectRatio();
+  const auto fullscreen = pending_.find(kFullscreenKey);
+  ApplyAspectRatio(rex::SettingLayer::kRuntime,
+                   fullscreen == pending_.end() ? std::nullopt : std::optional<bool>(fullscreen->second == "true"));
   ApplyInternalRenderPath();
   ApplyMultisampling();
   SetSettingText("user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
@@ -455,19 +504,37 @@ void ApplyMultisampling(rex::SettingLayer layer) {
               MultisamplingText(mode), HostSampleCount(mode, 2, true), HostSampleCount(mode, 4, true));
 }
 
-// ReXGlue takes the guest video mode from the window cvars while a video_mode cvar holds its default. The window has
-// consumed them already, so clearing them leaves the video_mode cvars in charge.
-void ApplyAspectRatio(rex::SettingLayer layer) {
+// The shipped config pins the video mode, so the window size never sets it and stays the player's.
+void ApplyAspectRatio(rex::SettingLayer layer, std::optional<bool> fullscreen) {
   const AspectRatio aspect = ParseAspectRatio(Settings().aspect_ratio.Get());
-  const std::optional<WindowSize> picture = PinnedVideoMode(aspect);
+  WindowSize shape;
+  if (aspect == AspectRatio::kAuto) {
+    const MonitorInfo display = MonitorForSetting(std::atoi(PlayerSettingText("monitor").c_str()));
+    shape = AutoAspectShape(fullscreen.value_or(PlayerSettingText(kFullscreenKey) == "true"),
+                            {display.width, display.height},
+                            {std::atoi(PlayerSettingText("window_width").c_str()),
+                             std::atoi(PlayerSettingText("window_height").c_str())});
+  }
+  g_active_canvas_width.store(CanvasWidth(aspect, shape), std::memory_order_relaxed);
+  g_active_original_picture.store(IsOriginalPicture(aspect, shape), std::memory_order_relaxed);
+  const UiFit fit = ActiveUiFit();
+  REXLOG_INFO("Display: render aspect {:.4f} ({}x{} canvas); HUD frame {}x{} and XUI frame {}x{} fitted to 16:9 by "
+              "x{:.4f} y{:.4f}{}",
+              double(ActiveCanvasWidth()) / kCanvasHeight, ActiveCanvasWidth(), kCanvasHeight, int(kUiFrameWidth),
+              int(kUiFrameHeight), int(kUiFrameWidth), int(kUiFrameHeight), fit.x, fit.y,
+              fit.Active() ? "" : " (none)");
+  const std::optional<WindowSize> picture = PinnedVideoMode(aspect, shape);
   if (!picture) {
     return;
   }
   SetSettingText("video_mode_width", std::to_string(picture->width), layer);
   SetSettingText("video_mode_height", std::to_string(picture->height), layer);
-  SetSettingText("window_width", "0", layer);
-  SetSettingText("window_height", "0", layer);
-  REXLOG_INFO("Aspect ratio: {} ({}x{})", InfoFor(aspect).key, picture->width, picture->height);
+  if (aspect == AspectRatio::kAuto) {
+    REXLOG_INFO("Aspect ratio: auto, {}x{} display shape ({}x{})", shape.width, shape.height, picture->width,
+                picture->height);
+  } else {
+    REXLOG_INFO("Aspect ratio: {} ({}x{})", InfoFor(aspect).key, picture->width, picture->height);
+  }
 }
 
 void ApplyInternalRenderPath(rex::SettingLayer layer) {
@@ -532,7 +599,7 @@ void ApplyGraphicsAdapter(rex::SettingLayer layer) {
 void GameSettings::MarkWindowCreated() {
   window_created_.clear();
   for (const std::string& key : kWindowKeys) {
-    window_created_[key] = SettingText(key);
+    window_created_[key] = PlayerSettingText(key);
   }
 }
 

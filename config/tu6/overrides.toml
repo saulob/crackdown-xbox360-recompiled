@@ -289,3 +289,145 @@ address = 0x826F5260
 name = "crackdown_main_menu_quit_popup_state"
 registers = ["r11"]
 after_instruction = true
+
+# Fits the HUD and XUI 1280x720 frame to 16:9 proportions inside wider or narrower pictures (src/aspect_render.cpp):
+# HUD vertex batches around each DrawVerticesUP, the two HUD world-to-frame projections, and the XUI viewport ortho.
+[[midasm_hook]]
+address = 0x82418998
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8241899C
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8242157C
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421580
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421624
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421628
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9A4
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9A8
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9E0
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9E4
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82429F9C
+name = "crackdown_hud_marker_x"
+registers = ["f13"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82429FA8
+name = "crackdown_hud_marker_y"
+registers = ["f0"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8243CFCC
+name = "crackdown_hud_target_marker"
+registers = ["f0", "f13"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827927B0
+name = "crackdown_xui_frame_ortho"
+registers = ["r5"]
+after_instruction = false
+
+# DISP-F4B862: the font transform every HUD and XUI string uses, XUI text clipping and XUI video quads.
+
+[[midasm_hook]]
+address = 0x82458228
+name = "crackdown_font_fit_transform"
+registers = ["r3", "r5"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8245822C
+name = "crackdown_font_restore_transform"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x824597C4
+name = "crackdown_xui_text_scissor"
+registers = ["r3", "r4"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822AAA70
+name = "crackdown_xui_video_fit_vertices"
+registers = ["r3", "r5", "r6", "r7"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827859A8
+name = "crackdown_xur_splash_backdrop"
+registers = ["r29"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8269A44C
+name = "crackdown_xui_picture_matrix"
+registers = ["r3", "r5"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827933C0
+name = "crackdown_xui_figure_fill"
+registers = ["r4", "r11"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82793450
+name = "crackdown_xui_figure_fill_restore"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8277307C
+name = "crackdown_xui_element_opacity"
+registers = ["r3", "r4", "r31"]
+after_instruction = false

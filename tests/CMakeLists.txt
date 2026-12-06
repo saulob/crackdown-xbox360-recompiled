@@ -176,6 +176,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp)
     target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
     target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
+    crackdown_add_headless_runtime_test(crackdown_binding_editor_layout_tests binding_editor_layout_tests.cpp)
+    target_sources(crackdown_binding_editor_layout_tests PRIVATE ../src/binding_editor.cpp ../src/launcher_l10n.cpp)
+    target_link_libraries(crackdown_binding_editor_layout_tests PRIVATE trg::launcher)
 
     # The SDK hid sources are compiled in: rex::hid::InputSystem is not exported by rexhid.
     if(CRACKDOWN_SDK_SRC_READY)

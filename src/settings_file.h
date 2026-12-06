@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,7 +29,7 @@ SettingsFileResult CheckPlayerSettings(const std::filesystem::path& file);
 
 // Rewrites the player's file with `migrate(text)` when that changes it, keeping the original as a .bak first. True when
 // the file was rewritten; a missing, oversized, unreadable or unchanged file is left alone.
-bool MigratePlayerSettings(const std::filesystem::path& file, std::string (*migrate)(const std::string&));
+bool MigratePlayerSettings(const std::filesystem::path& file, const std::function<std::string(const std::string&)>& migrate);
 
 // Writes through a temporary file in the same folder and renames it over `file`.
 bool WriteFileAtomic(const std::filesystem::path& file, std::string_view text, std::string* error = nullptr);

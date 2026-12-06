@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "getting_busy.h"
 #include "setting_access.h"
 #include "trg/settings.h"
+#include "ui_fit.h"
 
 #include "window_placement.h"
 
@@ -49,7 +51,7 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(std::string, graphics_adapter, "auto",
               "Graphics card: the index the backend's adapter setting takes; anything else uses the first adapter");
   REX_SETTING(std::string, aspect_ratio, "16:9",
-              "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3 or 5:4");
+              "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3, 5:4, or auto for the display's shape");
   REX_SETTING(std::string, language, "en-US", "Game language as a Local folder name, such as en-US or fr-FR");
   REX_SETTING(std::string, launcher_language, "en", "Launcher UI language: en or pt-BR");
   REX_SETTING(rex::i32, launcher_x, 0, "Launcher window left edge, written by the launcher");
@@ -58,6 +60,9 @@ class CrackdownSettings : public rex::SettingOwner {
   REX_SETTING(rex::i32, launcher_height, 0, "Launcher window restored height, written by the launcher");
   REX_SETTING(bool, launcher_maximized, false, "Launcher window was maximized when closed");
   REX_SETTING(bool, launcher_fullscreen, false, "Launcher was left in its own F11 fullscreen, written by the launcher");
+  REX_SETTING(std::string, window_size_units, "",
+              "Units of ui.window_width and ui.window_height: physical, or empty for the old logical pixels that the "
+              "next start converts");
   REX_SETTING(bool, launcher_handoff, false, "Process was started via a launcher-to-game handoff");
   REX_SETTING(rex::i32, relaunch_attempt, 0, "Bounded relaunch attempt counter to prevent relaunch loops");
   REX_SETTING(std::string, button_prompts, "auto", "Controller button prompts: auto, xbox or playstation",
@@ -104,9 +109,26 @@ void MigrateRendererSetting(const std::filesystem::path& file);
 // Sets gpu.xenos.native_2x_msaa and gpu.xenos.single_sample_surfaces from the launcher's Multisampling choice.
 void ApplyMultisampling(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Sets the guest video mode to the Aspect Ratio's canvas, whatever the window size. 16:9 Original sets none. The video
-// mode is read at start, so a change after the runtime is built applies in the next process.
-void ApplyAspectRatio(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
+// Sets the guest video mode to the Aspect Ratio's canvas, whatever the window size. 16:9 Original sets none. Auto takes
+// the display's shape: the monitor when `fullscreen` (by default the current setting), else the window. The video mode
+// is read when the title starts, so a later change applies in the next process.
+void ApplyAspectRatio(rex::SettingLayer layer = rex::SettingLayer::kRuntime,
+                      std::optional<bool> fullscreen = std::nullopt);
+
+// The canvas width this session renders, and the camera aspect it needs, or nullopt for the game's own 16:9 camera.
+// Both follow the last ApplyAspectRatio.
+int ActiveCanvasWidth();
+std::optional<double> ActiveCameraAspect();
+// The 16:9 fit of the HUD and XUI frame for that canvas; none for 16:9 Original.
+UiFit ActiveUiFit();
+
+// Converts a player file's Window size from logical to physical pixels once; see MigrateWindowSizeUnits.
+void MigrateWindowSizeSetting(const std::filesystem::path& path);
+
+// Keeps the player's fullscreen, window size and monitor settings before the launcher sets its own window's.
+void RememberPlayerWindow();
+// The player's value of a setting, which for the window settings is the one RememberPlayerWindow kept.
+std::string PlayerSettingText(std::string_view key);
 
 // Makes the backend's render target path the host one when Internal render resolution is below 100%. The path is
 // init-only, so call it while the app configures.
@@ -116,7 +138,8 @@ void ApplyInternalRenderPath(rex::SettingLayer layer = rex::SettingLayer::kRunti
 // that is present. The adapter is init-only, so call it while the app configures.
 void ApplyGraphicsAdapter(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Caps the requested window size to the display the `monitor` setting names. Call before the window exists.
+// Shrinks the requested client size, physical pixels, until it and the window frame fit the work area of the display
+// the `monitor` setting names. Call before the window exists.
 void FitWindowToDisplay();
 
 // The launcher window placement loaded from the player file.

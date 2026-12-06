@@ -1,5 +1,6 @@
 #include "binding_editor.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -133,9 +134,11 @@ void BindingEditor::Row(trg::Ui& ui, const KeyboardAction& action, const char* h
   const std::vector<std::string> tokens = BindingTokens(binding);
 
   ImGui::PushID(action.key);
-  const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  const float column = ImGui::GetContentRegionAvail().x;
+  const float right = ImGui::GetCursorScreenPos().x + column;
   const float inner = ImGui::GetStyle().ItemInnerSpacing.x;
   const char* remove = "\xC3\x97";
+  const float remove_width = ButtonWidth(remove);
   bool first = true;
   const auto place = [&](float width) {
     if (!first) {
@@ -151,11 +154,18 @@ void BindingEditor::Row(trg::Ui& ui, const KeyboardAction& action, const char* h
   for (std::size_t i = 0; i < tokens.size(); ++i) {
     ImGui::PushID(static_cast<int>(i));
     const std::string shown = InputText(tokens[i]);
-    place(ButtonWidth(shown.c_str()) + inner + ButtonWidth(remove));
-    if (ImGui::Button(shown.c_str())) {
+    // A binding wider than the whole column cannot wrap; its button is capped and clips the label instead.
+    const float natural = ButtonWidth(shown.c_str());
+    const float width = std::min(natural, std::max(column - inner - remove_width, remove_width));
+    place(width + inner + remove_width);
+    if (ImGui::Button(shown.c_str(), ImVec2(width, 0.0f))) {
       Begin(action, i);
     }
-    ImGui::SetItemTooltip("%s", Tr("Replace"));
+    if (width < natural) {
+      ImGui::SetItemTooltip("%s\n%s", shown.c_str(), Tr("Replace"));
+    } else {
+      ImGui::SetItemTooltip("%s", Tr("Replace"));
+    }
     ImGui::SameLine(0.0f, inner);
     if (ImGui::Button(remove) && RemoveBinding(binding, i)) {
       settings.Set(action.key, binding);

@@ -24,6 +24,7 @@
 #include "keybinds.h"
 #include "launcher.h"
 #include "mouse_look.h"
+#include "platform.h"
 #include "setting_access.h"
 #include "settings.h"
 
@@ -100,20 +101,23 @@ RECT CenterOnCurrentMonitor(HWND hwnd, int width, int height) {
   return {left, top, left + width, top + height};
 }
 
-// The windowed rectangle to restore on leaving fullscreen: always centered on the current monitor, so toggling
-// repeatedly cannot drift off-center. The size is the last captured windowed size, so a resize survives a toggle;
-// with no captured size yet, it is the configured client size converted to outer (frame) size.
+// The windowed rectangle to restore on leaving fullscreen: the one captured on entering it while it is still on a
+// display, else that size centered on the current monitor. With none captured it is the configured client size,
+// which is physical pixels, plus the frame at the window's DPI.
 RECT RestoredWindowedRect(rex::ui::IUISystem& ui, HWND hwnd, const std::optional<RECT>& captured) {
   if (captured) {
+    const crackdown::WindowPlacement placement{{captured->left, captured->top, captured->right, captured->bottom}};
+    if (crackdown::PlacementIsVisible(placement, crackdown::WorkAreas())) {
+      return *captured;
+    }
     return CenterOnCurrentMonitor(hwnd, int(captured->right - captured->left), int(captured->bottom - captured->top));
   }
   const rex::ui::UISettings& settings = ui.GetSettings();
   const rex::VideoMode mode = ui.GetVideoMode();
-  const float scale = WindowContentScale(ui);
   const int width = settings.window_width.Get() > 0 ? settings.window_width.Get() : int(mode.width);
   const int height = settings.window_height.Get() > 0 ? settings.window_height.Get() : int(mode.height);
-  RECT frame{0, 0, int(float(width) * scale), int(float(height) * scale)};
-  AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+  RECT frame{0, 0, width, height};
+  AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd));
   return CenterOnCurrentMonitor(hwnd, int(frame.right - frame.left), int(frame.bottom - frame.top));
 }
 #endif

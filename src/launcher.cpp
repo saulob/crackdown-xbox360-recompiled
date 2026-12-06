@@ -80,6 +80,7 @@
 #include "log_filter.h"
 #include "mouse_look.h"
 #include "platform.h"
+#include "window_size.h"
 #include "presentation_setting.h"
 #include "setting_access.h"
 #include "multisampling.h"
@@ -332,8 +333,8 @@ std::string DisplayUrl(const char* url) {
   return scheme == std::string::npos ? text : text.substr(scheme + 3);
 }
 
-std::vector<trg::Option> RenderResolutionOptions(AspectRatio aspect) {
-  const WindowSize picture = RenderPicture(aspect);
+std::vector<trg::Option> RenderResolutionOptions(AspectRatio aspect, WindowSize auto_shape) {
+  const WindowSize picture = RenderPicture(aspect, auto_shape);
   std::vector<trg::Option> options;
   for (int scale = 1; scale <= 4; ++scale) {
     std::string label = scale == 1 ? "Original" : std::to_string(scale) + "x";
@@ -431,6 +432,19 @@ class LauncherDialog final : public rex::ui::DialogBase {
   void NotifyResized() {
     last_resize_ns_ = NowMonotonicNs();
     pacer_.WakeUp();
+  }
+
+  // The window is closing from its title bar or Alt+F4, before the last move or resize has settled.
+  void FlushPlacementOnClose() {
+    if (done_ || skip_finish_save_ || !startup_) {
+      return;
+    }
+    if (!WindowFullscreen() && !fullscreen_gate_.Pending()) {
+      if (const auto state = QueryWindowState(WindowHandle())) {
+        placement_.Observe(*state, false, ImGui::GetTime());
+      }
+    }
+    SavePlacement(placement_.Flush());
   }
 
   void FileDropped(const std::filesystem::path& path) {
@@ -626,7 +640,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       return;
     }
     play_guard_.Complete();
-    RestoreStartupWindow();
+    PlaceWindowForGame();
     Finish(cb_.play);
   }
 
@@ -807,11 +821,11 @@ class LauncherDialog final : public rex::ui::DialogBase {
       return;
     }
     const WindowPlacement saved = SavedLauncherPlacement();
-    const bool restorable = PlacementIsVisible(saved, WorkAreas());
+    const std::optional<Rect> normal = RecoverDisconnectedPlacement(saved, WorkAreas());
     startup_ = WindowPlacement{state->rect, state->maximized};
-    placement_ = PlacementTracker(restorable ? std::optional<WindowPlacement>(saved) : std::nullopt);
-    if (restorable) {
-      ApplyWindowPlacement(window, saved);
+    placement_ = PlacementTracker(normal ? std::optional<WindowPlacement>(saved) : std::nullopt);
+    if (normal) {
+      ApplyWindowPlacement(window, {*normal, saved.maximized});
     }
   }
 
@@ -848,10 +862,18 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
   }
 
-  // The game keeps the window it was created with, not the launcher's saved placement.
-  void RestoreStartupWindow() {
-    if (startup_ && !WindowFullscreen()) {
-      ApplyWindowPlacement(WindowHandle(), *startup_);
+  // The game window takes the game's own Window size and Monitor, never the launcher's placement. The size it got
+  // becomes the window setting, so ReXGlue's own resize does not undo the fit.
+  void PlaceWindowForGame() {
+    if (WindowFullscreen()) {
+      return;
+    }
+    const std::optional<DpiWindowSize> client =
+        PlaceGameWindow(WindowHandle(), settings_.GetInt("monitor", 0), settings_.GetInt("window_width", 0),
+                        settings_.GetInt("window_height", 0));
+    if (client) {
+      SetSettingText("window_width", std::to_string(client->width));
+      SetSettingText("window_height", std::to_string(client->height));
     }
   }
 
@@ -1246,14 +1268,18 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   void PageDisplay(trg::Ui& ui) {
+    RefreshMonitors();
     ui.Toggle("Display mode",
               "How the game starts. Borderless Fullscreen fills the monitor. F11 switches while playing.", "fullscreen",
               false, "Windowed", "Borderless Fullscreen");
-    ui.Row("Window size", "The game window's size in Windowed mode.");
+    ui.Row("Window size",
+           "The game's picture area in Windowed mode, in screen pixels. Only sizes that fit the monitor are listed.");
     WindowSizeCombo();
     ui.Row("Monitor", "The display the game opens on.");
     MonitorCombo();
-    if (ui.Combo("Aspect Ratio", "Sets the game's target rendering format and the Window size choices.",
+    if (ui.Combo("Aspect Ratio",
+                 "The shape the game renders. Wider shapes show more of the scene to the sides. Auto follows the "
+                 "monitor in Borderless Fullscreen and the window in Windowed mode.",
                  "crackdown_aspect_ratio", "16:9", cached_aspect_options_)) {
       SelectWindowSizeForAspect();
     }
@@ -1292,53 +1318,107 @@ class LauncherDialog final : public rex::ui::DialogBase {
     return ParseAspectRatio(settings_.Get("crackdown_aspect_ratio", "16:9"));
   }
 
-  // Whether a Window size fits the display at its scale, so the game window is not larger than the screen.
+  // Monitors come and go while the launcher is open, and the Display page lists them.
+  void RefreshMonitors() {
+    const double now = ImGui::GetTime();
+    if (now - monitors_listed_at_ < 1.0) {
+      return;
+    }
+    monitors_listed_at_ = now;
+    if (std::vector<MonitorInfo> monitors = ListMonitors(); !monitors.empty()) {
+      monitors_ = std::move(monitors);
+    }
+  }
+
+  // Whether a Window size and the window frame fit the display's work area. Sizes are physical pixels.
   static bool WindowSizeFits(int width, int height, const MonitorInfo* monitor) {
-    return !monitor || (width * monitor->scale < monitor->width && height * monitor->scale < monitor->height);
+    if (!monitor || monitor->work_width <= 0 || monitor->work_height <= 0) {
+      return true;
+    }
+    return ClientFitsWorkArea({width, height}, PhysicalWorkArea(*monitor), WindowFrameSize(*monitor));
+  }
+
+  // The largest Window size of the format's shape that fits the display; for Auto, the whole work area.
+  static std::optional<WindowSize> FitToDisplaySize(AspectRatio aspect, const MonitorInfo* monitor) {
+    if (!monitor || monitor->work_width <= 0 || monitor->work_height <= 0) {
+      return std::nullopt;
+    }
+    const DpiWindowSize work = PhysicalWorkArea(*monitor);
+    const DpiWindowSize frame = WindowFrameSize(*monitor);
+    const AspectRatioInfo& info = InfoFor(aspect);
+    const DpiWindowSize shape = aspect == AspectRatio::kAuto
+                                    ? DpiWindowSize{work.width - frame.width, work.height - frame.height}
+                                    : DpiWindowSize{info.ratio_x * 10000, info.ratio_y * 10000};
+    const DpiWindowSize fit = FitClientToWorkArea(shape, work, frame);
+    if (!ClientFitsWorkArea(fit, work, frame)) {
+      return std::nullopt;
+    }
+    return WindowSize{fit.width & ~1, fit.height & ~1};
+  }
+
+  // The shape Auto takes from the pending settings: the monitor in Borderless Fullscreen, else the Window size.
+  WindowSize PendingAutoShape() const {
+    const MonitorInfo* monitor = SelectedMonitor();
+    return AutoAspectShape(settings_.GetBool(kFullscreenKey, false),
+                           monitor ? WindowSize{monitor->width, monitor->height} : WindowSize{},
+                           {settings_.GetInt("window_width", 0), settings_.GetInt("window_height", 0)});
   }
 
   void SelectWindowSizeForAspect() {
     const MonitorInfo* monitor = SelectedMonitor();
     const WindowSize current{settings_.GetInt("window_width", 0), settings_.GetInt("window_height", 0)};
-    const WindowSize chosen = WindowSizeForAspect(SelectedAspectRatio(), current, [monitor](WindowSize size) {
+    WindowSize chosen = WindowSizeForAspect(SelectedAspectRatio(), current, [monitor](WindowSize size) {
       return WindowSizeFits(size.width, size.height, monitor);
     });
+    if (chosen.width != current.width || chosen.height != current.height) {
+      if (!WindowSizeFits(chosen.width, chosen.height, monitor)) {
+        chosen = FitToDisplaySize(SelectedAspectRatio(), monitor).value_or(chosen);
+      }
+    }
     if (chosen.width != current.width || chosen.height != current.height) {
       settings_.SetInt("window_width", chosen.width);
       settings_.SetInt("window_height", chosen.height);
     }
   }
 
-  // window_width/height are logical pixels; display scaling enlarges them.
+  // window_width/height are the client area in physical pixels, the size the screen shows.
   void WindowSizeCombo() {
     const int width = settings_.GetInt("window_width", 0);
     const int height = settings_.GetInt("window_height", 0);
     const AspectRatio aspect = SelectedAspectRatio();
     const MonitorInfo* monitor = SelectedMonitor();
-    const float scale = monitor ? monitor->scale : 1.0f;
-    auto label = [scale](int w, int h) {
-      if (w <= 0 || h <= 0) {
-        return std::string("Default");
-      }
-      std::string text = Size(w, h);
-      if (scale != 1.0f) {
-        text += "   (" + Size(int(std::lround(w * scale)), int(std::lround(h * scale))) + " on screen)";
-      }
-      return text;
-    };
-    if (ImGui::BeginCombo("##window_size", label(width, height).c_str())) {
+    const bool has_size = width > 0 && height > 0;
+    std::string preview = has_size ? Size(width, height) : std::string(Tr("Default"));
+    if (has_size && !WindowSizeFits(width, height, monitor)) {
+      preview += "   " + std::string(Tr("(shrunk to fit the monitor)"));
+    }
+    if (ImGui::BeginCombo("##window_size", preview.c_str())) {
+      bool listed_current = false;
       for (const AspectWindowSize& size : kWindowSizes) {
-        if (size.aspect != aspect) {
+        if (aspect != AspectRatio::kAuto && size.aspect != aspect) {
           continue;
         }
         const bool current = size.width == width && size.height == height;
+        listed_current |= current;
         if (!current && !WindowSizeFits(size.width, size.height, monitor)) {
           continue;
         }
-        if (ImGui::Selectable(label(size.width, size.height).c_str(), current) && !current) {
+        if (ImGui::Selectable(Size(size.width, size.height).c_str(), current) && !current) {
           settings_.SetInt("window_width", size.width);
           settings_.SetInt("window_height", size.height);
         }
+      }
+      if (const std::optional<WindowSize> fit = FitToDisplaySize(aspect, monitor)) {
+        const bool current = fit->width == width && fit->height == height;
+        listed_current |= current;
+        const std::string text = std::string(Tr("Fit to monitor")) + "   " + Size(fit->width, fit->height);
+        if (ImGui::Selectable(text.c_str(), current) && !current) {
+          settings_.SetInt("window_width", fit->width);
+          settings_.SetInt("window_height", fit->height);
+        }
+      }
+      if (has_size && !listed_current) {
+        ImGui::Selectable((Size(width, height) + "   " + Tr("(custom)")).c_str(), true);
       }
       ImGui::EndCombo();
     }
@@ -1387,9 +1467,13 @@ class LauncherDialog final : public rex::ui::DialogBase {
       }
     }
     const AspectRatio aspect = SelectedAspectRatio();
-    if (!cached_render_res_valid_ || cached_render_res_aspect_ != aspect) {
+    const WindowSize auto_shape = aspect == AspectRatio::kAuto ? PendingAutoShape() : WindowSize{};
+    const int canvas_width = CanvasWidth(aspect, auto_shape);
+    if (!cached_render_res_valid_ || cached_render_res_aspect_ != aspect ||
+        cached_render_res_canvas_width_ != canvas_width) {
       cached_render_res_aspect_ = aspect;
-      cached_render_res_options_ = RenderResolutionOptions(aspect);
+      cached_render_res_canvas_width_ = canvas_width;
+      cached_render_res_options_ = RenderResolutionOptions(aspect, auto_shape);
       cached_render_res_valid_ = true;
     }
     ui.Combo("Render resolution",
@@ -2666,6 +2750,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<trg::Option> cached_aspect_options_;
   std::vector<trg::Option> cached_render_res_options_;
   AspectRatio cached_render_res_aspect_ = AspectRatio::k16x9;
+  int cached_render_res_canvas_width_ = 0;
+  double monitors_listed_at_ = 0.0;
   bool cached_render_res_valid_ = false;
   std::vector<trg::Option> cached_frame_rate_options_;
   std::vector<trg::Option> cached_launcher_languages_;
@@ -2756,15 +2842,19 @@ class LauncherDialog final : public rex::ui::DialogBase {
 
 bool g_skipped_once = false;
 
+// The launcher's layout size at the primary display's scaling, in physical pixels, within its share of the work area.
 std::pair<int, int> LauncherWindowSize() {
   const MonitorInfo primary = MonitorForSetting(1);
-  if (primary.width == 0) {
+  if (primary.work_width <= 0 || primary.work_height <= 0) {
     return kLauncherWindowSize;
   }
-  const DpiWindowSize size = FitWindowToWorkArea(kLauncherWindowSize.first, kLauncherWindowSize.second,
-                                                 primary.work_width, primary.work_height, primary.scale,
-                                                 kLauncherMaxShare);
-  return {size.width, size.height};
+  const DpiWindowSize work = PhysicalWorkArea(primary);
+  const int width = ScaleLogicalToPhysical(kLauncherWindowSize.first, primary.scale);
+  const int height = ScaleLogicalToPhysical(kLauncherWindowSize.second, primary.scale);
+  const DpiWindowSize units = PhysicalToWindowUnits(
+      {std::min(width, int(work.width * kLauncherMaxShare)), std::min(height, int(work.height * kLauncherMaxShare))},
+      primary.pixel_density);
+  return {units.width, units.height};
 }
 
 }  // namespace
@@ -2830,14 +2920,22 @@ bool ShiftHeldAfterWindowOpened() {
 }
 
 void PrepareLauncherWindow() {
-  const auto [width, height] = LauncherWindowSize();
+  RememberPlayerWindow();
+  const WindowPlacement saved = SavedLauncherPlacement();
+  auto [width, height] = LauncherWindowSize();
+#if !defined(_WIN32)
+  // Without a pre-show hook the window is moved once it exists, so it is at least created at the saved size.
+  if (PlacementIsSet(saved)) {
+    width = saved.normal.width();
+    height = saved.normal.height();
+  }
+#endif
   SetSettingText(kFullscreenKey, "false");
   SetSettingText("window_width", std::to_string(width));
   SetSettingText("window_height", std::to_string(height));
   // Monitor 0 lets SDL centre the window on the primary display, whatever the display order.
   SetSettingText("monitor", "0");
   RequestPreShowStartupCloak(true);
-  const WindowPlacement saved = SavedLauncherPlacement();
   InstallPreShowPlacement(PlanPreShow(saved, WorkAreas()), saved);
 }
 
@@ -2862,6 +2960,12 @@ void NotifyLauncherWindowMinimized(bool minimized) {
 void NotifyLauncherWindowResized() {
   if (g_dialog) {
     g_dialog->NotifyResized();
+  }
+}
+
+void FlushLauncherPlacement() {
+  if (g_dialog) {
+    g_dialog->FlushPlacementOnClose();
   }
 }
 

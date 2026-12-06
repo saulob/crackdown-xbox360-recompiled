@@ -5,6 +5,7 @@
 #include "frame_rate.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
+#include "orb_map.h"
 
 namespace {
 
@@ -36,5 +37,6 @@ REX_HOOK_RAW(__imp__VdSwap) {
   }
   if (!t_repeat_present) {
     crackdown::CountGuestFrame();
+    crackdown::orb_map::NotePresentedFrame();
   }
 }

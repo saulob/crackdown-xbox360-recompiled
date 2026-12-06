@@ -4,6 +4,8 @@
 #include <cmath>
 #include <utility>
 
+#include "ui_fit.h"
+
 namespace crackdown::orb_map {
 
 // --- Pause menu map ----------------------------------------------------------------------------------------------
@@ -90,7 +92,7 @@ struct LayoutToWindow {
 };
 
 inline LayoutToWindow MapLayoutToWindow(float window_width, float window_height, float mode_width, float mode_height,
-                                        bool letterbox) {
+                                        bool letterbox, UiFit fit = {}) {
   LayoutToWindow m;
   if (!(mode_width > 0.0f) || !(mode_height > 0.0f)) {
     return m;
@@ -106,6 +108,11 @@ inline LayoutToWindow MapLayoutToWindow(float window_width, float window_height,
   m.top = (window_height - canvas_height * sy) * 0.5f;
   m.scale_x = sx * canvas_width / kLayoutWidth;
   m.scale_y = sy * canvas_height / kLayoutHeight;
+  // The minimap and pause map belong to the fitted 2D layer, so their dots follow the same centred 16:9 box.
+  m.left += kLayoutWidth * 0.5f * (1.0f - fit.x) * m.scale_x;
+  m.top += kLayoutHeight * 0.5f * (1.0f - fit.y) * m.scale_y;
+  m.scale_x *= fit.x;
+  m.scale_y *= fit.y;
   return m;
 }
 

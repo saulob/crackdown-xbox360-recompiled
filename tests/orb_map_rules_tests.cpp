@@ -1,10 +1,16 @@
 #include <cmath>
+#include <filesystem>
 #include <limits>
+#include <string>
 
 #include "check.h"
 #include "orb_map_rules.h"
 
 using namespace crackdown::orb_map;
+using crackdown::FitUiX;
+using crackdown::FitUiY;
+using crackdown::UiFit;
+using crackdown::UiFitFor;
 
 namespace {
 
@@ -92,6 +98,26 @@ void TestLayoutStretchFillsTheWindow() {
   CHECK(Near(m.scale_x, 1920.0f / 1280.0f) && Near(m.scale_y, 1.5f));
 }
 
+void TestDotsFollowTheFittedMap() {
+  // Ultrawide, narrow and 16:9: a dot lands where the fitted 2D layer draws the same layout point, exactly once.
+  for (const double aspect : {1680.0 / 720.0, 2560.0 / 720.0, 960.0 / 720.0, 1280.0 / 720.0}) {
+    const float mode_width = float(aspect * 720.0);
+    const UiFit fit = UiFitFor(aspect);
+    const LayoutToWindow raw = MapLayoutToWindow(1920.0f, 1080.0f, mode_width, 720.0f, true);
+    const LayoutToWindow dots = MapLayoutToWindow(1920.0f, 1080.0f, mode_width, 720.0f, true, fit);
+    for (const float x : {110.0f, 211.5f, 320.0f, 640.0f, 1100.0f}) {
+      CHECK(Near(dots.left + x * dots.scale_x, raw.left + FitUiX(x, fit) * raw.scale_x));
+    }
+    for (const float y : {120.0f, 360.0f, 577.5f}) {
+      CHECK(Near(dots.top + y * dots.scale_y, raw.top + FitUiY(y, fit) * raw.scale_y));
+    }
+    // Square pixels per layout unit: relative positions, rotation and the circular rim are preserved.
+    CHECK(Near(dots.scale_x, dots.scale_y));
+  }
+  const std::string overlay = check::ReadText(std::filesystem::path(CRACKDOWN_SRC_DIR) / "orb_map.cpp");
+  CHECK(overlay.find("ActiveUiFit());") != std::string::npos);
+}
+
 void TestLayoutNeedsAVideoMode() {
   const LayoutToWindow m = MapLayoutToWindow(1920.0f, 1080.0f, 0.0f, 0.0f, true);
   CHECK(m.scale_x == 0.0f && m.scale_y == 0.0f);
@@ -108,6 +134,7 @@ int main() {
   TestLayoutFillsA16By9Window();
   TestLayoutStretchesAcrossAWideCanvas();
   TestLayoutStretchFillsTheWindow();
+  TestDotsFollowTheFittedMap();
   TestLayoutNeedsAVideoMode();
   return check::Finish("orb_map_rules_tests");
 }

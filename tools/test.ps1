@@ -180,12 +180,16 @@ $pureGroupMap = @{
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
     sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15')
     settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
+    native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
+    splash_backdrop_tests            = @('pure', 'graphics', 'display', 'guest')
+    ui_fit_tests                     = @('pure', 'graphics', 'gpu', 'display', 'guest', 'lote6', 'lote7')
     update_tests                     = @('pure', 'updater', 'lote12')
     update_helper_tests              = @('pure', 'updater', 'lote12')
     user_data_tests                  = @('pure', 'content', 'save', 'lote4', 'lote11')
     vehicle_action_step_tests        = @('pure', 'guest', 'timing', 'lote7')
     visibility_grid_guard_tests      = @('pure', 'graphics', 'lote7')
     window_placement_tests           = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
+    window_size_tests                = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10')
     window_title_tests               = @('pure', 'launcher', 'lote9')
     xaudio_barrier_tests             = @('pure', 'audio', 'lote3')
 }
@@ -315,6 +319,9 @@ function Build-TestCatalog {
     $catalog.Add((Test-Step 'Bug Report ImGui frames and present effect compatibility (headless runtime)' `
         -Exe 'crackdown_bug_report_imgui_tests' -Target 'crackdown_bug_report_imgui_tests' -Kind 'runtime' `
         -Groups @('runtime', 'launcher', 'display', 'lote14') -Quiet -Nominal 3))
+    $catalog.Add((Test-Step 'Controls binding rows at 100/150/225% display scaling (headless ImGui)' `
+        -Exe 'crackdown_binding_editor_layout_tests' -Target 'crackdown_binding_editor_layout_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'launcher', 'display', 'input', 'lote8') -Quiet -Nominal 3))
 
     $catalog.Add((Test-Step 'shutdown order tests (SDL window teardown)' -Exe 'crackdown_shutdown_order_tests' `
         -Target 'crackdown_shutdown_order_tests' -Kind 'manual' -Groups @('runtime', 'lote1', 'manual') -Manual `

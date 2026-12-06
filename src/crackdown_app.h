@@ -264,6 +264,10 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::ApplyDetailedLogging();
     ApplyPipelineWorkerLimit();
     crackdown::ApplyMultisampling(rex::SettingLayer::kFile);
+    // Auto needs the monitor's size, which SDL reports only once it has started (always on Linux).
+    if (crackdown::ParseAspectRatio(crackdown::Settings().aspect_ratio.Get()) == crackdown::AspectRatio::kAuto) {
+      crackdown::ApplyAspectRatio(rex::SettingLayer::kFile);
+    }
     crackdown::InstallSessionLogCleanup();
     REXLOG_INFO("Crackdown port {} ({}, {}, ReXGlue SDK {})", CRACKDOWN_PORT_VERSION, crackdown::ArchitectureName(),
                 crackdown::GraphicsBackendName(), REXGLUE_VERSION_STRING);
@@ -328,8 +332,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::InstallCrashDiagnostics(title.GetMembase().GetBase());
     crackdown::InstallGlyphOverlay(title.GetFileSystem(), &GetInput(), GameRoot(), UserRoot(),
                                    crackdown::LanguageFor(crackdown::Settings().language.Get()).key);
-    const crackdown::WindowSize picture =
-        crackdown::RenderPicture(crackdown::ParseAspectRatio(crackdown::Settings().aspect_ratio.Get()));
+    const crackdown::WindowSize picture{crackdown::ActiveCanvasWidth(), crackdown::kCanvasHeight};
     REXLOG_INFO("{}", crackdown::DescribeInternalRenderResolution(
                           picture, std::max(1, crackdown::SettingInt("resolution_scale", 1)),
                           crackdown::SettingInt("internal_render_scale", 100)));
@@ -399,6 +402,9 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
         crackdown::UpdateLauncherFonts(WindowContentScale(GetUI()));
         break;
       case Type::kClosing:
+        if (launcher_open_) {
+          crackdown::FlushLauncherPlacement();
+        }
         crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kWindowClose);
         BeginShutdown();
         break;

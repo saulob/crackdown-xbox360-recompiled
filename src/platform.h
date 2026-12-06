@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
+#include "dpi.h"
 #include "window_placement.h"
+#include "window_size.h"
 
 struct ImGuiIO;
 
@@ -70,12 +72,19 @@ void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info);
 bool ShiftHeld();
 
 struct MonitorInfo {
-  int left = 0, top = 0;                // physical pixels
+  int left = 0, top = 0;                // window system units: pixels, but points on Wayland
   int width = 0, height = 0;
-  int work_width = 0, work_height = 0;  // without the taskbar
+  int work_left = 0, work_top = 0;      // without the taskbar
+  int work_width = 0, work_height = 0;
   float scale = 1.0f;                   // display scaling
+  float pixel_density = 1.0f;           // physical pixels per unit; above 1 only where units are points
   bool primary = false;
 };
+
+// The display's work area in physical pixels, the unit Window size and WindowFrameSize use.
+constexpr DpiWindowSize PhysicalWorkArea(const MonitorInfo& display) {
+  return WindowUnitsToPhysical({display.work_width, display.work_height}, display.pixel_density);
+}
 
 // In the order ReXGlue's `monitor` setting numbers them: the primary display, then the system's order.
 std::vector<MonitorInfo> ListMonitors();
@@ -86,8 +95,16 @@ MonitorInfo MonitorForSetting(int monitor);
 // Logs when the window did not open on the display the monitor setting names.
 void CheckWindowDisplay(void* native_window, int monitor);
 
-// Display work areas in screen pixels.
+// Display work areas in screen pixels, the primary display's first.
 std::vector<Rect> WorkAreas();
+
+// The frame a decorated window adds around its client area on the display: exact on Windows, estimated elsewhere.
+DpiWindowSize WindowFrameSize(const MonitorInfo& display);
+
+// Restores the window and gives it a client area of the size, shrunk to fit and centred in the work area of the
+// display the `monitor` setting names. The size is physical pixels; the result is the client size in the window
+// system's units, the ones ReXGlue's window settings take.
+std::optional<DpiWindowSize> PlaceGameWindow(void* native_handle, int monitor, int client_width, int client_height);
 
 // The native window's state, or nothing when the handle is not a window.
 std::optional<WindowState> QueryWindowState(void* native_handle);

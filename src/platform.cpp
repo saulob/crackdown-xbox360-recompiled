@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -63,6 +64,8 @@ BOOL CALLBACK AddMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
   found.top = info.rcMonitor.top;
   found.width = info.rcMonitor.right - info.rcMonitor.left;
   found.height = info.rcMonitor.bottom - info.rcMonitor.top;
+  found.work_left = info.rcWork.left;
+  found.work_top = info.rcWork.top;
   found.work_width = info.rcWork.right - info.rcWork.left;
   found.work_height = info.rcWork.bottom - info.rcWork.top;
   found.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
@@ -72,16 +75,6 @@ BOOL CALLBACK AddMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
     found.scale = DpiScaleFromDpi(dpi_x);
   }
   reinterpret_cast<std::vector<MonitorInfo>*>(user)->push_back(found);
-  return TRUE;
-}
-
-BOOL CALLBACK AddWorkArea(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
-  MONITORINFO info{};
-  info.cbSize = sizeof(info);
-  if (GetMonitorInfoW(monitor, &info)) {
-    reinterpret_cast<std::vector<Rect>*>(user)->push_back(
-        {info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom});
-  }
   return TRUE;
 }
 
@@ -130,6 +123,14 @@ void ApplyDwmDarkFrame(HWND hwnd) {
 
 static_assert(kHandoffShowCommand == SW_SHOWNORMAL);
 
+// Moving onto a display of another scale makes SDL keep the client size and take only the suggested origin; the
+// second call lands once the window already has the target display's scale.
+void SetWindowRectAcrossDpi(HWND window, const Rect& rect) {
+  for (int pass = 0; pass < 2; ++pass) {
+    SetWindowPos(window, nullptr, rect.left, rect.top, rect.width(), rect.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+}
+
 LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
   const auto* message = reinterpret_cast<const CWPSTRUCT*>(lparam);
   if (code == HC_ACTION && message->message == WM_SHOWWINDOW && message->wParam && message->lParam == 0 &&
@@ -146,8 +147,7 @@ LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
     GetWindowRect(window, &before);
     g_result = PreShowResult{{{before.left, before.top, before.right, before.bottom}, false}, g_saved};
     if (g_plan.normal) {
-      SetWindowPos(window, nullptr, g_plan.normal->left, g_plan.normal->top, g_plan.normal->width(),
-                   g_plan.normal->height(), SWP_NOZORDER | SWP_NOACTIVATE);
+      SetWindowRectAcrossDpi(window, *g_plan.normal);
     }
     if (g_plan.maximized) {
       ShowWindow(window, SW_MAXIMIZE);
@@ -326,18 +326,24 @@ std::vector<MonitorInfo> ListMonitors() {
     MonitorInfo found;
     SDL_Rect bounds{};
     if (SDL_GetDisplayBounds(displays[i], &bounds)) {
-      found.left = bounds.x;
-      found.top = bounds.y;
+      found.left = found.work_left = bounds.x;
+      found.top = found.work_top = bounds.y;
       found.width = found.work_width = bounds.w;
       found.height = found.work_height = bounds.h;
     }
     SDL_Rect usable{};
     if (SDL_GetDisplayUsableBounds(displays[i], &usable) && usable.w > 0 && usable.h > 0) {
+      found.work_left = usable.x;
+      found.work_top = usable.y;
       found.work_width = usable.w;
       found.work_height = usable.h;
     }
     if (const float scale = SDL_GetDisplayContentScale(displays[i]); scale > 0.0f) {
       found.scale = scale;
+    }
+    // Wayland sizes windows and displays in points; the desktop mode's density converts them to pixels.
+    if (const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(displays[i]); mode && mode->pixel_density > 0.0f) {
+      found.pixel_density = mode->pixel_density;
     }
     found.primary = displays[i] == primary;
     monitors.push_back(found);
@@ -384,8 +390,45 @@ bool GraphicalSessionAvailable() {
 
 std::vector<Rect> WorkAreas() {
   std::vector<Rect> areas;
-  EnumDisplayMonitors(nullptr, nullptr, AddWorkArea, reinterpret_cast<LPARAM>(&areas));
+  for (const MonitorInfo& monitor : ListMonitors()) {
+    areas.push_back({monitor.work_left, monitor.work_top, monitor.work_left + monitor.work_width,
+                     monitor.work_top + monitor.work_height});
+  }
   return areas;
+}
+
+DpiWindowSize WindowFrameSize(const MonitorInfo& display) {
+  RECT rect{0, 0, 0, 0};
+  const UINT dpi = UINT(std::lround(double(ValidDpiScale(display.scale)) * kBaseDpi));
+  if (!AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi)) {
+    return {};
+  }
+  return {rect.right - rect.left, rect.bottom - rect.top};
+}
+
+std::optional<DpiWindowSize> PlaceGameWindow(void* native_handle, int monitor, int client_width, int client_height) {
+  const HWND window = static_cast<HWND>(native_handle);
+  const MonitorInfo display = MonitorForSetting(monitor);
+  if (!window || !IsWindow(window) || display.work_width <= 0 || client_width <= 0 || client_height <= 0) {
+    return std::nullopt;
+  }
+  if (IsZoomed(window) || IsIconic(window)) {
+    ShowWindow(window, SW_RESTORE);
+  }
+  const UINT dpi = UINT(std::lround(double(ValidDpiScale(display.scale)) * kBaseDpi));
+  const DWORD style = DWORD(GetWindowLongPtrW(window, GWL_STYLE));
+  const DWORD ex_style = DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE));
+  RECT frame{0, 0, 0, 0};
+  AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, dpi);
+  const DpiWindowSize frame_size{frame.right - frame.left, frame.bottom - frame.top};
+  const DpiWindowSize client = FitClientToWorkArea({client_width, client_height},
+                                                   {display.work_width, display.work_height}, frame_size);
+  const int width = client.width + frame_size.width;
+  const int height = client.height + frame_size.height;
+  const int left = display.work_left + (display.work_width - width) / 2;
+  const int top = std::max(display.work_top, display.work_top + (display.work_height - height) / 2);
+  SetWindowRectAcrossDpi(window, {left, top, left + width, top + height});
+  return client;
 }
 
 std::optional<WindowState> QueryWindowState(void* native_handle) {
@@ -443,11 +486,12 @@ void CompleteLauncherHandoff(void* native_handle) {
 }
 
 void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& saved) {
+  // The startup cloak request may have installed the hook already; the plan still has to reach it.
+  g_plan = plan;
+  g_saved = saved;
   if (g_hook || (!plan.Needed() && !g_pre_show_cloak)) {
     return;
   }
-  g_plan = plan;
-  g_saved = saved;
   g_result.reset();
   g_hook = SetWindowsHookExW(WH_CALLWNDPROC, PreShowProc, nullptr, GetCurrentThreadId());
 }
@@ -859,16 +903,48 @@ void ApplyWindowIcon() {
 
 std::vector<Rect> WorkAreas() {
   std::vector<Rect> areas;
+  std::vector<MonitorInfo> monitors = ListMonitors();
+  std::stable_partition(monitors.begin(), monitors.end(), [](const MonitorInfo& m) { return m.primary; });
+  for (const MonitorInfo& monitor : monitors) {
+    areas.push_back({monitor.work_left, monitor.work_top, monitor.work_left + monitor.work_width,
+                     monitor.work_top + monitor.work_height});
+  }
+  return areas;
+}
+
+// SDL cannot report a decoration size before a window exists; this is a typical title bar.
+DpiWindowSize WindowFrameSize(const MonitorInfo& display) {
+  return {0, int(std::lround(40.0 * double(ValidDpiScale(display.scale))))};
+}
+
+// SDL window units: pixels on X11 and gamescope, points on Wayland, where the target display's pixel density converts
+// (the window's own density is 1 when its buffer is not high density, yet the compositor still scales it).
+std::optional<DpiWindowSize> PlaceGameWindow(void*, int monitor, int client_width, int client_height) {
+  SDL_Window* window = LauncherWindow();
+  if (!window || client_width <= 0 || client_height <= 0) {
+    return std::nullopt;
+  }
   int count = 0;
   SDL_DisplayID* displays = SDL_GetDisplays(&count);
-  for (int i = 0; displays && i < count; ++i) {
-    SDL_Rect usable{};
-    if (SDL_GetDisplayUsableBounds(displays[i], &usable) && usable.w > 0 && usable.h > 0) {
-      areas.push_back({usable.x, usable.y, usable.x + usable.w, usable.y + usable.h});
-    }
+  SDL_DisplayID display = SDL_GetPrimaryDisplay();
+  if (displays && monitor >= 1 && monitor <= count) {
+    display = displays[monitor - 1];
   }
   SDL_free(displays);
-  return areas;
+  SDL_Rect usable{};
+  if (!display || !SDL_GetDisplayUsableBounds(display, &usable) || usable.w <= 0 || usable.h <= 0) {
+    return std::nullopt;
+  }
+  SDL_RestoreWindow(window);
+  SDL_SyncWindow(window);
+  const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
+  const float density = mode && mode->pixel_density > 0.0f ? mode->pixel_density : 1.0f;
+  const DpiWindowSize frame = WindowFrameSize({});
+  const DpiWindowSize client =
+      FitClientToWorkArea(PhysicalToWindowUnits({client_width, client_height}, density), {usable.w, usable.h}, frame);
+  SDL_SetWindowSize(window, client.width, client.height);
+  SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+  return client;
 }
 
 std::optional<WindowState> QueryWindowState(void*) {
