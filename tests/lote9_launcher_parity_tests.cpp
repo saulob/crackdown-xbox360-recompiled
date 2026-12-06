@@ -10,6 +10,7 @@
 #include "check.h"
 #include "build_diagnostics.h"
 #include "hang_report.h"
+#include "language_setting.h"
 #include "launcher_bug_report.h"
 #include "launcher_l10n.h"
 #include "launcher_pages.h"
@@ -66,9 +67,14 @@ void TestLocalizationEnAndPtBr() {
   CHECK(std::string(crackdown::Tr("Current session \xC2\xB7 Launcher + gameplay")) ==
         "Sess\xC3\xA3o atual \xC2\xB7 Launcher + jogo");
   CHECK(std::string(crackdown::Tr("Untranslated sentinel string")) == "Untranslated sentinel string");
+  CHECK(std::string(crackdown::Tr("Korean")) == "Coreano");
+  CHECK(std::string(crackdown::Tr("Chinese (Traditional)")) == "Chin\xC3\xAAs (Tradicional)");
+  CHECK(std::string(crackdown::Tr(crackdown::kLanguageHelp)) != crackdown::kLanguageHelp);
 
   crackdown::SetLauncherLanguage("en");
   CHECK(!crackdown::IsPortugueseBrazilActive());
+  CHECK(std::string(crackdown::Tr("Korean")) == "Korean");
+  CHECK(std::string(crackdown::Tr(crackdown::kLanguageHelp)) == crackdown::kLanguageHelp);
 }
 
 void TestBugReportSanitizationAndDiscovery() {

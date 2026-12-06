@@ -700,6 +700,27 @@ GameFiles CheckGameFiles(const fs::path& game_dir, const GameDescriptor& game) {
   return {GameFiles::kReady, {}};
 }
 
+std::optional<fs::path> FindGameFile(const fs::path& root, std::string_view relative) {
+  return FindFile(root, relative);
+}
+
+std::string MissingLanguageFile(const fs::path& game_dir, std::string_view language, const GameDescriptor& game) {
+  const std::string prefix = "Local/" + std::string(language) + "/";
+  std::error_code ec;
+  bool listed = false;
+  for (const GameDescriptor::File& required : game.required_files) {
+    if (required.path.size() <= prefix.size() || required.path.compare(0, prefix.size(), prefix) != 0) {
+      continue;
+    }
+    listed = true;
+    const std::optional<fs::path> file = FindFile(game_dir, required.path);
+    if (!file || fs::file_size(*file, ec) != required.size || ec) {
+      return required.path;
+    }
+  }
+  return listed ? std::string() : prefix;
+}
+
 InstallResult InstallGame(const fs::path& source, const fs::path& game_dir, const InstallHooks& hooks,
                           const GameDescriptor& game, const FileOps& ops) {
   try {

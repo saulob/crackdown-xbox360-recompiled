@@ -54,6 +54,7 @@
 #include "input_focus.h"
 #include "internal_render_scale.h"
 #include "language_setting.h"
+#include "title_language.h"
 #include "launcher.h"
 #include "launcher_pacing.h"
 #include "launcher_startup.h"
@@ -140,6 +141,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
       switch (launcher_choice_) {
         case LauncherChoice::kPlay:
           game_settings_.Apply();
+          (void)crackdown::SetSettingText("kernel.user_language",
+                                          std::to_string(crackdown::SelectGameLanguage(GameRoot()).xbox_language));
           crackdown::ApplyDetailedLogging();
           game_settings_.ApplyDisplayMode();
           break;
@@ -332,7 +335,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     MountCacheDevice(title.GetFileSystem(), UserRoot());
     crackdown::InstallCrashDiagnostics(title.GetMembase().GetBase());
     crackdown::InstallGlyphOverlay(title.GetFileSystem(), &GetInput(), GameRoot(), UserRoot(),
-                                   crackdown::LanguageFor(crackdown::Settings().language.Get()).key);
+                                   crackdown::ActiveGameLanguage().key);
     const crackdown::WindowSize picture{crackdown::ActiveCanvasWidth(), crackdown::kCanvasHeight};
     REXLOG_INFO("{}", crackdown::DescribeInternalRenderResolution(
                           picture, std::max(1, crackdown::SettingInt("resolution_scale", 1)),
@@ -478,8 +481,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   void ApplyDerivedSettings() {
     constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
     (void)crackdown::SetSettingText("kernel.user_language",
-                                    std::to_string(crackdown::LanguageFor(crackdown::Settings().language.Get()).xbox_language),
-                                    kLayer);
+                                    std::to_string(crackdown::SelectGameLanguage(GameRoot()).xbox_language), kLayer);
     crackdown::ApplyAspectRatio(kLayer);
     crackdown::ApplyInternalRenderPath(kLayer);
     crackdown::ApplyMultisampling(kLayer);

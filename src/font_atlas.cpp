@@ -690,6 +690,42 @@ bool GlyphRectsFit(const FontMetrics& metrics, uint32_t width, uint32_t height) 
   });
 }
 
+std::string ButtonGlyphConflict(const FontMetrics& metrics) {
+  const size_t count = size_t(kLastButtonChar - kFirstButtonChar) + 1;
+  std::vector<uint16_t> records;
+  for (char16_t c = kFirstButtonChar; c <= kLastButtonChar; ++c) {
+    if (c > metrics.max_char || metrics.map[c] == 0) {
+      return "a button character has no glyph";
+    }
+    records.push_back(metrics.map[c]);
+  }
+  std::vector<uint16_t> sorted = records;
+  std::sort(sorted.begin(), sorted.end());
+  if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end() || sorted.size() != count) {
+    return "two button characters share a glyph";
+  }
+  const auto is_button = [&](size_t record) { return std::binary_search(sorted.begin(), sorted.end(), record); };
+  for (size_t c = 0; c < metrics.map.size(); ++c) {
+    const bool button_char = c >= kFirstButtonChar && c <= kLastButtonChar;
+    if (!button_char && is_button(metrics.map[c])) {
+      return "a text character uses a button glyph";
+    }
+  }
+  for (size_t i = 0; i < metrics.glyphs.size(); ++i) {
+    const GlyphRecord& glyph = metrics.glyphs[i];
+    if (is_button(i) || glyph.x1 <= glyph.x0 || glyph.y1 <= glyph.y0) {
+      continue;
+    }
+    for (const uint16_t record : records) {
+      const GlyphRecord& button = metrics.glyphs[record];
+      if (glyph.x0 < button.x1 && button.x0 < glyph.x1 && glyph.y0 < button.y1 && button.y0 < glyph.y1) {
+        return "a text glyph shares atlas pixels with a button glyph";
+      }
+    }
+  }
+  return {};
+}
+
 // ---- Blocks ----
 
 void DecodeBlock(BlockFormat format, const uint8_t* block, uint8_t rgba[64]) {

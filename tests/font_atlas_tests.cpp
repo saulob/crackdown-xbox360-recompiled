@@ -3,6 +3,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "check.h"
@@ -515,6 +518,96 @@ void TestPasteFit() {
   CHECK(dst.rgba == before.rgba);
 }
 
+// 40 distinct button records in a row, one text glyph below them, record 0 the empty box.
+FontMetrics ButtonFont() {
+  FontMetrics metrics;
+  metrics.max_char = kLastButtonChar;
+  metrics.map.assign(size_t(kLastButtonChar) + 1, 0);
+  metrics.glyphs.resize(1);
+  for (uint32_t n = 0; n < 40; ++n) {
+    GlyphRecord glyph;
+    glyph.x0 = uint16_t(10 + 30 * n);
+    glyph.y0 = 30;
+    glyph.x1 = uint16_t(glyph.x0 + 28);
+    glyph.y1 = 58;
+    metrics.glyphs.push_back(glyph);
+    metrics.map[kFirstButtonChar + n] = uint16_t(metrics.glyphs.size() - 1);
+  }
+  GlyphRecord text;
+  text.x0 = 10;
+  text.y0 = 100;
+  text.x1 = 30;
+  text.y1 = 128;
+  metrics.glyphs.push_back(text);
+  metrics.map['A'] = uint16_t(metrics.glyphs.size() - 1);
+  return metrics;
+}
+
+void TestButtonGlyphConflict() {
+  CHECK(ButtonGlyphConflict(ButtonFont()).empty());
+
+  FontMetrics missing = ButtonFont();
+  missing.map[kFirstButtonChar + 5] = 0;
+  CHECK(!ButtonGlyphConflict(missing).empty());
+
+  FontMetrics short_map = ButtonFont();
+  short_map.max_char = kFirstButtonChar + 10;
+  short_map.map.resize(size_t(short_map.max_char) + 1);
+  CHECK(!ButtonGlyphConflict(short_map).empty());
+
+  FontMetrics duplicate = ButtonFont();
+  duplicate.map[kFirstButtonChar + 6] = duplicate.map[kFirstButtonChar + 5];
+  CHECK(!ButtonGlyphConflict(duplicate).empty());
+
+  FontMetrics shared = ButtonFont();
+  shared.map['B'] = shared.map[kFirstButtonChar + 2];
+  CHECK(!ButtonGlyphConflict(shared).empty());
+
+  FontMetrics overlapping = ButtonFont();
+  overlapping.glyphs[overlapping.map['A']].y0 = 40;
+  overlapping.glyphs[overlapping.map['A']].y1 = 70;
+  overlapping.glyphs[overlapping.map['A']].x0 = 35;
+  overlapping.glyphs[overlapping.map['A']].x1 = 50;
+  CHECK(!ButtonGlyphConflict(overlapping).empty());
+
+  FontMetrics touching = ButtonFont();
+  touching.glyphs[touching.map['A']].y0 = 58;
+  touching.glyphs[touching.map['A']].y1 = 80;
+  touching.glyphs[touching.map['A']].x0 = 10;
+  touching.glyphs[touching.map['A']].x1 = 38;
+  CHECK(ButtonGlyphConflict(touching).empty());
+
+  FontMetrics empty_rect = ButtonFont();
+  empty_rect.glyphs[empty_rect.map['A']] = GlyphRecord{40, 40, 40, 40, 0, 0, 10, 0};
+  CHECK(ButtonGlyphConflict(empty_rect).empty());
+}
+
+// The installed game's fonts, when the data is next to the sources: every shipped locale font must pass, so the
+// overlay never draws over native Latin, Japanese, Korean or Chinese glyphs.
+void TestShippedFontsAreSafeForButtonGlyphs() {
+  const std::filesystem::path local = std::filesystem::path(CRACKDOWN_SRC_DIR) / ".." / "game" / "assets" / "Local";
+  std::error_code ec;
+  if (!std::filesystem::is_directory(local, ec)) {
+    std::puts("font_atlas_tests: shipped fonts skipped (no game data in the working tree)");
+    return;
+  }
+  uint32_t checked = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(local, ec)) {
+    const std::filesystem::path abc = entry.path() / "Crackdown_Font.abc";
+    if (!std::filesystem::is_regular_file(abc, ec)) {
+      continue;
+    }
+    const std::string text = check::ReadText(abc);
+    const auto metrics = ParseAbc(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    CHECK(metrics.has_value());
+    if (metrics) {
+      CHECK(ButtonGlyphConflict(*metrics).empty());
+      ++checked;
+    }
+  }
+  CHECK(checked > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -532,5 +625,7 @@ int main() {
   TestDownsample();
   TestUpscale();
   TestPasteFit();
+  TestButtonGlyphConflict();
+  TestShippedFontsAreSafeForButtonGlyphs();
   return check::Finish("font_atlas_tests");
 }

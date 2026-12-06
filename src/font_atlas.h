@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 // Building a sharper font atlas: Crackdown_Font.abc metrics, DDS read/write with a BC3 encoder, and resampling.
@@ -73,6 +74,10 @@ inline Rect GlyphRect(const GlyphRecord& glyph) { return {glyph.x0, glyph.y0, gl
 
 // Whether every glyph rect lies inside a width x height atlas.
 bool GlyphRectsFit(const FontMetrics& metrics, uint32_t width, uint32_t height);
+
+// Why replacing the 40 button glyphs would damage text, or an empty string when it is safe: each button char needs a
+// record of its own that no other char uses, and no other glyph may draw inside a button's atlas rect.
+std::string ButtonGlyphConflict(const FontMetrics& metrics);
 
 // ---- Block compression ----
 

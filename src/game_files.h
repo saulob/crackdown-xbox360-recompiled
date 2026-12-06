@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -42,6 +44,15 @@ struct GameFiles {
 // The one readiness check: the launcher, the install verification and the clean-start decision all use it.
 // File names are matched case-insensitively. Cheap enough to run at every start.
 GameFiles CheckGameFiles(const std::filesystem::path& game_dir, const GameDescriptor& game = CrackdownGame());
+
+// The file `relative` (forward slashes) under `root`, each component matched ignoring case so that case-sensitive file
+// systems find the disc's names. Nothing when it is absent.
+std::optional<std::filesystem::path> FindGameFile(const std::filesystem::path& root, std::string_view relative);
+
+// The first file `game` lists under Local/<language>/ that `game_dir` lacks or holds with another size, as its
+// manifest path; empty when the language's text, subtitles, interface and font are all there.
+std::string MissingLanguageFile(const std::filesystem::path& game_dir, std::string_view language,
+                                const GameDescriptor& game = CrackdownGame());
 
 enum class InstallStatus {
   kOk,

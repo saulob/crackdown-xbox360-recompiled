@@ -163,8 +163,13 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Idioma usado pela interface do launcher. As altera\xC3\xA7\xC3\xB5""es s\xC3\xA3o aplicadas na hora."},
       {"Game language", "Idioma do jogo"},
       {"Language", "Idioma"},
-      {"The language of the game's text, from the localized files in your game data. Applied when the game starts.",
-       "Idioma dos textos do jogo a partir dos arquivos localizados do disco. Aplicado ao iniciar o jogo."},
+      {"The language of the game's text, from the localized files in your game data. Korean and Chinese (Traditional) "
+       "have no recorded dialogue of their own and keep the English voices. Applied when the game starts.",
+       "Idioma dos textos do jogo a partir dos arquivos localizados do disco. Coreano e chin\xC3\xAAs (tradicional) "
+       "n\xC3\xA3o t\xC3\xAAm di\xC3\xA1logos gravados pr\xC3\xB3prios e mant\xC3\xAAm as vozes em ingl\xC3\xAAs. "
+       "Aplicado ao iniciar o jogo."},
+      {"Korean", "Coreano"},
+      {"Chinese (Traditional)", "Chin\xC3\xAAs (Tradicional)"},
       {"Skip intro", "Pular introdu\xC3\xA7\xC3\xA3o"},
       {"Start directly at the title screen", "Iniciar diretamente na tela inicial"},
       {"Free Aim", "Mira Livre"},

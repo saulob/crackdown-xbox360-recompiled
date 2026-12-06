@@ -23,6 +23,7 @@
 #include "button_glyph_plan.h"
 #include "font_atlas.h"
 #include "font_rerender.h"
+#include "game_files.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "setting_access.h"
@@ -239,6 +240,10 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
     REXLOG_WARN("Button glyphs: the game's font could not be read");
     return std::nullopt;
   }
+  if (const std::string conflict = fa::ButtonGlyphConflict(*metrics); !conflict.empty()) {
+    REXLOG_WARN("Button glyphs: original glyphs kept for this language ({})", conflict);
+    return std::nullopt;
+  }
   fa::Image image = fa::Upscale(*atlas, kAtlasScale);
   if (image.width == 0 || !fa::ScaleGlyphRects(*metrics, kAtlasScale)) {
     return std::nullopt;
@@ -304,10 +309,14 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
 void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, rex::hid::IInputSystem* input,
                                     const std::filesystem::path& game_root,
                                     const std::filesystem::path& user_data_root, std::string_view language_key) {
-  const std::filesystem::path source = game_root / "Local" / std::string(language_key);
+  const std::string language_folder = "Local/" + std::string(language_key) + "/";
+  const auto abc_path = crackdown::FindGameFile(game_root, language_folder + std::string(kFontFiles[0]));
+  const auto dds_path = crackdown::FindGameFile(game_root, language_folder + std::string(kFontFiles[1]));
+  const std::filesystem::path source =
+      abc_path ? abc_path->parent_path() : game_root / "Local" / std::string(language_key);
   const std::filesystem::path sheet_folder = rex::platform::GetExecutableFolder() / "glyphs";
-  const auto abc = ReadFile(source / kFontFiles[0]);
-  const auto dds = ReadFile(source / kFontFiles[1]);
+  const auto abc = abc_path ? ReadFile(*abc_path) : std::nullopt;
+  const auto dds = dds_path ? ReadFile(*dds_path) : std::nullopt;
   const auto manifest = ReadFile(sheet_folder / "button_glyphs.toml");
   const auto sheet_dds = ReadFile(sheet_folder / "button_glyphs.dds");
   const auto font_path = fa::FindArialCompatibleFont();

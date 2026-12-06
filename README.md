@@ -51,7 +51,7 @@ Crackdown Recompiled is a native PC recompilation of Crackdown for Xbox 360, wit
   stairs and slopes, fewer characters stuck in walls, rockets and grenade rounds explode on impact again, and the
   explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Xbox 360 vector math**: multiply-adds and dot products round once, as on the console.
-- **Language selector** with ten launcher choices: English, French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian and Japanese.
+- **Language selector** with twelve choices from your own game files: English, French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian, Japanese, Korean and Chinese (Traditional). Korean and Chinese (Traditional) are text-only: they use the game's own Korean and Chinese text, subtitles, menus and fonts with the English voices, as the original game does.
 - **Skip intro**: starts directly at the title screen.
 - **Frame rate and render resolution in the window title**, and an **FPS counter** in the corner (toggled with **F2**).
 - **Full launcher** with an installer for your disc image or extracted files, and display, graphics and gameplay options. Author and project links open in the browser.
@@ -140,7 +140,11 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x
 
 ### Gameplay
-- **Language**: the game's text and interface language. Choose English (the default), French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian or Japanese. The available resources come from your own game files, and the language is applied when the game starts.
+- **Language**: the game's text and interface language. Choose English (the default), French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian, Japanese, Korean or Chinese (Traditional). The resources come from your own game files, and the language is applied when the game starts. If the game folder lacks the files of the chosen language, the game starts in English and the session log says why.
+  - **Text and voices**: the text, subtitles, menus and font follow the chosen language. Ten languages also have recorded dialogue of their own (English, French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian and Japanese). The disc has no Korean or Chinese dialogue, so those two keep the English voices, which is the original game's behavior.
+  - **Button prompts**: the modern Xbox, PlayStation and keyboard prompts are only drawn into a language's font after a check that they cannot overwrite its text. If a font fails the check, the original prompts are kept for that language.
+  - **Slovak**: the disc has a Slovak folder, but its files are copies of the Czech ones, so Slovak is not offered.
+  - Korean and Chinese (Traditional) are new and still waiting for in-game confirmation.
 - **Skip intro**: starts directly at the title screen, without the startup videos. Off by default.
 - **Frame rate**: 30 (Original), 60 (Recommended), 90, 120, 144, 165, 240 or Unlimited
 - **Frame rate in title**: shows the frame rate in the window title, for example `Crackdown Recompiled | FPS: 60.00`. On by default.
