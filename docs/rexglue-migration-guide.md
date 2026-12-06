@@ -1,6 +1,8 @@
 # ReXGlue SDK Migration Guide (`v0.10.0` -> `v0.12.0`)
 
 Reusable pilot migration procedure for Xbox 360 recompilation projects migrating from ReXGlue SDK `v0.10.0` to `v0.12.0`.
+The active baseline is now `v0.13.0`; see `docs/rexglue-v0.13-migration-ledger.md` for that migration and its rollback to
+`v0.12.0`.
 
 ## 1. Selected Upstream Baseline
 

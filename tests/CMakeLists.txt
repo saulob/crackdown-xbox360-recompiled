@@ -73,6 +73,12 @@ function(crackdown_use_pinned_sdk_source target)
     # Patches 0158-0163 change public headers, so the patched include comes before the stock installed one.
     target_include_directories(${target} SYSTEM BEFORE PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
     target_include_directories(${target} SYSTEM PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/src" "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/tomlplusplus/include")
+    # rex::sdk sets this for the targets that link it; a pure test that reaches mapped_ptr.h through a private header
+    # needs it too. Only arm64 hosts with pages above 4 KiB turn it on.
+    get_target_property(_crackdown_links ${target} LINK_LIBRARIES)
+    if(NOT "rex::sdk" IN_LIST _crackdown_links)
+        target_compile_definitions(${target} PRIVATE REX_PHYSICAL_OFFSET_IN_CODE=0)
+    endif()
     target_compile_definitions(${target} PRIVATE
         CRACKDOWN_PATCH_DIR="${CRACKDOWN_PATCH_DIR}"
         CRACKDOWN_SDK_SRC_DIR="${CRACKDOWN_SDK_SRC_DIR}"
@@ -89,7 +95,7 @@ endforeach()
 option(CRACKDOWN_BUILD_RUNTIME_TESTS "Build headless runtime-linked test targets" OFF)
 if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     list(APPEND CMAKE_PREFIX_PATH "${CRACKDOWN_SDK_DIR}")
-    find_package(rexglue 0.12.0 EXACT REQUIRED)
+    find_package(rexglue ${CRACKDOWN_SDK_VERSION} EXACT REQUIRED)
     add_custom_target(crackdown_runtime_tests)
     function(crackdown_add_headless_runtime_test name source)
         add_executable(${name} "${source}")

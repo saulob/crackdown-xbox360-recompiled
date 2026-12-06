@@ -1,0 +1,414 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 4bfeb85a..c5657549 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -158,7 +158,9 @@ bool CommandProcessor::Initialize() {
+ 
+ void CommandProcessor::Shutdown() {
+   worker_running_ = false;
+-  write_ptr_index_event_->Set();
++  if (write_ptr_index_event_) {
++    write_ptr_index_event_->Set();
++  }
+   worker_thread_ = ScopeGuard();
+ }
+ 
+diff --git a/src/gpu/xenos/device_loss.h b/src/gpu/xenos/device_loss.h
+new file mode 100644
+index 00000000..32660b2c
+--- /dev/null
++++ b/src/gpu/xenos/device_loss.h
+@@ -0,0 +1,367 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <functional>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace rex::gpu {
++
++enum class GpuBackend : uint32_t {
++  kUnknown = 0,
++  kD3D12 = 1,
++  kVulkan = 2,
++};
++
++enum class GpuFaultOperation : uint32_t {
++  kCommandListClose = 0,
++  kCommandAllocatorReset,
++  kCommandListReset,
++  kQueueSubmit,
++  kQueueBindSparse,
++  kFenceSignal,
++  kFenceWait,
++  kResourceCreate,
++  kSwapchainPresent,
++  kSwapchainAcquire,
++  kSwapchainResize,
++  kPipelineCreate,
++  kDescriptorAlloc,
++  kDeviceWaitIdle,
++  kOther,
++  kCount,
++};
++
++enum class GpuErrorSeverity : uint32_t {
++  kOk = 0,
++  kRecoverable,
++  kOutOfDeviceMemory,
++  kOutOfHostMemory,
++  kFatalDeviceLost,
++};
++
++enum class GpuDeviceLossPhase : uint32_t {
++  kHealthy = 0,
++  kDetected,
++  kDiagnosticsCaptured,
++  kShutdownRequested,
++};
++
++namespace gpu_codes {
++inline constexpr int32_t kHrOk = 0;
++inline constexpr int32_t kHrFalse = 1;
++inline constexpr int32_t kHrInvalidArg = static_cast<int32_t>(0x80070057u);
++inline constexpr int32_t kHrOutOfMemory = static_cast<int32_t>(0x8007000Eu);
++inline constexpr int32_t kDxgiErrorInvalidCall = static_cast<int32_t>(0x887A0001u);
++inline constexpr int32_t kDxgiErrorDeviceRemoved = static_cast<int32_t>(0x887A0005u);
++inline constexpr int32_t kDxgiErrorDeviceHung = static_cast<int32_t>(0x887A0006u);
++inline constexpr int32_t kDxgiErrorDeviceReset = static_cast<int32_t>(0x887A0007u);
++inline constexpr int32_t kDxgiErrorWasStillDrawing = static_cast<int32_t>(0x887A000Au);
++inline constexpr int32_t kDxgiErrorDriverInternalError = static_cast<int32_t>(0x887A0020u);
++
++inline constexpr int32_t kVkSuccess = 0;
++inline constexpr int32_t kVkNotReady = 1;
++inline constexpr int32_t kVkTimeout = 2;
++inline constexpr int32_t kVkSuboptimalKhr = 1000001003;
++inline constexpr int32_t kVkErrorOutOfHostMemory = -1;
++inline constexpr int32_t kVkErrorOutOfDeviceMemory = -2;
++inline constexpr int32_t kVkErrorDeviceLost = -4;
++inline constexpr int32_t kVkErrorSurfaceLostKhr = -1000000000;
++inline constexpr int32_t kVkErrorOutOfDateKhr = -1000001004;
++}  // namespace gpu_codes
++
++inline const char* GpuBackendName(GpuBackend backend) noexcept {
++  switch (backend) {
++    case GpuBackend::kD3D12:
++      return "D3D12";
++    case GpuBackend::kVulkan:
++      return "Vulkan";
++    default:
++      return "Unknown";
++  }
++}
++
++inline const char* GpuFaultOperationName(GpuFaultOperation op) noexcept {
++  switch (op) {
++    case GpuFaultOperation::kCommandListClose:
++      return "CommandListClose";
++    case GpuFaultOperation::kCommandAllocatorReset:
++      return "CommandAllocatorReset";
++    case GpuFaultOperation::kCommandListReset:
++      return "CommandListReset";
++    case GpuFaultOperation::kQueueSubmit:
++      return "QueueSubmit";
++    case GpuFaultOperation::kQueueBindSparse:
++      return "QueueBindSparse";
++    case GpuFaultOperation::kFenceSignal:
++      return "FenceSignal";
++    case GpuFaultOperation::kFenceWait:
++      return "FenceWait";
++    case GpuFaultOperation::kResourceCreate:
++      return "ResourceCreate";
++    case GpuFaultOperation::kSwapchainPresent:
++      return "SwapchainPresent";
++    case GpuFaultOperation::kSwapchainAcquire:
++      return "SwapchainAcquire";
++    case GpuFaultOperation::kSwapchainResize:
++      return "SwapchainResize";
++    case GpuFaultOperation::kPipelineCreate:
++      return "PipelineCreate";
++    case GpuFaultOperation::kDescriptorAlloc:
++      return "DescriptorAlloc";
++    case GpuFaultOperation::kDeviceWaitIdle:
++      return "DeviceWaitIdle";
++    default:
++      return "Other";
++  }
++}
++
++inline bool IsD3D12DeviceRemovedCode(int32_t hr) noexcept {
++  return hr == gpu_codes::kDxgiErrorDeviceRemoved || hr == gpu_codes::kDxgiErrorDeviceHung ||
++         hr == gpu_codes::kDxgiErrorDeviceReset ||
++         hr == gpu_codes::kDxgiErrorDriverInternalError;
++}
++
++inline GpuErrorSeverity ClassifyD3D12Error(GpuFaultOperation op, int32_t hr,
++                                           int32_t device_removed_reason) noexcept {
++  if (device_removed_reason < 0 || IsD3D12DeviceRemovedCode(hr)) {
++    return GpuErrorSeverity::kFatalDeviceLost;
++  }
++  if (hr >= 0) {
++    return GpuErrorSeverity::kOk;
++  }
++  if (hr == gpu_codes::kHrOutOfMemory) {
++    return GpuErrorSeverity::kOutOfDeviceMemory;
++  }
++  if (hr == gpu_codes::kDxgiErrorWasStillDrawing) {
++    return GpuErrorSeverity::kRecoverable;
++  }
++  // Queue/fence/command-list failures with a healthy device are still fatal if a fence signal or
++  // command list close cannot progress without corrupting submission ordering.
++  if (op == GpuFaultOperation::kFenceSignal && hr == gpu_codes::kDxgiErrorInvalidCall) {
++    return GpuErrorSeverity::kFatalDeviceLost;
++  }
++  return GpuErrorSeverity::kRecoverable;
++}
++
++inline GpuErrorSeverity ClassifyVulkanError(GpuFaultOperation op, int32_t vk_result) noexcept {
++  (void)op;
++  if (vk_result == gpu_codes::kVkSuccess || vk_result == gpu_codes::kVkSuboptimalKhr ||
++      vk_result == gpu_codes::kVkNotReady || vk_result == gpu_codes::kVkTimeout) {
++    return GpuErrorSeverity::kOk;
++  }
++  if (vk_result == gpu_codes::kVkErrorDeviceLost) {
++    return GpuErrorSeverity::kFatalDeviceLost;
++  }
++  if (vk_result == gpu_codes::kVkErrorOutOfDeviceMemory) {
++    return GpuErrorSeverity::kOutOfDeviceMemory;
++  }
++  if (vk_result == gpu_codes::kVkErrorOutOfHostMemory) {
++    return GpuErrorSeverity::kOutOfHostMemory;
++  }
++  return GpuErrorSeverity::kRecoverable;
++}
++
++struct GpuFaultRecord {
++  GpuBackend backend = GpuBackend::kUnknown;
++  GpuFaultOperation operation = GpuFaultOperation::kOther;
++  int32_t error_code = 0;
++  int32_t device_removed_reason = 0;
++  bool simulated = false;
++  std::thread::id thread_id{};
++  char site[128]{};
++  char summary[512]{};
++};
++
++class GpuDeviceLossMonitor {
++ public:
++  static constexpr uint32_t kMaxSecondarySuppressedLog = 4;
++
++  static GpuDeviceLossMonitor& Global() noexcept {
++    static GpuDeviceLossMonitor instance;
++    return instance;
++  }
++
++  bool IsLost() const noexcept {
++    return phase_.load(std::memory_order_acquire) != GpuDeviceLossPhase::kHealthy;
++  }
++
++  GpuDeviceLossPhase phase() const noexcept { return phase_.load(std::memory_order_acquire); }
++
++  uint32_t secondary_suppressed() const noexcept {
++    return secondary_suppressed_.load(std::memory_order_relaxed);
++  }
++
++  uint32_t diagnostic_attempts() const noexcept {
++    return diagnostic_attempts_.load(std::memory_order_relaxed);
++  }
++
++  // Claims atomic ownership of the first fatal GPU failure. Returns true only for the winning
++  // detecting thread; all subsequent callers suppress duplicate diagnostics.
++  template <typename CaptureDiagnostics, typename NotifyShutdown>
++  bool ReportFatal(GpuBackend backend, GpuFaultOperation op, const char* site, int32_t error_code,
++                   int32_t device_removed_reason, CaptureDiagnostics&& capture_diag,
++                   NotifyShutdown&& notify_shutdown, bool simulated = false) {
++    // Guard against re-entrant GPU errors triggered during diagnostic collection itself.
++    if (InDiagnosticScope()) {
++      secondary_suppressed_.fetch_add(1, std::memory_order_relaxed);
++      return false;
++    }
++
++    GpuDeviceLossPhase expected = GpuDeviceLossPhase::kHealthy;
++    if (!phase_.compare_exchange_strong(expected, GpuDeviceLossPhase::kDetected,
++                                        std::memory_order_acq_rel, std::memory_order_acquire)) {
++      secondary_suppressed_.fetch_add(1, std::memory_order_relaxed);
++      return false;
++    }
++
++    record_.backend = backend;
++    record_.operation = op;
++    record_.error_code = error_code;
++    record_.device_removed_reason = device_removed_reason;
++    record_.simulated = simulated;
++    record_.thread_id = std::this_thread::get_id();
++    CopyBounded(record_.site, sizeof(record_.site), site ? site : "");
++    std::snprintf(record_.summary, sizeof(record_.summary),
++                  "%s device lost in %s (%s): code=0x%08X reason=0x%08X",
++                  GpuBackendName(backend), GpuFaultOperationName(op),
++                  record_.site[0] ? record_.site : "unknown",
++                  static_cast<unsigned>(error_code),
++                  static_cast<unsigned>(device_removed_reason));
++    record_ready_.store(true, std::memory_order_release);
++
++    if (!diag_claimed_.exchange(true, std::memory_order_acq_rel)) {
++      diagnostic_attempts_.fetch_add(1, std::memory_order_relaxed);
++      DiagnosticScopeGuard guard;
++      try {
++        capture_diag(record_);
++      } catch (...) {
++      }
++    }
++    phase_.store(GpuDeviceLossPhase::kDiagnosticsCaptured, std::memory_order_release);
++
++    if (!shutdown_claimed_.exchange(true, std::memory_order_acq_rel)) {
++      phase_.store(GpuDeviceLossPhase::kShutdownRequested, std::memory_order_release);
++      notify_shutdown(record_);
++    }
++    return true;
++  }
++
++  bool HasRecord() const noexcept { return record_ready_.load(std::memory_order_acquire); }
++
++  const GpuFaultRecord& record() const noexcept { return record_; }
++
++  void ArmSimulatedFault(GpuFaultOperation op, uint64_t after_calls) noexcept {
++    simulated_calls_.store(after_calls, std::memory_order_relaxed);
++    simulated_op_.store(after_calls ? static_cast<uint32_t>(op)
++                                    : static_cast<uint32_t>(GpuFaultOperation::kCount),
++                        std::memory_order_release);
++  }
++
++  bool ShouldInjectFault(GpuFaultOperation op) noexcept {
++    if (simulated_op_.load(std::memory_order_acquire) != static_cast<uint32_t>(op)) {
++      return false;
++    }
++    uint64_t prev = simulated_calls_.load(std::memory_order_relaxed);
++    while (prev > 0) {
++      if (simulated_calls_.compare_exchange_weak(prev, prev - 1, std::memory_order_acq_rel,
++                                                 std::memory_order_relaxed)) {
++        return prev == 1;
++      }
++    }
++    return false;
++  }
++
++ private:
++  struct DiagnosticScopeGuard {
++    DiagnosticScopeGuard() noexcept { InDiagnosticScope() = true; }
++    ~DiagnosticScopeGuard() noexcept { InDiagnosticScope() = false; }
++  };
++
++  static bool& InDiagnosticScope() noexcept {
++    thread_local bool in_diag = false;
++    return in_diag;
++  }
++
++  static void CopyBounded(char* dst, size_t dst_size, const char* src) noexcept {
++    if (!dst || dst_size == 0) return;
++    size_t i = 0;
++    for (; i + 1 < dst_size && src && src[i] != '\0'; ++i) {
++      char c = src[i];
++      dst[i] = (c == '\r' || c == '\n') ? ' ' : c;
++    }
++    dst[i] = '\0';
++  }
++
++  std::atomic<GpuDeviceLossPhase> phase_{GpuDeviceLossPhase::kHealthy};
++  std::atomic<bool> record_ready_{false};
++  std::atomic<bool> diag_claimed_{false};
++  std::atomic<bool> shutdown_claimed_{false};
++  std::atomic<uint32_t> secondary_suppressed_{0};
++  std::atomic<uint32_t> diagnostic_attempts_{0};
++  std::atomic<uint32_t> simulated_op_{static_cast<uint32_t>(GpuFaultOperation::kCount)};
++  std::atomic<uint64_t> simulated_calls_{0};
++  GpuFaultRecord record_{};
++};
++
++struct MemoryFallbackResult {
++  int32_t vk_result = gpu_codes::kVkErrorOutOfDeviceMemory;
++  uint32_t chosen_type = UINT32_MAX;
++  uint32_t attempts = 0;
++  bool used_fallback = false;
++};
++
++// Builds a bounded, duplicate-free memory type preference list: preferred type first, then other
++// allowed device-local types, then allowed non-device-local (host/system) types.
++inline std::vector<uint32_t> BuildMemoryTypeFallbackOrder(uint32_t allowed_type_bits,
++                                                          uint32_t preferred_type,
++                                                          uint32_t device_local_bits,
++                                                          uint32_t memory_type_count = 32) {
++  std::vector<uint32_t> order;
++  const uint32_t count = std::min<uint32_t>(memory_type_count, 32);
++  if (preferred_type < count && ((allowed_type_bits >> preferred_type) & 1u) != 0) {
++    order.push_back(preferred_type);
++  }
++  for (int pass = 0; pass < 2; ++pass) {
++    const bool want_local = (pass == 0);
++    for (uint32_t i = 0; i < count; ++i) {
++      if (i == preferred_type) continue;
++      if (((allowed_type_bits >> i) & 1u) == 0) continue;
++      const bool is_local = ((device_local_bits >> i) & 1u) != 0;
++      if (is_local == want_local) {
++        order.push_back(i);
++      }
++    }
++  }
++  return order;
++}
++
++// Tries each memory type at most once; only VK_ERROR_OUT_OF_DEVICE_MEMORY advances to the next
++// type. Host-memory exhaustion and device loss terminate immediately without retries.
++template <typename AllocateFn>
++MemoryFallbackResult AllocateMemoryWithFallback(const std::vector<uint32_t>& candidates,
++                                                AllocateFn&& allocate_fn) {
++  MemoryFallbackResult res;
++  for (size_t i = 0; i < candidates.size(); ++i) {
++    res.attempts = static_cast<uint32_t>(i + 1);
++    res.chosen_type = candidates[i];
++    res.vk_result = static_cast<int32_t>(allocate_fn(candidates[i]));
++    if (res.vk_result == gpu_codes::kVkSuccess) {
++      res.used_fallback = (i > 0);
++      return res;
++    }
++    if (res.vk_result != gpu_codes::kVkErrorOutOfDeviceMemory) {
++      return res;
++    }
++  }
++  return res;
++}
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index a6ed6be0..147e8c16 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include <rex/string/text.h>
+ #include "gpu/xenos/command_processor.h"
++#include "gpu/xenos/device_loss.h"
+ #include "gpu/xenos/vblank_pacing.h"
+ #include <rex/assert.h>
+ #include <rex/chrono.h>
+@@ -235,7 +236,12 @@ void XenosGraphicsDriverBase::OnHostGPULossFromAnyThread([[maybe_unused]] bool i
+   if (host_gpu_loss_reported_.test_and_set(std::memory_order_relaxed)) {
+     return;
+   }
+-  REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
++  const auto& monitor = GpuDeviceLossMonitor::Global();
++  if (monitor.HasRecord() && monitor.record().summary[0] != '\0') {
++    REXGPU_FATAL("{}", monitor.record().summary);
++  } else {
++    REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
++  }
+ }
+ 
+ u32 XenosGraphicsDriverBase::ReadRegister(u32 r) {

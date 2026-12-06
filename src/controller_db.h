@@ -141,7 +141,7 @@ struct ControllerDbLoadResult {
   std::string error;
 };
 
-// Sets ReXGlue's hid_mappings_file cvar to the highest-precedence existing gamecontrollerdb.txt,
+// Sets ReXGlue's hid.sdl.mappings_file setting to the highest-precedence existing gamecontrollerdb.txt,
 // or empty when none exists so SDL built-in mappings apply without a missing-file warning.
 std::optional<std::filesystem::path> ConfigureHidMappingsFile(const std::filesystem::path& user_data_root,
                                                               const std::filesystem::path& port_folder);

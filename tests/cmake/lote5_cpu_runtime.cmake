@@ -3,5 +3,6 @@
 crackdown_add_test(lote5_cpu_runtime_tests SOURCES lote5_cpu_runtime_tests.cpp SDK_HEADERS)
 target_compile_definitions(lote5_cpu_runtime_tests PRIVATE
     CRACKDOWN_PATCH_DIR="${CRACKDOWN_PATCH_DIR}"
+    CRACKDOWN_SDK_SRC_DIR="${CRACKDOWN_SDK_SRC_DIR}"
     CRACKDOWN_GENERATED_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../generated"
 )

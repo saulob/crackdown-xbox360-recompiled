@@ -14,9 +14,13 @@ When `build.ps1` prints `Guest code: stale`, regenerate the guest code once, the
   compares content hashes of the XEX, `crackdown_manifest.toml` and every include with
   `generated\codegen-inputs.stamp`, and stops when they differ. A patch that touches `src/codegen/` changes the
   codegen tool too: `codegen.ps1` then builds `rexglue.exe` from the patches into `out\rexglue-codegen` and uses it,
-  and the stamp records that tool, so adding or editing such a patch makes the guest code stale.
+  and the stamp records that tool, so adding or editing such a patch makes the guest code stale. The tool identity
+  includes the SDK commit of the active stack, so a new SDK makes the guest code stale even when the codegen patches
+  are the same. When `tools\rexglue\win-amd64` holds another SDK version, `codegen.ps1` moves it aside to
+  `win-amd64-<version>` and extracts the pinned release.
 - **ReXGlue runtime and GPU plugin** (`tools\rexglue\win-amd64`) are checked by content hash on every build. The
-  fingerprint covers the baseline in `patches\rexglue-sdk\baseline.env`, the build settings in
+  fingerprint covers the baseline of the active stack (`patches\rexglue-sdk-stack.env` names it, currently
+  `patches\rexglue-sdk-v0.13\baseline.env`), the build settings in
   `tools\rexruntime-patch.ps1`, the toolchain and every `*.patch` file. When it does not match, `build.ps1` rebuilds
   the runtime itself, or restores the stock files when there are no patches. Adding, editing, renaming or removing a
   patch is enough; nothing else needs to change.

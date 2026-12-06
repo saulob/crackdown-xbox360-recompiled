@@ -1,0 +1,60 @@
+Guards D3D12 scratch copy buffer size (2 GB limit) and typed UAV/SRV element counts
+(2^D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP) at elevated resolution scales.
+
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index bd252684..a0b46d2a 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -5017,6 +5017,15 @@ bool D3D12RenderTargetCache::DispatchResolveCopy(D3D12SharedMemory* shared_memor
+     copy_dest_committed =
+         shared_memory && shared_memory->RequestRange(writes.extent_start, writes.extent_length);
+   }
++  if (copy_dest_committed && draw_resolution_scaled &&
++      (texture_cache.GetCurrentScaledResolveRangeLength() >> copy_shader_info.dest_bpe_log2) >
++          (static_cast<u64>(1) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
++    REXGPU_ERROR(
++        "D3D12RenderTargetCache: The resolution-scaled resolve destination of {} bytes is more "
++        "than a typed Direct3D 12 view can address, skipping the copy",
++        texture_cache.GetCurrentScaledResolveRangeLength());
++    return false;
++  }
+   if (!copy_dest_committed) {
+     REXGPU_ERROR(
+         "D3D12RenderTargetCache: Failed to obtain the resolve destination memory region");
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index 243474dc..a5bf43fb 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -1649,6 +1649,16 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+     (is_base ? host_layer_size_base : host_layer_sizes_mips[level]) = level_host_layer_size;
+     copy_buffer_size += level_host_layer_size * array_size;
+   }
++  if (!copy_buffer_size || copy_buffer_size > (static_cast<u64>(1) << 31) ||
++      (copy_buffer_size >> load_shader_info.dest_bpe_log2) >
++          (static_cast<u64>(1) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
++    REXGPU_ERROR(
++        "D3D12TextureCache: The {}x{}x{} texture{} needs a {} byte copy buffer, which is more "
++        "than a Direct3D 12 buffer or typed view can hold",
++        width, height, depth_or_array_size, texture_resolution_scaled ? " (resolution-scaled)" : "",
++        copy_buffer_size);
++    return false;
++  }
+   D3D12_RESOURCE_STATES copy_buffer_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+   ID3D12Resource* copy_buffer = command_processor_.RequestScratchGPUBuffer(
+       static_cast<u32>(copy_buffer_size), copy_buffer_state);
+@@ -1724,6 +1734,15 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+         command_processor_.ReleaseScratchGPUBuffer(copy_buffer, copy_buffer_state);
+         return false;
+       }
++      if ((GetCurrentScaledResolveRangeLength() >> load_shader_info.source_bpe_log2) >
++          (static_cast<u64>(1) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
++        REXGPU_ERROR(
++            "D3D12TextureCache: The resolution-scaled source of a {}x{} texture ({} bytes) is "
++            "more than a typed Direct3D 12 view can address",
++            width, height, GetCurrentScaledResolveRangeLength());
++        command_processor_.ReleaseScratchGPUBuffer(copy_buffer, copy_buffer_state);
++        return false;
++      }
+       TransitionCurrentScaledResolveRange(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+       REX_ASSERT(descriptor_write_index < descriptor_count);
+       gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptor_scaled_source =

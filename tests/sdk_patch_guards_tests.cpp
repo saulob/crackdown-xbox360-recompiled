@@ -326,33 +326,6 @@ void TestMouseLookPatchSuppressesStick() {
   CHECK(source.find("mnk_mouse_stick") != std::string::npos);
 }
 
-void TestInvalidFetchPatchOnlyReplacesTheWarning() {
-  const std::string patch = ReadPatch("0064-");
-  CHECK(!patch.empty());
-  const char* const warning_parts[] = {
-      "REXGPU_WARN(", "\"Texture fetch constant (", "\"has \\\"invalid\\\" type!",
-      "\"bypassing this by launching Xenia with", "\"--gpu_allow_invalid_fetch_constants=true.\"",
-      "fetch.dword_0, fetch.dword_1"};
-  size_t removed = 0;
-  size_t line_start = 0;
-  while (line_start < patch.size()) {
-    size_t line_end = patch.find('\n', line_start);
-    if (line_end == std::string::npos) line_end = patch.size();
-    const std::string line = patch.substr(line_start, line_end - line_start);
-    line_start = line_end + 1;
-    if (line.rfind("-", 0) != 0 || line.rfind("---", 0) == 0) continue;
-    ++removed;
-    bool is_warning = false;
-    for (const char* part : warning_parts) {
-      is_warning = is_warning || line.find(part) != std::string::npos;
-    }
-    CHECK(is_warning);
-  }
-  CHECK(removed == 6);
-  CHECK(HasLine(patch, "       if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {"));
-  CHECK(HasLine(patch, "       return;"));
-}
-
 
 struct MidasmHook {
   const char* address;
@@ -588,7 +561,6 @@ int main() {
   TestUnusedLocalsKeepGuestReads();
   TestMouseLookHooksAreWired();
   TestMouseLookPatchSuppressesStick();
-  TestInvalidFetchPatchOnlyReplacesTheWarning();
   TestHighFrameRateHooksAreWired();
   TestMidasmAddressesAreUnique();
   TestRawHooksAreUnique();

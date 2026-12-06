@@ -31,9 +31,11 @@ for patch in $(ls "$PATCH_DIR"/*.patch | LC_ALL=C sort); do
   case "$patch" in *.linux.patch) continue ;; esac
   grep -qE '^diff --git a/(src/codegen/|resources/templates/codegen/)' "$patch" && codegen_patches+=("$patch")
 done
+sdk_commit="$(sed -n 's/^SDK_COMMIT=//p' "$PATCH_DIR/baseline.env" | tr -d '\r')"
 tool=stock
 if [ "${#codegen_patches[@]}" -gt 0 ]; then
-  lines=""
+  # The same name as Get-CodegenToolIdentity: the pinned commit, then each codegen patch.
+  lines="${sdk_commit:+sdk=$sdk_commit}"
   for patch in "${codegen_patches[@]}"; do
     lines+="${lines:+$'\n'}$(basename "$patch")=$(sha_upper "$patch")"
   done
@@ -42,6 +44,7 @@ fi
 
 sdk_version="$(sed -n 's/^SDK_VERSION=//p' "$PATCH_DIR/baseline.env" | tr -d '\r')"
 expected_first="rexglue  $sdk_version"
+[ -z "$sdk_commit" ] || expected_first+=" ${sdk_commit:0:12}"
 [ "$tool" = stock ] || expected_first+=" $tool"
 [ "$(head -n 1 "$STAMP" | tr -d '\r')" = "$expected_first" ] || stale "the codegen tool or the SDK version changed"
 

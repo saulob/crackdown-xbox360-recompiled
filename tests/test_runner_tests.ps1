@@ -183,7 +183,6 @@ try {
     # 4c. Conditional header paths in tools/test.ps1 match tests/cmake/*.cmake
     $testPs1Text = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\test.ps1'))
     Check ($testPs1Text.Contains('rex\filesystem\expected_miss.h')) 'expected_miss_tests conditional header path matches CMake'
-    Check ($testPs1Text.Contains('src\gpu\xenos\pipeline\texture\invalid_fetch_log.h')) 'invalid_fetch_log_tests conditional header path matches CMake'
 
     # 5. Live process cleanup on interruption
     $hung = Start-Native $shell @('-NoProfile', '-NonInteractive', '-Command', '[Threading.Thread]::Sleep(30000)') $true '' '' $true

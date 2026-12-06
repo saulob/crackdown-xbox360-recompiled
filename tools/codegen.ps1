@@ -30,6 +30,18 @@ $log = Join-Path $root $spec.Log
 $stamp = Join-Path $root $spec.Stamp
 if (Test-Path $stamp) { Remove-Item -LiteralPath $stamp }
 
+$installDir = Join-Path $sdkDir 'win-amd64'
+$installedSdk = Get-InstalledRexglueVersion $root
+if ((Test-Path -LiteralPath $installDir) -and $installedSdk -ne $sdkVersion) {
+    # Another SDK's files, with patched ones over them: kept beside the pinned install so a rollback can reuse them.
+    $label = if ($installedSdk) { $installedSdk } else { 'unknown' }
+    $aside = Join-Path $sdkDir "win-amd64-$label"
+    for ($n = 2; Test-Path -LiteralPath $aside; $n++) { $aside = Join-Path $sdkDir "win-amd64-$label-$n" }
+    Write-Host "tools\rexglue holds ReXGlue $label; moving it to $aside before installing $sdkVersion..."
+    try { Move-Item -LiteralPath $installDir -Destination $aside }
+    catch { throw "Could not move $installDir aside (is crackdown.exe or rexglue.exe still running?): $($_.Exception.Message)" }
+}
+
 if (-not (Test-Path $rexglue)) {
     $zip = Join-Path $sdkDir "rexglue-sdk-$sdkVersion-win-amd64.zip"
     if (-not (Test-Path $zip)) {

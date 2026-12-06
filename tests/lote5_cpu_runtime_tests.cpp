@@ -318,8 +318,10 @@ void TestRegeneratedBaseAndTu6Code() {
 
   const std::string base_stamp = check::ReadText(gen / "codegen-inputs.stamp");
   const std::string tu6_stamp = check::ReadText(gen / "codegen-inputs-tu6.stamp");
-  CHECK(base_stamp.find("patched-8cb689bb06cc") != std::string::npos);
-  CHECK(tu6_stamp.find("patched-8cb689bb06cc") != std::string::npos);
+  // Both guests come from the same patched codegen tool, which the stamp's first line names.
+  const std::string base_tool = base_stamp.substr(0, base_stamp.find('\n'));
+  CHECK(base_tool.find(" patched-") != std::string::npos);
+  CHECK(tu6_stamp.substr(0, tu6_stamp.find('\n')) == base_tool);
 }
 
 }  // namespace

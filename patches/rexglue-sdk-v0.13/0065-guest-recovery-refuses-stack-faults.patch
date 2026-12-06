@@ -1,0 +1,112 @@
+diff --git a/include/rex/kernel/guest_page_recovery.h b/include/rex/kernel/guest_page_recovery.h
+index 04e56836..1c5d1d13 100644
+--- a/include/rex/kernel/guest_page_recovery.h
++++ b/include/rex/kernel/guest_page_recovery.h
+@@ -3,6 +3,8 @@
+ #include <array>
+ #include <cstdint>
+ 
++#include <rex/kernel/guest_fault_region.h>
++
+ namespace rex::kernel {
+ 
+ enum class GuestAccessKind { kRead, kWrite, kExecute };
+@@ -11,6 +13,7 @@ enum class GuestPageRecoveryVerdict {
+   kRecover,
+   kNotEligible,
+   kAlreadyRecovered,
++  kSequential,
+   kLimitReached,
+ };
+ 
+@@ -20,10 +23,13 @@ class GuestPageRecovery {
+   static constexpr uint32_t kRangeEnd = 0x70FFFFFF;
+   static constexpr uint32_t kMaxPages = 8;
+ 
++  // Only unmapped pages away from the faulting thread's stack qualify; a stack overrun must crash.
+   GuestPageRecoveryVerdict Evaluate(GuestAccessKind access, uint32_t guest_address,
+-                                    uint32_t page_address, bool page_committed) const {
++                                    uint32_t page_address, uint32_t page_size,
++                                    GuestFaultRegion region, bool stack_known) const {
+     if (access != GuestAccessKind::kRead || guest_address < kRangeBegin ||
+-        guest_address > kRangeEnd || page_committed) {
++        guest_address > kRangeEnd || !stack_known ||
++        (region != GuestFaultRegion::kFree && region != GuestFaultRegion::kReserved)) {
+       return GuestPageRecoveryVerdict::kNotEligible;
+     }
+     for (uint32_t i = 0; i < count_; ++i) {
+@@ -31,6 +37,11 @@ class GuestPageRecovery {
+         return GuestPageRecoveryVerdict::kAlreadyRecovered;
+       }
+     }
++    for (uint32_t i = 0; i < count_; ++i) {
++      if (pages_[i] + page_size == page_address || page_address + page_size == pages_[i]) {
++        return GuestPageRecoveryVerdict::kSequential;
++      }
++    }
+     return count_ >= kMaxPages ? GuestPageRecoveryVerdict::kLimitReached
+                                : GuestPageRecoveryVerdict::kRecover;
+   }
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 5e67d316..88e1a5e6 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -687,7 +687,8 @@ void LogUnhandledGuestFault(GuestAddressSpace* memory, BaseHeap* heap, u32 guest
+       static_cast<u32>(ctx.lr), thread_state->GetThreadID());
+ }
+ 
+-bool TryRecoverGuestReadPage(BaseHeap* heap, u32 guest_address, bool is_write) {
++bool TryRecoverGuestReadPage(GuestAddressSpace* memory, BaseHeap* heap, u32 guest_address,
++                             bool is_write) {
+   if (is_write || guest_address < GuestPageRecovery::kRangeBegin ||
+       guest_address > GuestPageRecovery::kRangeEnd ||
+       heap->GetHeapType() != kernel::HeapType::kGuestVirtual) {
+@@ -697,19 +698,21 @@ bool TryRecoverGuestReadPage(BaseHeap* heap, u32 guest_address, bool is_write) {
+   if (!thread_state) {
+     return false;
+   }
++  const PPCContext& ctx = *thread_state->GetContext();
+   const u32 page_size = heap->GetPageSize();
+-  const u32 page = guest_address & ~(page_size - 1);
+-  HeapAllocation info{};
+-  const bool committed = !heap->QueryRegionInfo(page, &info) ||
+-                         (info.state & kernel::kMemoryAllocationCommit) != 0;
+-  const auto verdict = g_guest_page_recovery.Evaluate(
+-      is_write ? GuestAccessKind::kWrite : GuestAccessKind::kRead, guest_address, page, committed);
++  GuestFaultDescription fault;
++  if (!DescribeGuestFault(memory, heap, ctx, guest_address, fault)) {
++    return false;
++  }
++  const u32 page = fault.page;
++  const HeapAllocation& info = fault.info;
++  const auto verdict = g_guest_page_recovery.Evaluate(GuestAccessKind::kRead, guest_address, page,
++                                                      page_size, fault.region, fault.stack.known());
+   if (verdict == GuestPageRecoveryVerdict::kNotEligible) {
+     return false;
+   }
+ 
+   const u32 recovered = g_guest_page_recovery.count();
+-  const PPCContext& ctx = *thread_state->GetContext();
+   REXSYS_WARN(
+       "[SAVE_RECOVERY] Guest read fault: addr=0x{:08X} page=0x{:08X} PC=unavailable "
+       "LR=0x{:08X} r3=0x{:08X} r4=0x{:08X} r5=0x{:08X} r6=0x{:08X} r7=0x{:08X} r8=0x{:08X} "
+@@ -723,6 +726,10 @@ bool TryRecoverGuestReadPage(BaseHeap* heap, u32 guest_address, bool is_write) {
+       REXSYS_ERROR(
+           "[SAVE_RECOVERY] Recovery refused: page=0x{:08X} reason=already_recovered_but_faulted",
+           page);
++    } else if (verdict == GuestPageRecoveryVerdict::kSequential) {
++      REXSYS_ERROR(
++          "[SAVE_RECOVERY] Recovery refused: page=0x{:08X} reason=adjacent_to_recovered_page",
++          page);
+     } else {
+       REXSYS_ERROR("[SAVE_RECOVERY] Recovery refused: page=0x{:08X} reason=limit count={}/{}", page,
+                    recovered, GuestPageRecovery::kMaxPages);
+@@ -771,7 +778,7 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+   }
+ 
+   if (heap->GetHeapType() != kernel::HeapType::kGuestPhysical) {
+-    if (TryRecoverGuestReadPage(heap, virtual_address, is_write)) {
++    if (TryRecoverGuestReadPage(this, heap, virtual_address, is_write)) {
+       return true;
+     }
+     LogUnhandledGuestFault(this, heap, virtual_address, is_write);

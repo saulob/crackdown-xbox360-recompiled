@@ -229,7 +229,7 @@ void TestSdkPatchGuards0148To0152() {
   CHECK(p148.find("setting_count > 32 || !setting_ids") != std::string::npos);
   CHECK(p148.find("*buffer_size_ptr = needed_size;") != std::string::npos);
   CHECK(p149.find("IsSafeContentFileName") != std::string::npos);
-  CHECK(p149.find("MOVEFILE_REPLACE_EXISTING") != std::string::npos);
+  CHECK(p149.find("+  ec = detail::ReplaceHostFile(temp, path, true);") != std::string::npos);
   CHECK(p150.find("data_size < sizeof(XDBFHeader)") != std::string::npos);
   CHECK(p151.find("local_player_1_name") != std::string::npos);
   CHECK(p151.find("local_player_4_name") != std::string::npos);

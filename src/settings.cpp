@@ -31,6 +31,7 @@
 #include "player_name.h"
 #include "presentation_setting.h"
 #include "renderer_setting.h"
+#include "retired_settings.h"
 #include "settings_file.h"
 #include "window_size.h"
 
@@ -233,16 +234,24 @@ void ApplyPlayerSettingsFile(const std::filesystem::path& path) {
     REXLOG_ERROR("Cannot read {}: {}", Utf8(path), error.what());
     return;
   }
-  for (const auto& [key, node] : table) {
-    const std::string name(key.str());
-    const std::optional<std::string> text = ConfigValue(table, name);
-    if (!text) {
-      continue;
+  // A dotted key such as kernel.user_language parses as nested tables.
+  const auto apply = [&registry](const auto& self, const toml::table& level, const std::string& prefix) -> void {
+    for (const auto& [key, node] : level) {
+      const std::string name = prefix.empty() ? std::string(key.str()) : prefix + "." + std::string(key.str());
+      if (const toml::table* child = node.as_table()) {
+        self(self, *child, name);
+        continue;
+      }
+      const std::optional<std::string> text = ConfigValue(level, key.str());
+      if (!text) {
+        continue;
+      }
+      if (!registry.SetText(rex::SettingLayer::kFile, name, *text)) {
+        REXLOG_WARN("Player setting {} = {} was refused and is ignored", name, *text);
+      }
     }
-    if (!registry.SetText(rex::SettingLayer::kFile, name, *text)) {
-      REXLOG_WARN("Player setting {} = {} was refused and is ignored", name, *text);
-    }
-  }
+  };
+  apply(apply, table, {});
 }
 
 }  // namespace
@@ -254,11 +263,20 @@ void MigrateRendererSetting(const std::filesystem::path& file) {
   }
 }
 
+void MigrateRetiredSettings(const std::filesystem::path& file) {
+  if (MigratePlayerSettings(file, MigrateRetiredSettingNames)) {
+    REXLOG_INFO("{} used setting names ReXGlue retired; they now use the current names and the original is kept as a "
+                ".bak",
+                Utf8(file));
+  }
+}
+
 void LoadPlayerSettings(const std::filesystem::path& path) {
   if (MigratePlayerSettings(path, MigrateLegacyMsaaSetting)) {
     REXLOG_INFO("Player settings: the Multisampling choice moved to {}", kMultisamplingSetting);
   }
   MigrateRendererSetting(path);
+  MigrateRetiredSettings(path);
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {
@@ -480,7 +498,7 @@ void GameSettings::Apply() const {
                    fullscreen == pending_.end() ? std::nullopt : std::optional<bool>(fullscreen->second == "true"));
   ApplyInternalRenderPath();
   ApplyMultisampling();
-  SetSettingText("user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
+  SetSettingText("kernel.user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
   SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
   mouse_look::Configure();
   SyncSavedCheats();

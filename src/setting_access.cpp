@@ -56,15 +56,10 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"cheat_agility_orbs_on_map", "crackdown.cheat_agility_orbs_on_map"},
     {"cheat_hidden_orbs_on_map", "crackdown.cheat_hidden_orbs_on_map"},
 
-    // Paths and logging.
+    // Logging and players. The path, language and mappings names ReXGlue retired are rewritten in the stored files
+    // (retired_settings.h), so they are not registered here.
     {"log_file", "log.file_name"},
-    {"user_data_root", "app.user_root"},
-    {"cache_root", "app.cache_root"},
-    {"game_data_root", "title.game_root"},
-    {"update_data_root", "title.update_root"},
-    {"metadata_root", "title.metadata_root"},
     {"xex_patch", "runtime.xex_patch"},
-    {"user_language", "kernel.user_language"},
     {"local_player_1_name", "kernel.local_player_1_name"},
     {"local_player_2_name", "kernel.local_player_2_name"},
     {"local_player_3_name", "kernel.local_player_3_name"},
@@ -103,7 +98,6 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     // Audio and input.
     {"apu", "apu.driver"},
     {"apu_max_queued_frames", "apu.max_queued_frames"},
-    {"hid_mappings_file", "hid.sdl.mappings_file"},
     {"mnk_mode", "hid.mnk_mode"},
     {"mnk_mouse", "hid.mnk_mouse"},
     {"mnk_mouse_stick", "hid.mnk_mouse_stick"},

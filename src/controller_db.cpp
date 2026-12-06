@@ -35,11 +35,11 @@ std::optional<std::filesystem::path> ConfigureHidMappingsFile(const std::filesys
   const auto chosen = FindFirstExistingControllerDb(candidates);
   if (chosen) {
     const std::string utf8 = rex::string::PathToUTF8(*chosen);
-    SetSettingText("hid_mappings_file", utf8);
+    SetSettingText("hid.sdl.mappings_file", utf8);
     REXLOG_INFO("Controller database: using {}", RedactSensitivePath(utf8));
     return chosen;
   }
-  SetSettingText("hid_mappings_file", "");
+  SetSettingText("hid.sdl.mappings_file", "");
   return std::nullopt;
 }
 

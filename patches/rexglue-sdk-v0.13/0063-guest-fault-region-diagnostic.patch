@@ -1,0 +1,164 @@
+diff --git a/include/rex/kernel/guest_fault_region.h b/include/rex/kernel/guest_fault_region.h
+new file mode 100644
+index 00000000..15e18f02
+--- /dev/null
++++ b/include/rex/kernel/guest_fault_region.h
+@@ -0,0 +1,64 @@
++#pragma once
++
++#include <cstdint>
++
++namespace rex::kernel {
++
++struct GuestStackBounds {
++  uint32_t limit = 0;
++  uint32_t base = 0;
++
++  constexpr bool known() const { return base > limit; }
++};
++
++enum class GuestFaultRegion {
++  kFree,
++  kReserved,
++  kCommitted,
++  kNoAccess,
++  kOwnStack,
++  kOwnStackGuard,
++  kOwnStackAbove,
++};
++
++constexpr GuestFaultRegion ClassifyGuestFaultRegion(uint32_t page, uint32_t page_size,
++                                                    bool reserved, bool committed,
++                                                    bool no_access, GuestStackBounds stack) {
++  if (stack.known()) {
++    if (page >= stack.limit && page < stack.base) {
++      return GuestFaultRegion::kOwnStack;
++    }
++    if (page == stack.base || page + page_size == stack.limit) {
++      return GuestFaultRegion::kOwnStackGuard;
++    }
++    if (page == stack.base + page_size) {
++      return GuestFaultRegion::kOwnStackAbove;
++    }
++  }
++  if (committed) {
++    return no_access ? GuestFaultRegion::kNoAccess : GuestFaultRegion::kCommitted;
++  }
++  return reserved ? GuestFaultRegion::kReserved : GuestFaultRegion::kFree;
++}
++
++constexpr const char* GuestFaultRegionName(GuestFaultRegion region) {
++  switch (region) {
++    case GuestFaultRegion::kFree:
++      return "free";
++    case GuestFaultRegion::kReserved:
++      return "reserved";
++    case GuestFaultRegion::kCommitted:
++      return "committed";
++    case GuestFaultRegion::kNoAccess:
++      return "no_access";
++    case GuestFaultRegion::kOwnStack:
++      return "own_stack";
++    case GuestFaultRegion::kOwnStackGuard:
++      return "own_stack_guard";
++    case GuestFaultRegion::kOwnStackAbove:
++      return "own_stack_above";
++  }
++  return "unknown";
++}
++
++}  // namespace rex::kernel
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 0d488bc4..5e67d316 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -29,7 +29,10 @@
+ #include <rex/logging/log_category.h>
+ #include <rex/math.h>
+ #include <rex/bit.h>
++#include <cstddef>
++
+ #include <rex/kernel/function_dispatcher.h>
++#include <rex/kernel/guest_fault_region.h>
+ #include <rex/kernel/guest_page_recovery.h>
+ #include <rex/kernel/heap.h>
+ #include <rex/kernel/thread_state.h>
+@@ -620,6 +623,70 @@ namespace {
+ 
+ GuestPageRecovery g_guest_page_recovery;
+ 
++GuestStackBounds CurrentGuestStack(GuestAddressSpace* memory, const PPCContext& ctx) {
++  const u32 pcr_address = ctx.r13.u32;
++  BaseHeap* heap = memory->LookupHeap(pcr_address);
++  if (!pcr_address || !heap) {
++    return {};
++  }
++  const u32 pcr_page = pcr_address & ~(heap->GetPageSize() - 1);
++  const u32 fields_end = pcr_address + offsetof(X_KPCR, alt_stack_base_ptr);
++  HeapAllocation info{};
++  if (!heap->QueryRegionInfo(pcr_page, &info) ||
++      !(info.state & kernel::kMemoryAllocationCommit) ||
++      !(info.protect & kernel::kMemoryProtectRead) || fields_end > pcr_page + info.region_size) {
++    return {};
++  }
++  const auto* pcr = memory->TranslateVirtual<const X_KPCR*>(pcr_address);
++  return {pcr->stack_end_ptr, pcr->stack_base_ptr};
++}
++
++struct GuestFaultDescription {
++  u32 page = 0;
++  HeapAllocation info{};
++  GuestStackBounds stack;
++  GuestFaultRegion region = GuestFaultRegion::kFree;
++};
++
++bool DescribeGuestFault(GuestAddressSpace* memory, BaseHeap* heap, const PPCContext& ctx,
++                        u32 guest_address, GuestFaultDescription& out) {
++  const u32 page_size = heap->GetPageSize();
++  out.page = guest_address & ~(page_size - 1);
++  if (!heap->QueryRegionInfo(out.page, &out.info)) {
++    return false;
++  }
++  out.stack = CurrentGuestStack(memory, ctx);
++  out.region = ClassifyGuestFaultRegion(
++      out.page, page_size, (out.info.state & kernel::kMemoryAllocationReserve) != 0,
++      (out.info.state & kernel::kMemoryAllocationCommit) != 0,
++      out.info.protect == kernel::kMemoryProtectNoAccess, out.stack);
++  return true;
++}
++
++void LogUnhandledGuestFault(GuestAddressSpace* memory, BaseHeap* heap, u32 guest_address,
++                            bool is_write) {
++  const auto* thread_state = ThreadState::Get();
++  if (!thread_state) {
++    return;
++  }
++  const PPCContext& ctx = *thread_state->GetContext();
++  GuestFaultDescription fault;
++  if (!DescribeGuestFault(memory, heap, ctx, guest_address, fault)) {
++    return;
++  }
++  const i64 offset_from_stack_base =
++      fault.stack.known() ? static_cast<i64>(guest_address) - static_cast<i64>(fault.stack.base)
++                          : 0;
++  REXSYS_ERROR(
++      "[SAVE_CRASH] Guest {} fault: addr=0x{:08X} region={} alloc=0x{:08X}+0x{:X} state={} "
++      "protect={} stack_limit=0x{:08X} stack_base=0x{:08X} offset_from_stack_base={:+#x} "
++      "r1=0x{:08X} lr=0x{:08X} thread=0x{:X}",
++      is_write ? "write" : "read", guest_address, GuestFaultRegionName(fault.region),
++      fault.info.allocation_base, fault.info.allocation_size, fault.info.state, fault.info.protect,
++      fault.stack.limit, fault.stack.base, offset_from_stack_base, ctx.r1.u32,
++      static_cast<u32>(ctx.lr), thread_state->GetThreadID());
++}
++
+ bool TryRecoverGuestReadPage(BaseHeap* heap, u32 guest_address, bool is_write) {
+   if (is_write || guest_address < GuestPageRecovery::kRangeBegin ||
+       guest_address > GuestPageRecovery::kRangeEnd ||
+@@ -707,6 +774,7 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+     if (TryRecoverGuestReadPage(heap, virtual_address, is_write)) {
+       return true;
+     }
++    LogUnhandledGuestFault(this, heap, virtual_address, is_write);
+     t_guest_fault = GuestFault{
+         .type = GuestFaultType::kUnhandled, .address = virtual_address, .is_write = is_write};
+     return false;

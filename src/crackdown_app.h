@@ -199,6 +199,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
 
     if (std::filesystem::exists(shipped_config_)) {
       crackdown::MigrateRendererSetting(shipped_config_);
+      crackdown::MigrateRetiredSettings(shipped_config_);
       (void)registry.Load(shipped_config_, rex::SettingLayer::kTitle);
     }
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kSettingsLoad);
@@ -476,7 +477,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   // configures, before any device exists, so the graphics adapter, render target path and worker counts are in place.
   void ApplyDerivedSettings() {
     constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
-    (void)crackdown::SetSettingText("user_language",
+    (void)crackdown::SetSettingText("kernel.user_language",
                                     std::to_string(crackdown::LanguageFor(crackdown::Settings().language.Get()).xbox_language),
                                     kLayer);
     crackdown::ApplyAspectRatio(kLayer);

@@ -1,0 +1,50 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index d6199811..9da058a6 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -289,12 +289,22 @@ void CommandProcessor::WorkerThreadMain() {
+     u32 write_ptr_index = write_ptr_index_.load();
+     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
+       REX_PROFILE_SCOPE_TEXT("gpu", "rex::gpu::CommandProcessor::Stall");
++      constexpr u32 kIdleYieldCount = 32;
+       PrepareForWait();
++      bool poll_background_work = PollBackgroundWork();
++      u32 loop_count = 0;
+       do {
+-        const int wait_time_ms = 5;
+-        rex::platform::Wait(write_ptr_index_event_.get(), true,
+-                            std::chrono::milliseconds(wait_time_ms));
++        if (loop_count < kIdleYieldCount) {
++          rex::platform::MaybeYield();
++          loop_count++;
++        } else {
++          rex::platform::Wait(write_ptr_index_event_.get(), true,
++                              std::chrono::milliseconds(poll_background_work ? 1 : 5));
++        }
+         write_ptr_index = write_ptr_index_.load();
++        if (poll_background_work) {
++          poll_background_work = PollBackgroundWork();
++        }
+       } while (worker_running_ && !HasPendingFns() &&
+                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
+       ReturnFromWait();
+@@ -1026,6 +1036,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+         break;
+     }
+     if (!matched) {
++      PollBackgroundWork();
+       PrepareForWait(is_memory, poll_reg_addr, attempts);
+       back_off();
+       if (wait >= 0x100) {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 1e9cb03c..92899809 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -288,6 +288,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+    * @param attempt Back-off attempt counter for this packet, as passed to PrepareForWait.
+    */
+   virtual void ReturnFromWait(bool is_memory = false, u32 address = 0, u32 attempt = 0);
++  virtual bool PollBackgroundWork() { return false; }
+ 
+   u32 ExecutePrimaryBuffer(u32 start_index, u32 end_index);
+   virtual void OnPrimaryBufferEnd() {}

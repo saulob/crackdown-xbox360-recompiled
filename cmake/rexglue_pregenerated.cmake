@@ -3,9 +3,16 @@
 # so it is not included. tools/codegen.ps1 is the only codegen entry point.
 # The guests themselves are wired in cmake/crackdown_guests.cmake.
 
-# The SDK version is the one the active patch stack pins (patches/rexglue-sdk-stack.env); tools/build-patched-rexruntime
-# checks the installed files against it.
-find_package(rexglue 0.12.0 EXACT REQUIRED CONFIG)
+# The SDK version is the one the active patch stack pins (patches/rexglue-sdk-stack.env and its baseline.env);
+# tools/build-patched-rexruntime checks the installed files against it. Changing the stack reconfigures.
+set(_crackdown_stack_file "${CMAKE_CURRENT_SOURCE_DIR}/patches/rexglue-sdk-stack.env")
+file(STRINGS "${_crackdown_stack_file}" _crackdown_stack_line REGEX "^ACTIVE_SDK_STACK=")
+string(REGEX REPLACE "^ACTIVE_SDK_STACK=([^\r\n]*).*" "\\1" _crackdown_sdk_stack "${_crackdown_stack_line}")
+set(_crackdown_baseline_file "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_crackdown_sdk_stack}/baseline.env")
+file(STRINGS "${_crackdown_baseline_file}" _crackdown_version_line REGEX "^SDK_VERSION=")
+string(REGEX REPLACE "^SDK_VERSION=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_VERSION "${_crackdown_version_line}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_crackdown_stack_file}" "${_crackdown_baseline_file}")
+find_package(rexglue ${CRACKDOWN_SDK_VERSION} EXACT REQUIRED CONFIG)
 
 # The SDK's rex::hid, rex::ui and rex::filesystem are runtime-loaded modules without an import library. The program
 # calls into them directly, so it links the import libraries the patched install adds.
