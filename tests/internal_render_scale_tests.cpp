@@ -1,6 +1,7 @@
 #include "aspect_ratio.h"
 #include "check.h"
 #include "internal_render_scale.h"
+#include "native_ui_resolution.h"
 
 using namespace crackdown;
 
@@ -81,9 +82,34 @@ void TestRenderTargetPath() {
   CHECK(!RequiredRenderTargetPath(100, "", false));
 }
 
+void TestNativeUiAtlasScaleFollowsRenderHeight() {
+  CHECK(NativeUiRenderHeight(1, 100) == 720);
+  CHECK(NativeUiRenderHeight(2, 100) == 1440);
+  CHECK(NativeUiRenderHeight(3, 100) == 2160);
+  CHECK(NativeUiRenderHeight(2, 50) == 720);
+  CHECK(NativeUiAtlasScale(720) == kMinFontAtlasScale);
+  CHECK(NativeUiAtlasScale(1080) == 2);
+  CHECK(NativeUiAtlasScale(1440) == 2);
+  CHECK(NativeUiAtlasScale(2160) == 3);
+  CHECK(NativeUiAtlasScale(2880) == 4);
+  CHECK(NativeUiAtlasScale(8640) == kMaxFontAtlasScale);
+  CHECK(NativeUiAtlasScale(0) == kMinFontAtlasScale);
+}
+
+void TestFontAtlasMemoryStaysBounded() {
+  const uint64_t two = Bc3ChainBytes(1024 * 2, 2048 * 2);
+  const uint64_t four = Bc3ChainBytes(1024 * 4, 2048 * 4);
+  CHECK(two == 4096ull * 2048 * 2 + 4096ull * 2048 * 2 / 3 + 16 * 0 || two > 8ull * 1024 * 1024);
+  CHECK(two < 12ull * 1024 * 1024);
+  CHECK(four < 48ull * 1024 * 1024);
+  CHECK(four > two * 3);
+}
+
 }  // namespace
 
 int main() {
+  TestNativeUiAtlasScaleFollowsRenderHeight();
+  TestFontAtlasMemoryStaysBounded();
   TestChoices();
   TestSplit();
   TestSixteenNineResolution();

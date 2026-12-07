@@ -87,8 +87,13 @@ python tools/verify-address-map.py game/extracted/default_image.bin out/tu6/defa
 - bindings and midasm sites agree with the CSV for each build;
 - no guest address is shared between builds;
 - shared sources contain no guest address;
-- every critical Title Update 6 target is mapped, except the Jump Height launch;
-- only the Jump Height cheat is disabled in Title Update 6.
+- every critical Title Update 6 target is mapped;
+- every cheat is available in Title Update 6.
+
+Jump Height in Title Update 6: the solver `8231E980` calls slot 208 of the component at character+1260 (`822D25E8`,
+which calls slot 212 `822D5688` for the velocity `(displacement - scale * g * time^2) / time`). The
+`crackdown_jump_launch_displacement` site at `8231EAA0` raises the displacement so that velocity is sqrt(factor) times
+the original, the same rule Base applies to its launch velocity.
 
 `tests/guest_isolation_tests.cpp` checks that each guest has one descriptor, only the selected one reaches the runtime,
 and every binding names a function its own guest declares. `tests/content_state_tests.cpp` covers start-up selection.
@@ -108,7 +113,5 @@ and a header that fails verification or a pack without the capability is left as
 
 ## Known gaps
 
-- Jump Height is not available with Title Update 6. Its launch code moved to a virtual call on a character sub-object,
-  so no binding exists. `Supported(Cheat::JumpHeight)` is false for that build and the launcher shows it as unavailable.
 - Three Title Update 6 functions use the exact 1/30 step with no base counterpart and are not scaled above 30 FPS:
   8221e810, 8254f7d8 and 82567548. These need a runtime check at 60 and 120 FPS.

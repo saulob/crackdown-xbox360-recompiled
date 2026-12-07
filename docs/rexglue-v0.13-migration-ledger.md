@@ -8,7 +8,7 @@
   `271F501FF54B751F3CC70E2F018187B114EEB1EFCC71823F2B3C30163F0810D3`. Every runtime file hash in `baseline.env` comes from these
   two archives.
 - **Original inventory**: `143` patches (`122` Windows, `108` Linux)
-- **Final inventory**: `143` patches (`122` Windows, `108` Linux), 0180 included (see Patches added after the migration)
+- **Final inventory**: `145` patches (`124` Windows, `110` Linux), 0182 included (see Patches added after the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.13`. `patches/rexglue-sdk-v0.12` and `patches/rexglue-sdk`
   (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
 
@@ -198,6 +198,8 @@ count is `PadInput::kCount`. The keyboard layer table in `src/hid/keyboard_mouse
 | Patch | Platform | Purpose |
 | :--- | :--- | :--- |
 | `0180-ui-achievement-toast-heading.patch` | shared | Exports `rex::ui::SetAchievementToastHeading` (new header `rex/ui/achievement_toast_text.h`) so the achievement unlocked notification is not headed in English when the title runs in Brazilian Portuguese; no class layout or interface version changes |
+| `0181-ui-vector-font-and-framebuffer-scale.patch` | shared | The in-game ImGui host loads a system vector font (Segoe UI, Arial, Noto Sans, DejaVu Sans or Liberation Sans) and sets `io.DisplayFramebufferScale` to the content scale, so glyphs are baked at the framebuffer density instead of scaling the 10 px bitmap font, at a 14 px logical size; no class layout or interface version changes |
+| `0182-native-ui-hd-telemetry.patch` | shared | Bounded `NATIVE_UI_HD` log lines for each distinct resolve (`draw_state::GetResolveInfo`) and each distinct 2D texture binding (the shared texture cache binding update), both in code shared by D3D12 and Vulkan; no class layout or interface version changes |
 
 ## API and ABI
 

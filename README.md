@@ -104,7 +104,7 @@ Everything comes from your own files. The port includes no game files, updates o
 | Content | What it is |
 | --- | --- |
 | **Base game** | Your Crackdown disc image or its extracted files |
-| **Title Update 6** | The update's Xbox 360 package. Adds its game fixes and content. The **Jump Height** cheat is not available with it |
+| **Title Update 6** | The update's Xbox 360 package. Adds its game fixes and content. Every cheat works with it |
 | **Four-Play Pack** | The DLC's Xbox 360 package |
 | **Free-For-All Pack** | The DLC's Xbox 360 package. It needs Title Update 6, which cannot be removed while the pack is installed |
 | **Getting Busy** | Its weapons, Agency vehicles and activities, such as Street Racing, come with the Free-For-All Pack. Switch it **On** or **Off** on the DLC page; it is on by default |
@@ -225,15 +225,16 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 - **Skip intro**: starts directly at the title screen, without the startup videos. Off by default.
 - **Free Aim**: aim without target lock-on. Off by default.
 - **Frame rate**: 30 (Original), 60 (Recommended), 90, 120, 144, 165, 240 or Unlimited
+- **Frame counter**: shows the frame rate and frame time (`60 FPS  16.7 ms`) in the top-right corner. Hidden by default. Press **F2** while playing to show or hide it for the session.
 - **Frame rate in title**: shows the frame rate in the window title, for example `Crackdown Recompiled | FPS: 60.00`. On by default.
 - **Render resolution in title**: shows the render resolution in the window title, for example `Crackdown Recompiled | 2560x1440 | FPS: 60.00`. Off by default.
-- **Frame counter**: shows the frame rate and frame time (`60 FPS  16.7 ms`) in the top-right corner. Hidden by default. Press **F2** while playing to show or hide it for the session.
 
 ### Cheats
 Optional gameplay modifiers, all off by default. They start with the values saved here, and **F10** in the game changes them for that session only, without touching the launcher settings (keyboard: **Up** / **Down**, **Enter**, **Esc**; controller: D-pad or left stick, **A**, **B**). Cheats apply to the local player in single player only.
-- **Infinite Health**, **No Fall Damage**, **Infinite Ammo** and **Infinite Vehicle Health** (the vehicle you drive): Off or On
-- **Movement Speed** and **Jump Height**: Off, 2x, 4x, 6x, 8x or 10x. Jump Height is not available with Title Update 6.
-- **Vehicle Speed**: Off, 2x, 4x or 6x
+- **Infinite Health**, **No Fall Damage**, **Infinite Ammo**, **Infinite Grenades** (independent of Infinite Ammo) and **Infinite Vehicle Health** (the vehicle you drive): Off or On
+- **Movement Speed**: Off, 2x, 4x, 6x, 8x or 10x.
+- **Jump Height**: Off, 2x, 4x, 6x, 8x, 10x, 15x, 20x, 25x or 30x. It multiplies the apex height in the base game and in Title Update 6.
+- **Vehicle Speed**: Off, 2x, 4x or 6x. Raises the engine torque and the engine rev limit of the vehicle you drive, so both acceleration and top speed grow
 - **Agility Orbs on Map** and **Hidden Orbs on Map**: Off, Minimap, or Minimap + World. Marks the orbs you have not collected yet, green for agility and magenta for hidden, on the minimap and, with Minimap + World, on the pause menu's city and district maps.
 
 ### Controls

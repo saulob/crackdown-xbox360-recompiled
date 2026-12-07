@@ -268,6 +268,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     }
     crackdown::ApplyDetailedLogging();
     ApplyPipelineWorkerLimit();
+    crackdown::ApplyResolutionScale(rex::SettingLayer::kFile);
     crackdown::ApplyMultisampling(rex::SettingLayer::kFile);
     // Auto needs the monitor's size, which SDL reports only once it has started (always on Linux).
     if (crackdown::ParseAspectRatio(crackdown::Settings().aspect_ratio.Get()) == crackdown::AspectRatio::kAuto) {
@@ -485,6 +486,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
                                     std::to_string(crackdown::SelectGameLanguage(GameRoot()).xbox_language), kLayer);
     crackdown::ApplyAspectRatio(kLayer);
     crackdown::ApplyInternalRenderPath(kLayer);
+    crackdown::ApplyResolutionScale(kLayer);
     crackdown::ApplyMultisampling(kLayer);
     crackdown::ApplyGraphicsAdapter(kLayer);
     ApplyPipelineWorkerLimit();

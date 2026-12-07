@@ -68,6 +68,12 @@ registers = ["f0", "f13"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x8231EAA0
+name = "crackdown_jump_launch_displacement"
+registers = ["f1", "f2", "r3", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
 address = 0x822E72B8
 name = "crackdown_ragdoll_pose_dt"
 registers = ["f1", "r30"]
@@ -430,4 +436,16 @@ after_instruction = false
 address = 0x8277307C
 name = "crackdown_xui_element_opacity"
 registers = ["r3", "r4", "r31"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8234353C
+name = "crackdown_grenade_throw_decision"
+registers = ["r10", "r11", "r31", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x823435B4
+name = "crackdown_grenade_throw_spent"
+registers = ["r31"]
 after_instruction = false

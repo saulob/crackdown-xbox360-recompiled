@@ -50,6 +50,7 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"cheat_jump_height", "crackdown.cheat_jump_height"},
     {"cheat_no_fall_damage", "crackdown.cheat_no_fall_damage"},
     {"cheat_infinite_ammo", "crackdown.cheat_infinite_ammo"},
+    {"cheat_infinite_grenades", "crackdown.cheat_infinite_grenades"},
     {"cheat_infinite_vehicle_health", "crackdown.cheat_infinite_vehicle_health"},
     {"cheat_vehicle_speed", "crackdown.cheat_vehicle_speed"},
     {"cheat_agility_orbs_on_map", "crackdown.cheat_agility_orbs_on_map"},

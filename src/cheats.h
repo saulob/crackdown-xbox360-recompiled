@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -15,6 +16,7 @@ enum class Cheat : uint8_t {
   JumpHeight,
   NoFallDamage,
   InfiniteAmmo,
+  InfiniteGrenades,
   InfiniteVehicleHealth,
   VehicleSpeed,
   AgilityOrbsOnMap,
@@ -33,6 +35,7 @@ inline constexpr int kMapMinimapAndWorld = 2;
 
 inline constexpr std::array kToggleValues = {0, 1};
 inline constexpr std::array kMovementValues = {0, 2, 4, 6, 8, 10};
+inline constexpr std::array kJumpValues = {0, 2, 4, 6, 8, 10, 15, 20, 25, 30};
 inline constexpr std::array kVehicleValues = {0, 2, 4, 6};
 inline constexpr std::array kMapValues = {kMapOff, kMapMinimap, kMapMinimapAndWorld};
 
@@ -51,11 +54,13 @@ inline constexpr std::array kCheats = {
     CheatInfo{Cheat::MovementSpeed, Section::Player, Kind::Multiplier, "Movement Speed", "cheat_movement_speed",
               kMovementValues},
     CheatInfo{Cheat::JumpHeight, Section::Player, Kind::Multiplier, "Jump Height", "cheat_jump_height",
-              kMovementValues},
+              kJumpValues},
     CheatInfo{Cheat::NoFallDamage, Section::Player, Kind::Toggle, "No Fall Damage", "cheat_no_fall_damage",
               kToggleValues},
     CheatInfo{Cheat::InfiniteAmmo, Section::Weapons, Kind::Toggle, "Infinite Ammo", "cheat_infinite_ammo",
               kToggleValues},
+    CheatInfo{Cheat::InfiniteGrenades, Section::Weapons, Kind::Toggle, "Infinite Grenades",
+              "cheat_infinite_grenades", kToggleValues},
     CheatInfo{Cheat::InfiniteVehicleHealth, Section::Vehicle, Kind::Toggle, "Infinite Vehicle Health",
               "cheat_infinite_vehicle_health", kToggleValues},
     CheatInfo{Cheat::VehicleSpeed, Section::Vehicle, Kind::Multiplier, "Vehicle Speed", "cheat_vehicle_speed",
@@ -86,6 +91,21 @@ inline constexpr const CheatInfo& InfoOf(Cheat cheat) { return kCheats[static_ca
 
 // Whether this build's guest has what the cheat needs. An unsupported cheat is always Off.
 inline bool Supported(Cheat cheat) { return cheat != Cheat::JumpHeight || Layout().jump_height_cheat; }
+
+// The jump solver turns a target displacement over the air time into a launch velocity,
+// (displacement - gravity_term * time^2) / time. This returns the displacement that makes that velocity sqrt(factor)
+// times the original, so the apex height scales by factor.
+inline float ScaledLaunchDisplacement(float displacement, float time, float gravity_term, int factor) {
+  if (!(time > 0.0f) || factor <= 1) {
+    return displacement;
+  }
+  const float velocity_times_time = displacement - gravity_term * time * time;
+  return displacement + (std::sqrt(float(factor)) - 1.0f) * velocity_times_time;
+}
+
+// The engine is shown its rpm divided by the factor, so its rev limiter and torque curve act at factor times the
+// wheel speed: the native limit is what held the vehicle at its original top speed.
+inline float VirtualEngineRpm(float rpm, int factor) { return factor > 1 ? rpm / float(factor) : rpm; }
 
 // The value after `value` in the cheat's list, wrapping to Off after the last one.
 constexpr int NextValue(const CheatInfo& info, int value) {

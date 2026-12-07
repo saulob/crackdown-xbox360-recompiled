@@ -148,6 +148,8 @@ and the GPU plugin.
 | 0153 | linux | Linux counterpart of 0097: defines `rex::bit_scan_forward` inline in `include/rex/math.h` and removes the out-of-line definition in `src/core/math_gcc.cpp` |
 | 0154 | linux | Linux counterpart of 0100: indexes textures by base page (`textures_by_base_page_`) so `FindResolveCopyTargets` scans only textures on the resolve's page |
 | 0155 | linux | Vulkan counterpart of 0082 and 0101: skips `VulkanRenderTargetCache::PerformTransfersAndResolveClears` when `IsDrawStateMemoEnabled()` and there are no transfers or resolve clears, and reads/updates stencil tile bits in up to two contiguous runs |
+| 0181 | all | in-game ImGui loads a system vector font (Segoe UI or Arial; Noto Sans, DejaVu Sans or Liberation Sans on Linux) and sets `io.DisplayFramebufferScale` to the content scale so glyphs bake at the framebuffer density; the logical size is 14 px (it was 12); the bitmap font stays as the fallback |
+| 0182 | all | `NATIVE_UI_HD` session log lines from shared GPU code: each distinct resolve (guest region, surface pitch, samples, draw resolution scale, host copy size, destination) up to 48, and each distinct 2D texture the draws bind (size, format, filters, tiling) up to 96 |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

@@ -46,6 +46,7 @@ set(CRACKDOWN_SOURCES
     src/cache_device.cpp
     src/character_step_fixes.cpp
     src/cheat_hooks.cpp
+    src/grenade_cheat.cpp
     src/cheat_menu_input.cpp
     src/cheat_menu_overlay.cpp
     src/cheats.cpp

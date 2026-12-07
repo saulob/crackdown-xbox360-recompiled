@@ -77,6 +77,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "cheat_jump_height",
       "cheat_no_fall_damage",
       "cheat_infinite_ammo",
+      "cheat_infinite_grenades",
       "cheat_infinite_vehicle_health",
       "cheat_vehicle_speed",
       "cheat_agility_orbs_on_map",
@@ -298,6 +299,7 @@ void SyncSavedCheats() {
   cheats::SetSavedValue(Cheat::JumpHeight, Settings().cheat_jump_height.Get());
   cheats::SetSavedValue(Cheat::NoFallDamage, Settings().cheat_no_fall_damage.Get() ? 1 : 0);
   cheats::SetSavedValue(Cheat::InfiniteAmmo, Settings().cheat_infinite_ammo.Get() ? 1 : 0);
+  cheats::SetSavedValue(Cheat::InfiniteGrenades, Settings().cheat_infinite_grenades.Get() ? 1 : 0);
   cheats::SetSavedValue(Cheat::InfiniteVehicleHealth, Settings().cheat_infinite_vehicle_health.Get() ? 1 : 0);
   cheats::SetSavedValue(Cheat::VehicleSpeed, Settings().cheat_vehicle_speed.Get());
   cheats::SetSavedValue(Cheat::AgilityOrbsOnMap, Settings().cheat_agility_orbs_on_map.Get());
@@ -500,6 +502,7 @@ void GameSettings::Apply() const {
   ApplyAspectRatio(rex::SettingLayer::kRuntime,
                    fullscreen == pending_.end() ? std::nullopt : std::optional<bool>(fullscreen->second == "true"));
   ApplyInternalRenderPath();
+  ApplyResolutionScale();
   ApplyMultisampling();
   SetSettingText("kernel.user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
   SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
@@ -555,6 +558,13 @@ void ApplyAspectRatio(rex::SettingLayer layer, std::optional<bool> fullscreen) {
                 picture->height);
   } else {
     REXLOG_INFO("Aspect ratio: {} ({}x{})", InfoFor(aspect).key, picture->width, picture->height);
+  }
+}
+
+void ApplyResolutionScale(rex::SettingLayer layer) {
+  const std::string scale = std::to_string(std::max(1, int(Settings().resolution_scale.Get())));
+  if (SetSettingText("gpu.resolution_scale_x", scale, layer) && SetSettingText("gpu.resolution_scale_y", scale, layer)) {
+    REXLOG_INFO("Render resolution: draw resolution scale {}x{} (gpu.resolution_scale_x/_y)", scale, scale);
   }
 }
 

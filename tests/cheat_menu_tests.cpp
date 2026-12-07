@@ -1,8 +1,12 @@
 #include <cmath>
 #include <cstring>
 
+#include <algorithm>
+#include <utility>
+
 #include "cheat_menu_rules.h"
 #include "check.h"
+#include "frame_counter.h"
 
 using namespace crackdown;
 using namespace crackdown::cheats;
@@ -17,6 +21,7 @@ void TestMenuEntriesFollowTheSpecifiedLayout() {
                             "No Fall Damage",
                             "WEAPONS",
                             "Infinite Ammo",
+                            "Infinite Grenades",
                             "VEHICLE",
                             "Infinite Vehicle Health",
                             "Vehicle Speed",
@@ -45,8 +50,33 @@ void TestCheatRowsKeepTheOrderOfTheCheatTable() {
   CHECK(row == kCheatCount);
 }
 
+void TestJumpCyclesPast10xTo30xAndBack() {
+  ResetSession();
+  SetSavedValue(Cheat::JumpHeight, 0);
+  const int expected[] = {2, 4, 6, 8, 10, 15, 20, 25, 30, 0};
+  for (const int value : expected) {
+    CHECK(Cycle(Cheat::JumpHeight) == value);
+    CHECK(Factor(Cheat::JumpHeight) == (value ? value : 1));
+  }
+  CHECK(std::strcmp(ValueLabel(Kind::Multiplier, 30), "30x") == 0);
+  for (const int value : {15, 20, 25, 30}) {
+    CHECK(std::strlen(ValueLabel(Kind::Multiplier, value)) == 3 && ValueLabel(Kind::Multiplier, value)[2] == 'x');
+  }
+  ResetSession();
+  SetSavedValue(Cheat::JumpHeight, 25);
+  CHECK(Value(Cheat::JumpHeight) == 25);
+  for (const int value : kJumpValues) {
+    SetSavedValue(Cheat::JumpHeight, value);
+    CHECK(Value(Cheat::JumpHeight) == value);
+  }
+  CHECK(kJumpValues.back() == 30 && kMovementValues.back() == 10);
+  SetSavedValue(Cheat::JumpHeight, 12);
+  CHECK(Value(Cheat::JumpHeight) == 0);
+  ResetSession();
+}
+
 void TestMovementAndJumpCycleOffTo10xAndBack() {
-  for (const Cheat cheat : {Cheat::MovementSpeed, Cheat::JumpHeight}) {
+  for (const Cheat cheat : {Cheat::MovementSpeed}) {
     ResetSession();
     SetSavedValue(cheat, 0);
     const int expected[] = {2, 4, 6, 8, 10, 0};
@@ -144,20 +174,172 @@ void TestTurningOnRequestsARefillOnce() {
   ResetSession();
 }
 
-void TestMenuWidthFitsTheLongestLabel() {
-  CHECK(kMenuWidthEm >= 22.0f && kMenuWidthEm <= 24.0f);
+void TestMenuWidthFollowsTheMeasuredText() {
+  CHECK(kMenuWidthEm >= 18.0f && kMenuWidthEm <= 20.0f);
+  CHECK(std::fabs(kMenuWidthEm - (17.138f + kMenuColumnGapEm + kMenuChromeEm)) < 0.1f);
+  CHECK(std::fabs(kMenuMinScale / 1.51f - 0.95f) < 0.01f && kMenuColumnGapEm < 1.5f && kMenuChromeEm < 2.2f);
+  CHECK(std::fabs(kMenuChromeEm - 2.0f * (kMenuWindowPadXEm + kMenuRowPadXEm)) < 1e-6f);
+}
+
+// Segoe UI advance widths in em of the longest rows, measured with the real font (GDI+ at 100 px).
+void TestMeasuredRowsFitTheDefaultPanelInEnglishAndPortuguese() {
+  struct Row {
+    float label;
+    float value;
+  };
+  const Row english[] = {{9.673f, 0.85f}, {8.865f, 7.837f}, {9.301f, 7.837f}, {7.499f, 0.85f}};
+  const Row portuguese[] = {{12.669f, 8.852f}, {10.487f, 8.852f}};
+  const float em = 14.0f * kMenuMinScale;
+  float widest_english = 0.0f;
+  for (const Row& row : english) {
+    widest_english = std::max(widest_english, (row.label + row.value) * em);
+  }
+  float widest_portuguese = 0.0f;
+  for (const Row& row : portuguese) {
+    widest_portuguese = std::max(widest_portuguese, (row.label + row.value) * em);
+  }
+  const float footer = 15.01f * kMenuFooterShare * em;
+  const float english_width = MenuPanelWidth(em, widest_english, footer, 5000.0f);
+  const float portuguese_width = MenuPanelWidth(em, widest_portuguese, footer * 1.1f, 5000.0f);
+  CHECK(english_width >= widest_english + em * kMenuColumnGapEm + em * kMenuChromeEm - 0.01f);
+  CHECK(portuguese_width > english_width);
+  CHECK(portuguese_width >= widest_portuguese + em * kMenuColumnGapEm);
+  // The whole panel is about 5% smaller than at the previous 1.51 scale.
+  const float previous_em = 14.0f * 1.51f;
+  CHECK(std::fabs(em / previous_em - 0.95f) < 0.01f);
+  CHECK(std::fabs(english_width / MenuPanelWidth(previous_em, widest_english / em * previous_em,
+                                                 footer / em * previous_em, 5000.0f) - 0.95f) < 0.01f);
+  CHECK(kMenuFooterShare < 1.0f && kMenuRowHeightEm > 1.2f);
+}
+
+void TestPanelWidthSeparatesLabelFromValue() {
+  const float em = 20.0f;
+  const float wide = MenuPanelWidth(em, 700.0f, 100.0f, 5000.0f);
+  CHECK(wide == 700.0f + em * kMenuColumnGapEm + em * kMenuChromeEm);
+  CHECK(MenuPanelWidth(em, 300.0f, 900.0f, 5000.0f) == 900.0f + em * kMenuChromeEm);
+  CHECK(MenuPanelWidth(em, 700.0f, 100.0f, 500.0f) == 500.0f);
+}
+
+void TestSmallViewportsShrinkThePanelToFit() {
+  const float em = 20.0f;
+  const float needed = MenuNeededWidth(em, 700.0f, 300.0f);
+  CHECK(MenuFitScale(needed, needed + 1.0f) == 1.0f);
+  const float fit = MenuFitScale(needed, needed * 0.8f);
+  CHECK(fit > 0.79f && fit < 0.81f);
+  CHECK(MenuFitScale(needed, needed * 0.1f) == kMenuMinFit);
+  CHECK(MenuFitScale(needed, 0.0f) == 1.0f);
+  CHECK(MenuNeededWidth(em * fit, 700.0f * fit, 300.0f * fit) <= needed * 0.8f + 0.01f);
+}
+
+// The vertical layout DrawPanel produces: 4 headings, 10 rows and the two footer lines, item by item.
+void TestPanelHeightCountsEveryLineIncludingBothFooterLines() {
+  CHECK(CountSections() == 4 && kCheatCount == 10);
+  const float items = 2 + 2 * 4 + 10 + 2 + 2;
+  const float expected = 2 * kMenuPadYEm + 1.0f + kMenuFirstHeadingGapEm + 3 * kMenuHeadingGapEm + 4 * kMenuHeadingEm +
+                         10 * kMenuRowHeightEm + kMenuFooterGapEm + 2 * kMenuFooterShare +
+                         (items - 1) * kMenuItemSpacingEm;
+  CHECK(std::fabs(MenuHeightEm() - expected) < 1e-4f);
+  CHECK(std::fabs(MenuNeededHeight(20.0f) - (20.0f * expected + kMenuFixedPixels)) < 1e-3f);
+  // Session 062: 1024x576 logical with the frame counter, em 21.1 px, needed about 550 px of 576 and clipped the footer.
+  const float clipped_em = 14.0f * 1.51f;
+  const float counter = FrameCounterBottom(FrameCounterFontSize(576.0f));
+  CHECK(counter + clipped_em * 0.4f + MenuNeededHeight(clipped_em) + clipped_em * kMenuMarginEm > 576.0f);
+}
+
+// Physical 720p, 1080p, 1440p and 4K at 100%, 150% and 225% display scale, with and without the frame counter, in
+// English and Portuguese: after the width and height fits the whole panel, both footer lines included, is on screen.
+void TestPanelFitsEveryViewportAndDpiInEnglishAndPortuguese() {
+  const float english_row = 17.138f;
+  const float portuguese_row = 12.669f + 8.852f;
+  const float english_footer = 15.01f * kMenuFooterShare;
+  const float portuguese_footer = english_footer * 1.1f;
+  for (const float physical : {720.0f, 1080.0f, 1440.0f, 2160.0f}) {
+    for (const float dpi : {1.0f, 1.5f, 2.25f}) {
+      const float height = physical / dpi;
+      const float width = height * 16.0f / 9.0f;
+      for (const bool counter_shown : {false, true}) {
+        for (const auto& [row_em, footer_em] : {std::pair{english_row, english_footer},
+                                                std::pair{portuguese_row, portuguese_footer}}) {
+          float em = 14.0f * MenuScale(1.0f, width, 14.0f);
+          const float room = width - 2.0f * em * kMenuMarginEm;
+          const float counter = counter_shown ? FrameCounterBottom(FrameCounterFontSize(height)) : 0.0f;
+          const float top_em = counter_shown ? kMenuMarginEm * 0.5f : kMenuMarginEm;
+          const float fit = std::min(MenuFitScale(MenuNeededWidth(em, row_em * em, footer_em * em), room),
+                                     MenuHeightFit(em, height, counter, top_em));
+          CHECK(fit > kMenuMinFit);
+          em *= fit;
+          const float top = counter + em * top_em;
+          CHECK(top + MenuNeededHeight(em) + em * kMenuMarginEm <= height + 0.01f);
+          CHECK(MenuNeededWidth(em, row_em * em, footer_em * em) <= room + 0.01f);
+          CHECK(em * dpi >= 18.0f);
+          if (height >= 720.0f) {
+            CHECK(fit == 1.0f);
+          }
+        }
+      }
+    }
+  }
+}
+
+void TestFrameCounterIsLargerAndSitsAboveTheMenu() {
+  CHECK(kFrameCounterMinSize >= 18.0f);
+  CHECK(FrameCounterFontSize(1080.0f) > 18.0f && FrameCounterFontSize(1080.0f) < 19.0f);
+  CHECK(FrameCounterFontSize(2160.0f) > FrameCounterFontSize(1440.0f));
+  CHECK(FrameCounterFontSize(360.0f) == kFrameCounterMinSize);
+  const float size = FrameCounterFontSize(1080.0f);
+  CHECK(FrameCounterBottom(size) == size * (kFrameCounterInset + 1.0f + 2.0f * kFrameCounterPadY));
+  CHECK(FrameCounterBottom(size) > size * 2.0f);
+  GuestFrameStats stats{};
+  CHECK(!FrameCounterVisible(true, stats));
+  stats.frame_count = 10;
+  CHECK(FrameCounterVisible(true, stats) && !FrameCounterVisible(false, stats));
+  stats.fps = 59.6;
+  stats.frame_time_ms = 16.78;
+  CHECK(FrameCounterText(stats) == "60 FPS  16.8 ms");
+}
+
+void TestVehicleSpeedMovesTheRevLimiterWithTheFactor() {
+  const float limit = 6500.0f;
+  for (const int factor : {2, 4, 6}) {
+    CHECK(std::fabs(VirtualEngineRpm(limit * float(factor), factor) - limit) < 1e-3f);
+    CHECK(VirtualEngineRpm(limit, factor) < limit);
+  }
+  CHECK(VirtualEngineRpm(limit, 1) == limit);
+  CHECK(VirtualEngineRpm(limit, 0) == limit);
+  ResetSession();
+  SetSavedValue(Cheat::VehicleSpeed, 4);
+  CHECK(Factor(Cheat::VehicleSpeed) == 4);
+  Cycle(Cheat::VehicleSpeed);
+  Cycle(Cheat::VehicleSpeed);
+  CHECK(Value(Cheat::VehicleSpeed) == 0 && Factor(Cheat::VehicleSpeed) == 1);
+  CHECK(VirtualEngineRpm(limit, Factor(Cheat::VehicleSpeed)) == limit);
+  ResetSession();
+}
+
+void TestGrenadesAreAnIndependentWeaponToggle() {
+  const CheatInfo& grenades = InfoOf(Cheat::InfiniteGrenades);
+  CHECK(grenades.section == Section::Weapons && grenades.kind == Kind::Toggle);
+  CHECK(std::strcmp(grenades.label, "Infinite Grenades") == 0);
+  CHECK(std::strcmp(grenades.key, "cheat_infinite_grenades") == 0);
+  ResetSession();
+  SetSavedValue(Cheat::InfiniteGrenades, 1);
+  SetSavedValue(Cheat::InfiniteAmmo, 0);
+  CHECK(Enabled(Cheat::InfiniteGrenades) && !Enabled(Cheat::InfiniteAmmo));
+  Cycle(Cheat::InfiniteGrenades);
+  CHECK(!Enabled(Cheat::InfiniteGrenades));
+  ResetSession();
 }
 
 void TestSelectionStopsAtTheEnds() {
   CHECK(MoveSelection(0, -1) == 0);
   CHECK(MoveSelection(0, 1) == 1);
   CHECK(MoveSelection(int(kCheatCount) - 1, 1) == int(kCheatCount) - 1);
-  CHECK(MoveSelection(3, 5) == int(kCheatCount) - 1);
+  CHECK(MoveSelection(3, int(kCheatCount)) == int(kCheatCount) - 1);
 }
 
 void TestMenuScaleFollowsTheDisplayAndFitsTheScreen() {
   CHECK(std::fabs(MenuScale(1.0f, 1920.0f, 18.0f) - kMenuMinScale) < 1e-4f);
-  CHECK(MenuScale(2.0f, 1920.0f, 18.0f) > kMenuMinScale);
+  CHECK(MenuScale(3.0f, 1920.0f, 18.0f) > kMenuMinScale);
   const float narrow = MenuScale(3.0f, 400.0f, 18.0f);
   CHECK(narrow * kMenuWidthEm * 18.0f <= 400.0f * kMenuMaxWidthShare + 1e-3f || narrow == 1.0f);
 }
@@ -264,9 +446,18 @@ int main() {
   TestSessionChangeDoesNotChangeTheSavedValue();
   TestResetSessionRestoresTheSavedValue();
   TestTurningOnRequestsARefillOnce();
-  TestMenuWidthFitsTheLongestLabel();
+  TestMenuWidthFollowsTheMeasuredText();
+  TestMeasuredRowsFitTheDefaultPanelInEnglishAndPortuguese();
+  TestPanelHeightCountsEveryLineIncludingBothFooterLines();
+  TestPanelFitsEveryViewportAndDpiInEnglishAndPortuguese();
+  TestFrameCounterIsLargerAndSitsAboveTheMenu();
   TestSelectionStopsAtTheEnds();
   TestMenuScaleFollowsTheDisplayAndFitsTheScreen();
+  TestJumpCyclesPast10xTo30xAndBack();
+  TestPanelWidthSeparatesLabelFromValue();
+  TestVehicleSpeedMovesTheRevLimiterWithTheFactor();
+  TestSmallViewportsShrinkThePanelToFit();
+  TestGrenadesAreAnIndependentWeaponToggle();
   TestCloseGateWaitsForReleaseAndTimesOut();
   TestPadGateHidesInputOnlyWhileOpen();
   TestPadGateEventsForButtons();

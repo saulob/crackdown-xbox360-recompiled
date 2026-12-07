@@ -31,7 +31,7 @@ class CheatMenuOverlay final : public rex::ui::DialogBase {
   void TrackKeys();
   void ReadInput();
   void ActivateSelected();
-  void DrawEntry(const cheats::MenuEntry& entry, int row, float scale, const ImVec4& accent, const ImVec4& focus,
+  void DrawEntry(const cheats::MenuEntry& entry, int row, float em, const ImVec4& accent, const ImVec4& focus,
                  const ImVec4& dim);
   void DrawPanel(ImGuiIO& io);
 

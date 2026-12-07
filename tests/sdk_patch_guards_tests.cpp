@@ -620,9 +620,32 @@ void TestAchievementToastHeadingIsSettable() {
   CHECK(source.find("TranslateAchievementCatalog(runtime->GetAchievementManager())") != std::string::npos);
 }
 
+// 0181: the in-game ImGui bakes a vector font at the framebuffer density, with the bitmap font as the fallback.
+void TestOverlayFontIsVectorAtFramebufferDensity() {
+  const std::string patch = ReadPatch("0181-");
+  CHECK(ChangedLinesContain(patch, "+  io.DisplayFramebufferScale = ImVec2(content_scale_, content_scale_);"));
+  CHECK(ChangedLinesContain(patch, "io.Fonts->AddFontFromFileTTF(ui_font.string().c_str(), kUiFontSize"));
+  CHECK(ChangedLinesContain(patch, "AddFontFromMemoryCompressedBase85TTF(kProggyTinyCompressedDataBase85"));
+  CHECK(ChangedLinesContain(patch, "constexpr f32 kUiFontSize = 14.0f;"));
+}
+
+// 0182: production resolves and texture bindings are logged once per shape, in code both backends share.
+void TestNativeUiHdTelemetryIsBoundedAndShared() {
+  const std::string patch = ReadPatch("0182-");
+  CHECK(ChangedLinesContain(patch, "NATIVE_UI_HD resolve:"));
+  CHECK(ChangedLinesContain(patch, "NATIVE_UI_HD texture:"));
+  CHECK(ChangedLinesContain(patch, "seen.size() >= 48"));
+  CHECK(ChangedLinesContain(patch, "seen.size() >= 96"));
+  CHECK(patch.find("src/gpu/xenos/draw_state.cpp") != std::string::npos);
+  CHECK(patch.find("src/gpu/xenos/pipeline/texture/cache.cpp") != std::string::npos);
+  CHECK(patch.find("d3d12/") == std::string::npos && patch.find("vulkan/") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestNativeUiHdTelemetryIsBoundedAndShared();
+  TestOverlayFontIsVectorAtFramebufferDensity();
   TestAchievementToastHeadingIsSettable();
   TestXamEnumerateCountStartsAtZero();
   TestAbsorbedPatchesStayRetired();

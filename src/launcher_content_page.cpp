@@ -251,8 +251,6 @@ void ContentPage::Draw(trg::Ui& ui) {
     }
     if (blocked && (installed || damaged)) {
       card.detail = "Remove Free-For-All Pack before removing Title Update 6.";
-    } else if (state.title_update_usable) {
-      card.detail = "The Jump Height cheat is not available with it.";
     }
     if (installed) {
       card.actions.push_back({"Remove", !blocked, true});

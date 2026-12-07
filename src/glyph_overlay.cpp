@@ -26,6 +26,7 @@
 #include "game_files.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "native_ui_resolution.h"
 #include "setting_access.h"
 #include "sha256.h"
 
@@ -36,8 +37,7 @@ using crackdown::guest::Load32;
 using crackdown::guest::Plausible;
 
 // Bumped when the generated font changes for the same inputs, so caches rebuild.
-constexpr std::string_view kGeneratorVersion = "button-glyphs-3";
-constexpr uint32_t kAtlasScale = 2;
+constexpr std::string_view kGeneratorVersion = "button-glyphs-4";
 constexpr uint32_t kSlotGap = 4;
 constexpr std::string_view kMountPath = "\\Device\\CrackdownGlyphs";
 constexpr std::string_view kGamePartition = "\\Device\\Harddisk0\\Partition1";
@@ -233,7 +233,8 @@ bool MirrorLanguageFolder(const std::filesystem::path& source, const std::filesy
 // Builds the font into folder; the button slots on success.
 std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc, const std::vector<uint8_t>& dds,
                                                  const GlyphSheet& sheet, const std::vector<uint8_t>& text_font,
-                                                 uint32_t& glyph_count, const std::filesystem::path& folder) {
+                                                 uint32_t atlas_scale, uint32_t& glyph_count,
+                                                 const std::filesystem::path& folder) {
   auto metrics = fa::ParseAbc(abc);
   auto atlas = fa::ReadDds(dds);
   if (!metrics || !atlas || !fa::GlyphRectsFit(*metrics, atlas->width, atlas->height)) {
@@ -244,15 +245,16 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
     REXLOG_WARN("Button glyphs: original glyphs kept for this language ({})", conflict);
     return std::nullopt;
   }
-  fa::Image image = fa::Upscale(*atlas, kAtlasScale);
-  if (image.width == 0 || !fa::ScaleGlyphRects(*metrics, kAtlasScale)) {
+  fa::Image image = fa::Upscale(*atlas, atlas_scale);
+  if (image.width == 0 || !fa::ScaleGlyphRects(*metrics, atlas_scale)) {
     return std::nullopt;
   }
   glyph_count = uint32_t(metrics->glyphs.size());
   // Latin text is redrawn from the vector font at the new size; other atlases keep the interpolated pixels.
   if (atlas->width == fa::kLatinAtlasWidth && atlas->height == fa::kLatinAtlasHeight && !text_font.empty()) {
-    const uint32_t drawn = fa::RerenderTextGlyphs(image, *metrics, kAtlasScale, text_font);
-    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the system font", drawn);
+    const uint32_t drawn = fa::RerenderTextGlyphs(image, *metrics, atlas_scale, text_font);
+    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the system font at {} px per em", drawn,
+                uint32_t(fa::kAtlasEmPixels) * atlas_scale);
   }
 
   std::vector<ButtonSlot> buttons(crackdown::kButtonGlyphCount);
@@ -326,8 +328,12 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   }
 
   // The cache is valid for these exact inputs, binds and mouse mode included.
+  const int render_height = crackdown::NativeUiRenderHeight(crackdown::SettingInt("resolution_scale", 1),
+                                                             crackdown::SettingInt("internal_render_scale", 100));
+  const uint32_t atlas_scale = crackdown::NativeUiAtlasScale(render_height);
   crackdown::Sha256 hash;
   hash.Update(kGeneratorVersion.data(), kGeneratorVersion.size());
+  hash.Update(&atlas_scale, sizeof(atlas_scale));
   for (const auto* bytes : {&*abc, &*dds, &*manifest, &*sheet_dds, &text_font}) {
     hash.Update(bytes->data(), bytes->size());
   }
@@ -355,7 +361,7 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   }
   if (!buttons || !glyph_count) {
     const auto sheet = LoadSheet(*manifest, *sheet_dds);
-    buttons = sheet ? BuildFont(*abc, *dds, *sheet, text_font, glyph_count, folder) : std::nullopt;
+    buttons = sheet ? BuildFont(*abc, *dds, *sheet, text_font, atlas_scale, glyph_count, folder) : std::nullopt;
     const std::string rects = buttons ? WriteRects(*buttons) : std::string();
     if (!buttons || !WriteFile(folder / "rects.txt", std::vector<uint8_t>(rects.begin(), rects.end())) ||
         !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
@@ -363,6 +369,19 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
       return false;
     }
     REXLOG_INFO("Button glyphs: built the {} font in {}", language_key, folder.string());
+  }
+  {
+    auto header_word = [&](size_t offset) {
+      return dds->size() >= offset + 4 ? uint32_t((*dds)[offset]) | uint32_t((*dds)[offset + 1]) << 8 |
+                                             uint32_t((*dds)[offset + 2]) << 16 | uint32_t((*dds)[offset + 3]) << 24
+                                       : 0u;
+    };
+    const uint32_t width = header_word(16) * atlas_scale;
+    const uint32_t height = header_word(12) * atlas_scale;
+    REXLOG_INFO("NATIVE_UI_HD font atlas: {} source {}x{}, installed {}x{} at {}x ({} KiB BC3 with mips), logical canvas "
+                "1280x720, UI render height {}",
+                language_key, header_word(16), header_word(12), width, height, atlas_scale,
+                crackdown::Bc3ChainBytes(width, height) / 1024, render_height);
   }
 
   rex::filesystem::MountEntry mount;

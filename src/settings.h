@@ -74,9 +74,10 @@ class CrackdownSettings : public rex::SettingOwner {
               rex::kRequiresRestart);
   REX_SETTING(bool, cheat_infinite_health, false, "Infinite Health cheat");
   REX_SETTING(rex::i32, cheat_movement_speed, 0, "Movement Speed cheat: 0 (Off), 2, 4, 6, 8 or 10");
-  REX_SETTING(rex::i32, cheat_jump_height, 0, "Jump Height cheat: 0 (Off), 2, 4, 6, 8 or 10");
+  REX_SETTING(rex::i32, cheat_jump_height, 0, "Jump Height cheat: 0 (Off), 2, 4, 6, 8, 10, 15, 20, 25 or 30");
   REX_SETTING(bool, cheat_no_fall_damage, false, "No Fall Damage cheat");
   REX_SETTING(bool, cheat_infinite_ammo, false, "Infinite Ammo cheat");
+  REX_SETTING(bool, cheat_infinite_grenades, false, "Infinite Grenades cheat");
   REX_SETTING(bool, cheat_infinite_vehicle_health, false, "Infinite Vehicle Health cheat");
   REX_SETTING(rex::i32, cheat_vehicle_speed, 0, "Vehicle Speed cheat: 0 (Off), 2, 4 or 6");
   REX_SETTING(rex::i32, cheat_agility_orbs_on_map, 0,
@@ -136,6 +137,8 @@ std::string PlayerSettingText(std::string_view key);
 // Makes the backend's render target path the host one when Internal render resolution is below 100%. The path is
 // init-only, so call it while the app configures.
 void ApplyInternalRenderPath(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
+// Sets gpu.resolution_scale_x and _y, which the backend reads once at start, from the launcher's Render resolution.
+void ApplyResolutionScale(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
 // Sets the backend's adapter from the launcher's Graphics card choice, which becomes the first adapter when it names none
 // that is present. The adapter is init-only, so call it while the app configures.

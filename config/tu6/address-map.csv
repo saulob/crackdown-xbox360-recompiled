@@ -15,7 +15,8 @@ fn,vehicle damage C,824C1A10,82514B78,,,664,664,same code; vehicle field +7664; 
 fn,vehicle damage D,824D51B8,82533750,,,1304,1408,same code; state byte +3059 became +3043; ratio 0.86
 fn,engine torque,8249E808,824F1660,,,992,992,vehicle state +3064 became +3048; ratio 1.00
 fn,walk velocity,824FC190,8255ED88,,,2648,3424,caller maps; same velocity block; takes a new float argument; ratio 0.63
-fn,jump launch,822ECED0,,,,752,,launch velocity is no longer a character field; not mapped
+fn,jump launch,822ECED0,,,,752,,Base function hook; Title Update 6 reaches its launch through the crackdown_jump_launch_displacement site
+note,jump launch solver,,8231E980,,,,728,same vtable calls 100-120, 336 and 1108 as 822ECED0; velocity set by slot 208 of the component at character+1260 (822D25E8 -> slot 212 822D5688)
 fn,crt memcpy,82ABDF90,82B475B0,,,1056,1056,identical code; ratio 1.00
 fn,crt memmove,82AB5F10,82B3F930,,,192,192,identical code; ratio 1.00
 fn,crt memset,82ABDE40,82B47460,,,160,160,identical code; ratio 1.00
@@ -70,6 +71,7 @@ site,crackdown_ground_snap_decay,822A2DB8,822CBA70,EC000372,EC000372,,,fmuls f0,
 site,crackdown_ground_snap_lerp,822A2E28,822CBAE4,EDAD0032,EDAD0032,,,fmuls f13,f13,f0
 site,crackdown_first_gravity_step,822AA8F4,822D31EC,EC0005F2,EC0005F2,,,fmuls f0,f0,f23; f13 accumulator
 site,crackdown_ragdoll_pose_dt,822BA2E8,822E72B8,48011D19,48014089,,,character is r30 in TU6
+site,crackdown_jump_launch_displacement,,8231EAA0,,7D6903A6,,,mtctr before the slot 208 launch call; f1 displacement; f2 air time; r3 component; r30 character
 site,crackdown_hit_merge_window,822E191C,823128E0,396B000A,48000008,,,addi r11,r11,5 in TU6
 site,crackdown_ragdoll_tick_window,822BA48C,822E74F8,394B000F,394B000F,,,addi r10,r11,15 same
 site,crackdown_projectile_probe_dt,823672B0,8239E708,392101DC,392101DC,,,same stack slot r1+476
@@ -130,6 +132,7 @@ data,thrown_weapon_vtable_0,820991D8,820A0530,,,,,constructor maps with ratio 1.
 data,thrown_weapon_vtable_1,8209C3D0,8209C2B0,,,,,constructors map with ratio 1.0
 data,thrown_weapon_vtable_2,8209CA90,8209C988,,,,,constructor maps with ratio 1.0
 data,thrown_weapon_vtable_3,8209D0D8,8209CFE8,,,,,constructor maps with ratio 1.0
+data,thrown_weapon_vtable_4,820991D8,820A1DB0,,,,,TU6 only: direct user of the base throw 82399B28 and consume 82399CC8; ratio 1.0 on TU6; Base has no fifth class and repeats the first
 data,aim_action,82D94DB8,82E27C94,,,,,action id the targeting input asks the input object about
 layout,character_look_target,5040,3088,,,,,both look target readers
 layout,character_ragdoll_flags,4220,2436,,,,,start ragdoll: byte set became bit 0x20 of a flags byte
@@ -159,7 +162,8 @@ layout,camera_target,6352,6384,,,,,camera update
 layout,camera_previous_target,6368,6400,,,,,camera update
 layout,camera_listener_point,6384,6416,,,,,camera update
 layout,hit_merge_ticks,10,5,,,,,addi of the hit-reaction merge window
-layout,jump_height_cheat,1,0,,,,,launch solver no longer writes a character field
+layout,jump_height_cheat,1,1,,,,,Title Update 6 reaches the launch through the crackdown_jump_launch_displacement site
+data,jump_gravity_constant,8207047C,82070594,,,,,float the launch velocity multiplies by the gravity scale and the squared air time
 fn,orb pickup constructor,824EFD98,8254EF28,,,204,212,vtable write at offset 0 matches orb_pickup_vtable; allocation size 320 in both; ratio 0.98
 fn,orb pickup destructor,824EFE68,8254D8F8,,,156,156,vtable slot 0 of orb_pickup_vtable in both; ratio 1.00
 fn,orb list descriptor shown check,823E9490,824324E0,,,616,584,vtable slot 1 of orb_list_vtable in both; ratio 0.76
@@ -200,3 +204,5 @@ site,crackdown_xui_picture_matrix,,8269A44C,,480A1EB5,,,TU6 only masked vehicle 
 site,crackdown_xui_figure_fill,8270A0D0,827933C0,814B0008,814B0008,,,XUI solid fill sub_8270A0A8: lwz r10,8(r11) with r11 = fill mesh and r4 = render context, before its DrawPrimitiveUP or DrawIndexedPrimitiveUP
 site,crackdown_xui_figure_fill_restore,8270A160,82793450,38210070,38210070,,,XUI solid fill: addi r1,r1,112 on the exit shared by both draws
 site,crackdown_xui_element_opacity,826E9E24,8277307C,480213ED,48021485,,,XUI element render state: bl XuiRenderSetColorFactor(r3 dc, r4 factor) with r31 = element
+site,crackdown_grenade_throw_decision,82310538,8234353C,2B0A0000,2B0A0000,,,throw action keep-grenade bit test; r11 component; r31 equipped; r30 thrown; reserve +1316 spent after it
+site,crackdown_grenade_throw_spent,823105B0,823435B4,817C0010,817C0010,,,join after the throw action spent or kept the equipped grenade

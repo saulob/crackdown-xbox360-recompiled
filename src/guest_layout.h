@@ -24,7 +24,7 @@ struct GuestLayout {
   uint32_t camera_tuning;
   uint32_t presentation_flag;
   uint32_t frontend_singleton;
-  std::array<uint32_t, 4> thrown_weapon_vtables;
+  std::array<uint32_t, 5> thrown_weapon_vtables;
 
   uint32_t repeat_present_return;
   uint32_t console_language_return;
@@ -54,6 +54,8 @@ struct GuestLayout {
 
   uint32_t hit_merge_ticks;
   bool jump_height_cheat;
+  // The float the jump solver multiplies by the gravity scale and the squared air time.
+  uint32_t jump_gravity_constant;
 
   // Free Aim (src/free_aim.cpp); aim_action is the LT action id the lock-on input reads.
   uint32_t aim_action;
@@ -100,7 +102,7 @@ inline constexpr GuestLayout kLayoutBase = {
     .camera_tuning = 0x82DE258C,
     .presentation_flag = 0x82DE450A,
     .frontend_singleton = 0x835D3C70,
-    .thrown_weapon_vtables = {0x820991D8, 0x8209C3D0, 0x8209CA90, 0x8209D0D8},
+    .thrown_weapon_vtables = {0x820991D8, 0x8209C3D0, 0x8209CA90, 0x8209D0D8, 0x820991D8},
     .repeat_present_return = 0x826CE148,
     .console_language_return = 0x8232293C,
     .null_audio_return = 0x8225D5F0,
@@ -124,6 +126,7 @@ inline constexpr GuestLayout kLayoutBase = {
     .camera_listener_point = 6384,
     .hit_merge_ticks = 10,
     .jump_height_cheat = true,
+    .jump_gravity_constant = 0x8207047C,
     .aim_action = 0x82D94DB8,
     .character_targeting = 5152,
     .controller_zoomed = 4976,
@@ -158,7 +161,7 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .camera_tuning = 0x82E799DC,
     .presentation_flag = 0x82E7BA07,
     .frontend_singleton = 0x835FB5A0,
-    .thrown_weapon_vtables = {0x820A0530, 0x8209C2B0, 0x8209C988, 0x8209CFE8},
+    .thrown_weapon_vtables = {0x820A0530, 0x8209C2B0, 0x8209C988, 0x8209CFE8, 0x820A1DB0},
     .repeat_present_return = 0x827574F0,
     .console_language_return = 0x82356964,
     .null_audio_return = 0x82282388,
@@ -181,7 +184,8 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .camera_previous_target = 6400,
     .camera_listener_point = 6416,
     .hit_merge_ticks = 5,
-    .jump_height_cheat = false,
+    .jump_height_cheat = true,
+    .jump_gravity_constant = 0x82070594,
     .aim_action = 0x82E27C94,
     .character_targeting = 3188,
     .controller_zoomed = 7503,

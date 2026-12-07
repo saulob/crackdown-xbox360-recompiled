@@ -6,6 +6,7 @@
 .EXAMPLE
   .\tools\test.ps1                          # all pure-logic headless tests (backward-compatible default)
   .\tools\test.ps1 -Group all               # all headless tests (pure + patches + runner + runtime; graphical tests reported SKIPPED)
+  .\tools\test.ps1 -Cheats                  # cheat menu, FPS counter, grenade and jump hooks, ImGui font, native UI resolution
   .\tools\test.ps1 -Lote1                   # focused Lote 1 regression suite (pure + patches + headless runtime)
   .\tools\test.ps1 -Lote2                   # focused Lote 2 GPU hardening regression suite (pure + patches + runtime)
   .\tools\test.ps1 -Lote3                   # focused Lote 3 audio, XMA and mixer hardening suite (pure + patches + runtime)
@@ -41,6 +42,7 @@ param(
     [switch]$Lote16,
     [switch]$Lote17_5,
     [switch]$Patches,
+    [switch]$Cheats,
     [switch]$ListGroups,
     [int]$Jobs = 0,
     [switch]$Sequential,
@@ -62,7 +64,7 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 . (Join-Path $PSScriptRoot 'rexglue-migration-ledger.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
@@ -95,6 +97,7 @@ if (-not $requestedGroup) {
     elseif ($Lote16) { $requestedGroup = 'lote16' }
     elseif ($Lote17_5) { $requestedGroup = 'lote17_5' }
     elseif ($Patches) { $requestedGroup = 'patches' }
+    elseif ($Cheats) { $requestedGroup = 'cheats' }
     else { $requestedGroup = 'pure' }
 }
 
@@ -109,7 +112,7 @@ $pureGroupMap = @{
     audio_wave_timeout_tests         = @('pure', 'audio', 'lote3')
     button_glyph_plan_tests          = @('pure', 'graphics', 'input', 'lote8')
     character_step_fixes_tests       = @('pure', 'guest', 'timing', 'lote7')
-    cheat_menu_tests                 = @('pure', 'input', 'lote1', 'lote8')
+    cheat_menu_tests                 = @('pure', 'input', 'cheats', 'lote1', 'lote8')
     compensated_step_clock_tests     = @('pure', 'guest', 'cpu', 'timing', 'lote5', 'lote7')
     sha1_tests                       = @('pure', 'content')
     getting_busy_tests               = @('pure', 'content', 'launcher')
@@ -126,7 +129,7 @@ $pureGroupMap = @{
     expected_miss_tests              = @('pure', 'guest')
     font_atlas_tests                 = @('pure', 'graphics')
     frame_timing_tests               = @('pure', 'graphics', 'gpu', 'cpu', 'timing', 'lote5', 'lote6', 'lote7', 'lote10')
-    internal_render_scale_tests      = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7', 'lote15')
+    internal_render_scale_tests      = @('pure', 'graphics', 'gpu', 'display', 'cheats', 'lote6', 'lote7', 'lote15')
     multisampling_tests              = @('pure', 'graphics', 'gpu', 'launcher', 'display', 'lote6', 'lote7', 'lote9', 'lote15')
     renderer_setting_tests           = @('pure', 'graphics', 'launcher', 'lote9', 'lote10')
     sdk_developer_overlays_tests     = @('pure', 'input', 'launcher', 'patches', 'lote8', 'lote9')
@@ -135,7 +138,7 @@ $pureGroupMap = @{
     graphics_adapter_tests           = @('pure', 'graphics', 'display', 'lote4', 'lote7', 'lote9', 'lote10', 'lote15')
     guest_fault_region_tests         = @('pure', 'guest', 'diagnostics', 'lote1', 'lote4')
     guest_isolation_tests            = @('pure', 'guest', 'cpu', 'lote5')
-    guest_layout_tests               = @('pure', 'guest', 'cpu', 'lote5')
+    guest_layout_tests               = @('pure', 'guest', 'cpu', 'cheats', 'lote5')
     installer_sha256_tests           = @('pure', 'updater', 'lote12')
     installer_tests                  = @('pure', 'updater', 'lote12')
     lote13_build_diagnostics_tests   = @('pure', 'content', 'updater', 'diagnostics', 'lote13')
@@ -178,7 +181,7 @@ $pureGroupMap = @{
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10', 'lote15')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10', 'lote15')
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
-    sdk_patch_guards_tests           = @('pure', 'patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15')
+    sdk_patch_guards_tests           = @('pure', 'patches', 'cheats', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15')
     settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
     retired_settings_tests           = @('pure', 'launcher', 'lote9', 'lote10')
     native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
@@ -293,6 +296,8 @@ function Build-TestCatalog {
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
     $catalog.Add((Test-Step 'title memory cap refusal and removal on the production heap (headless runtime)' -Exe 'crackdown_title_memory_budget_tests' `
         -Target 'crackdown_title_memory_budget_tests' -Kind 'runtime' -Groups @('runtime', 'content', 'lote1') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'Infinite Grenades throw attribution and checked guest reads on the production heap (headless runtime)' `
+        -Exe 'crackdown_grenade_cheat_tests' -Target 'crackdown_grenade_cheat_tests' -Kind 'runtime' -Groups @('runtime') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'title thread shutdown tests (headless runtime)' -Exe 'crackdown_title_thread_shutdown_tests' `
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote1', 'lote3', 'lote4', 'lote5') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'audio hook guest memory while the runtime shuts down (headless runtime)' -Exe 'crackdown_guest_memory_shutdown_tests' `

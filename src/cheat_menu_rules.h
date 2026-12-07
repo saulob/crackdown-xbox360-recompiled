@@ -59,13 +59,81 @@ inline constexpr int MoveSelection(int selected, int step) {
   return std::clamp(selected + step, 0, static_cast<int>(kCheatCount) - 1);
 }
 
-// The panel is kMenuWidthEm wide. It grows with the display's content scale, a step below it (kMenuScaleStep) and never
-// under kMenuMinScale, and never takes more than kMenuMaxWidthShare of the screen.
-inline constexpr float kMenuWidthEm = 24.0f;
+// The panel's reference width, kMenuWidthEm, only limits how much of the screen it may take. Its real width is what
+// the longest row and the footer measure. It grows with the display's content scale, a step below it (kMenuScaleStep)
+// and never under kMenuMinScale, and never takes more than kMenuMaxWidthShare of the screen.
+inline constexpr float kMenuWidthEm = 19.4f;
 inline constexpr float kMenuMaxScale = 3.0f;
 inline constexpr float kMenuScaleStep = 0.75f;
-inline constexpr float kMenuMinScale = 1.25f;
+inline constexpr float kMenuMinScale = 1.43f;
 inline constexpr float kMenuMaxWidthShare = 0.45f;
+
+// The gap that keeps a row's label and value apart, the panel and row padding around them, the row height, and the
+// footer's text size as a share of the menu's.
+inline constexpr float kMenuColumnGapEm = 0.7f;
+inline constexpr float kMenuWindowPadXEm = 0.45f;
+inline constexpr float kMenuRowPadXEm = 0.3f;
+inline constexpr float kMenuChromeEm = 2.0f * (kMenuWindowPadXEm + kMenuRowPadXEm);
+inline constexpr float kMenuRowHeightEm = 1.45f;
+inline constexpr float kMenuFooterShare = 0.85f;
+
+// The panel's width in pixels: the widest row (its label beside its longest value) with the gap between them, or the
+// footer line when that is wider, plus the padding; never wider than the room the screen leaves.
+constexpr float MenuNeededWidth(float em, float longest_row, float footer_line) {
+  const float rows = longest_row + em * kMenuColumnGapEm;
+  return (rows > footer_line ? rows : footer_line) + em * kMenuChromeEm;
+}
+
+constexpr float MenuPanelWidth(float em, float longest_row, float footer_line, float room) {
+  const float needed = MenuNeededWidth(em, longest_row, footer_line);
+  return needed < room ? needed : room;
+}
+
+// The vertical layout DrawPanel uses, in em: padding, item spacing, heading text and the gaps above headings, the gap
+// above the footer, its two lines, and the screen margin. kMenuFixedPixels is the two separators and the border.
+inline constexpr float kMenuPadYEm = 0.45f;
+inline constexpr float kMenuItemSpacingEm = 0.12f;
+inline constexpr float kMenuHeadingEm = 0.85f;
+inline constexpr float kMenuFirstHeadingGapEm = 0.2f;
+inline constexpr float kMenuHeadingGapEm = 0.45f;
+inline constexpr float kMenuFooterGapEm = 0.15f;
+inline constexpr float kMenuMarginEm = 0.8f;
+inline constexpr float kMenuFixedPixels = 4.0f;
+
+// The title, each heading's gap and text, each row, the footer gap, the two footer lines, the spacing between all of
+// those items, and the padding above and below.
+constexpr float MenuHeightEm() {
+  const size_t headings = CountSections();
+  const size_t items = 2 + 2 * headings + kCheatCount + 2 + 2;
+  return 2.0f * kMenuPadYEm + 1.0f + kMenuFirstHeadingGapEm + kMenuHeadingGapEm * float(headings - 1) +
+         kMenuHeadingEm * float(headings) + kMenuRowHeightEm * float(kCheatCount) + kMenuFooterGapEm +
+         2.0f * kMenuFooterShare + kMenuItemSpacingEm * float(items - 1);
+}
+
+constexpr float MenuNeededHeight(float em) { return em * MenuHeightEm() + kMenuFixedPixels; }
+
+// On a viewport too narrow or too short for the panel the whole panel shrinks, never below kMenuMinFit of its size.
+inline constexpr float kMenuMinFit = 0.45f;
+
+// The share of `em` at which the panel, the space above it (`top_pixels` plus `top_em` em) and the bottom margin fit in
+// `display_height`.
+constexpr float MenuHeightFit(float em, float display_height, float top_pixels, float top_em) {
+  const float per_em = MenuHeightEm() + top_em + kMenuMarginEm;
+  const float largest = (display_height - top_pixels - kMenuFixedPixels) / per_em;
+  if (!(em > 0.0f) || !(largest < em)) {
+    return 1.0f;
+  }
+  const float fit = largest / em;
+  return fit > kMenuMinFit ? fit : kMenuMinFit;
+}
+
+constexpr float MenuFitScale(float needed, float room) {
+  if (!(needed > room) || !(room > 0.0f)) {
+    return 1.0f;
+  }
+  const float fit = room / needed;
+  return fit > kMenuMinFit ? fit : kMenuMinFit;
+}
 
 constexpr float MenuScale(float display_scale, float screen_width, float em_pixels) {
   const float display = display_scale < 1.0f ? 1.0f : (display_scale > kMenuMaxScale ? kMenuMaxScale : display_scale);

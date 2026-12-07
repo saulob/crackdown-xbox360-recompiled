@@ -40,6 +40,14 @@ const char* ValueLabel(Kind kind, int value) {
       return "8x";
     case 10:
       return "10x";
+    case 15:
+      return "15x";
+    case 20:
+      return "20x";
+    case 25:
+      return "25x";
+    case 30:
+      return "30x";
   }
   return "Off";
 }

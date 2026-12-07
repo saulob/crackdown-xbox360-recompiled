@@ -63,6 +63,8 @@ std::vector<LocatorDescriptor> BaseLocatorInventory() {
       {0x7D8802A6u, 0x485C1D75u, 0x3981FFB8u, 0x485C23A9u, 0x9421FEC0u, 0x7C7A1B78u, 0x7CBB2B78u, 0x3B3A0118u});
   add("Jump height", "JumpLaunch", kExe, 0x822ECED0u,
       {0x7D8802A6u, 0x487D1041u, 0xDBA1FFB8u, 0xDBC1FFC0u, 0xDBE1FFC8u, 0x9421FF30u, 0x7C7F1B78u, 0x7C9C2378u});
+  add("Infinite grenades", "crackdown_grenade_throw_decision", kExe, 0x82310538u,
+      {0x2B0A0000u, 0x419A0020u, 0x817F0000u, 0x38800002u, 0x7FE3FB78u, 0x816B0424u, 0x7D6903A6u, 0x4E800421u});
   add("Vehicle action", "VehicleAction", kExe, 0x824A1708u,
       {0x7D8802A6u, 0x4861C811u, 0x9421FF70u, 0x7C7F1B78u, 0x3D608207u, 0x39010050u, 0x396B22DCu, 0x3D40830Au});
   add("Apply language", "ApplyLanguage", kExe, 0x823819A0u,

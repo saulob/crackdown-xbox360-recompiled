@@ -447,3 +447,15 @@ address = 0x826E9E24
 name = "crackdown_xui_element_opacity"
 registers = ["r3", "r4", "r31"]
 after_instruction = false
+
+[[midasm_hook]]
+address = 0x82310538
+name = "crackdown_grenade_throw_decision"
+registers = ["r10", "r11", "r31", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x823105B0
+name = "crackdown_grenade_throw_spent"
+registers = ["r31"]
+after_instruction = false

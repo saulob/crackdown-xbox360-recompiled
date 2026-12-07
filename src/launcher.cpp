@@ -1529,12 +1529,12 @@ class LauncherDialog final : public rex::ui::DialogBase {
              "The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
              "console's own timing.",
              "crackdown_frame_rate", "60", cached_frame_rate_options_);
+    ui.Toggle("Frame counter", "Shows the game's frame rate and frame time in the corner. F2 toggles it while playing.",
+              "crackdown_show_frame_counter", false, "Hidden", "Shown");
     ui.Toggle("Frame rate in title", "Shows the game's frame rate in the window title: Crackdown Recompiled | FPS: 60.00",
               "crackdown_show_fps", true, "Off", "On");
     ui.Toggle("Render resolution in title", "Shows the game's render resolution in the window title",
               "crackdown_show_render_resolution", false, "Off", "On");
-    ui.Toggle("Frame counter", "Shows the game's frame rate in the corner. F2 toggles it while playing.",
-              "crackdown_show_frame_counter", false, "Hidden", "Shown");
   }
 
   static std::vector<trg::Option> CheatOptions(cheats::Kind kind, std::span<const int> values) {
@@ -1555,15 +1555,12 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ui.Toggle("Infinite Health", "Your character takes no damage.", "cheat_infinite_health", false, "Off", "On");
     ui.Combo("Movement Speed", "How much faster your character moves on foot.", "cheat_movement_speed", "0",
              MultiplierOptions(cheats::kMovementValues));
-    if (LayoutFor(content::SelectGuestBuild(content_->State())).jump_height_cheat) {
-      ui.Combo("Jump Height", "How much higher your character jumps.", "cheat_jump_height", "0",
-               MultiplierOptions(cheats::kMovementValues));
-    } else {
-      ui.Info("Jump Height", "Not available with Title Update 6.");
-    }
+    ui.Combo("Jump Height", "How much higher your character jumps.", "cheat_jump_height", "0",
+             MultiplierOptions(cheats::kJumpValues));
     ui.Toggle("No Fall Damage", "Falling does not hurt your character.", "cheat_no_fall_damage", false, "Off", "On");
     ui.Heading("WEAPONS");
     ui.Toggle("Infinite Ammo", "Weapons never run out of ammunition.", "cheat_infinite_ammo", false, "Off", "On");
+    ui.Toggle("Infinite Grenades", "Grenades never run out.", "cheat_infinite_grenades", false, "Off", "On");
     ui.Heading("VEHICLE");
     ui.Toggle("Infinite Vehicle Health", "The vehicle you drive takes no damage.", "cheat_infinite_vehicle_health",
               false, "Off", "On");

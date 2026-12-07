@@ -173,6 +173,8 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     include(../cmake/crackdown_launcher.cmake)
     crackdown_add_headless_runtime_test(crackdown_physical_heap_stress physical_heap_stress.cpp)
     crackdown_add_headless_runtime_test(crackdown_title_memory_budget_tests title_memory_budget_tests.cpp)
+    crackdown_add_headless_runtime_test(crackdown_grenade_cheat_tests grenade_cheat_tests.cpp)
+    target_sources(crackdown_grenade_cheat_tests PRIVATE ../src/grenade_cheat.cpp)
 
     # Title and Settings() users: setting_access.cpp resolves the settings the runtime registers.
     crackdown_add_headless_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)

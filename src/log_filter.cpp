@@ -54,6 +54,9 @@ constexpr std::string_view kEssentialInfo[] = {
     "Gameplay: guest main thread starting",
     "Window closing",
     "Title terminated",
+    "GRENADE_CHEAT ",
+    "UI_DIAG ",
+    "NATIVE_UI_HD ",
 };
 
 // The logger calls Write under its sink mutex, so the file sink needs no lock of its own.
