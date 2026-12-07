@@ -52,8 +52,8 @@ class CrackdownSettings : public rex::SettingOwner {
               "Graphics card: the index the backend's adapter setting takes; anything else uses the first adapter");
   REX_SETTING(std::string, aspect_ratio, "16:9",
               "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3, 5:4, or auto for the display's shape");
-  REX_SETTING(std::string, language, "en-US", "Game language as a Local folder name, such as en-US or fr-FR");
-  REX_SETTING(std::string, launcher_language, "en", "Launcher UI language: en or pt-BR");
+  REX_SETTING(std::string, language, "en-US",
+              "Language of the game, the launcher and the overlays: en-US, pt-BR, fr-FR and so on");
   REX_SETTING(rex::i32, launcher_x, 0, "Launcher window left edge, written by the launcher");
   REX_SETTING(rex::i32, launcher_y, 0, "Launcher window top edge, written by the launcher");
   REX_SETTING(rex::i32, launcher_width, 0, "Launcher window restored width, written by the launcher");

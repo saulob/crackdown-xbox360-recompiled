@@ -45,6 +45,7 @@
 #include "free_aim.h"
 #include "game_files.h"
 #include "glyph_overlay.h"
+#include "localization/localization_overlay.h"
 #include "graphics_adapters.h"
 #include "guest_build.h"
 #include "guest_fault_log.h"
@@ -280,6 +281,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     REXLOG_INFO("Guest build: {}", crackdown::GuestBuildName(crackdown::RunningBuild()));
     LogSessionHardwareSummary();
     LogSaveGeneration();
+    StartPortuguesePreparation();
     REXLOG_INFO("Save compatibility: {}", crackdown::SaveCompatibilityName(startup_.content.save));
     crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Logging and settings initialized");
 
@@ -334,8 +336,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     LogInstalledContent(title);
     MountCacheDevice(title.GetFileSystem(), UserRoot());
     crackdown::InstallCrashDiagnostics(title.GetMembase().GetBase());
-    crackdown::InstallGlyphOverlay(title.GetFileSystem(), &GetInput(), GameRoot(), UserRoot(),
-                                   crackdown::ActiveGameLanguage().key);
+    InstallLanguageFolders(title.GetFileSystem());
     const crackdown::WindowSize picture{crackdown::ActiveCanvasWidth(), crackdown::kCanvasHeight};
     REXLOG_INFO("{}", crackdown::DescribeInternalRenderResolution(
                           picture, std::max(1, crackdown::SettingInt("resolution_scale", 1)),
@@ -539,6 +540,64 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
 
   // The folders as the command line, the config and the defaults resolve them.
   std::filesystem::path UserRoot() { return REX_PATHS().user_root.Get(); }
+
+  // The language folder the title reads, with modern button glyphs; under Brazilian Portuguese the prepared translation
+  // stands in for Local\en-US (and the update's), and a failure leaves the English text.
+  void InstallLanguageFolders(rex::filesystem::IFileSystem& file_system) {
+    const crackdown::GameLanguage& language = crackdown::ActiveGameLanguage();
+    crackdown::GlyphLanguageFolder folder{language.local_folder, language.local_folder, {}};
+    crackdown::localization::PortugueseFolders portuguese;
+    if (crackdown::IsPortugueseBrazil(language.key)) {
+      const PortugueseInputs inputs = MakePortugueseInputs();
+      const auto waiting = std::chrono::steady_clock::now();
+      portuguese = crackdown::localization::TakePortuguesePreparation(inputs.game, inputs.update, inputs.user_data,
+                                                                      inputs.free_for_all);
+      const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - waiting);
+      REXLOG_INFO("Portuguese text: {}; the title start waited {} ms for it", portuguese.summary, waited.count());
+      if (portuguese.ready) {
+        folder = {language.local_folder, language.key, portuguese.game, true};
+      }
+    }
+    if (folder.source.empty()) {
+      const auto font = crackdown::FindGameFile(GameRoot(), "Local/" + folder.guest_folder + "/Crackdown_Font.abc");
+      folder.source = font ? font->parent_path() : GameRoot() / "Local" / folder.guest_folder;
+    }
+    crackdown::InstallGlyphOverlay(file_system, &GetInput(), folder, UserRoot());
+    if (portuguese.ready) {
+      const bool active = crackdown::localization::LinkPortugueseFolders(file_system, portuguese);
+      REXLOG_INFO("Portuguese text: {}", active ? "active" : "not linked, English text kept");
+    }
+  }
+  struct PortugueseInputs {
+    std::filesystem::path game;
+    std::filesystem::path update;
+    std::filesystem::path user_data;
+    std::filesystem::path free_for_all;
+  };
+
+  PortugueseInputs MakePortugueseInputs() {
+    PortugueseInputs inputs{GameRoot(), {}, UserRoot(), {}};
+    if (crackdown::RunningBuild() == crackdown::content::GuestBuild::kTitleUpdate6) {
+      inputs.update = crackdown::TitleUpdateFolder(inputs.user_data);
+      const auto* identity = crackdown::content::IdentityOf(crackdown::content::DlcPack::kFreeForAll);
+      std::error_code ec;
+      inputs.free_for_all = crackdown::DlcFolder(inputs.user_data) / identity->content_id;
+      if (!std::filesystem::is_directory(inputs.free_for_all, ec)) {
+        inputs.free_for_all.clear();
+      }
+    }
+    return inputs;
+  }
+
+  // The translated text is built on a worker while the window starts, so a launch that needs a rebuild never stalls it.
+  void StartPortuguesePreparation() {
+    if (crackdown::IsPortugueseBrazil(crackdown::ActiveGameLanguage().key)) {
+      const PortugueseInputs inputs = MakePortugueseInputs();
+      crackdown::localization::BeginPortuguesePreparation(inputs.game, inputs.update, inputs.user_data,
+                                                          inputs.free_for_all);
+    }
+  }
+
   std::filesystem::path GameRoot() {
     if (const auto given = args_.Get("game_data_root")) {
       return crackdown::PathFromUtf8(std::string(*given));

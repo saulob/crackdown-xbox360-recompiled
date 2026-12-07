@@ -1,0 +1,117 @@
+category	source	pt_br	status	notes
+agency	Agency	Agência	approved
+agency	Agent	Agente	approved	both genders: o/a Agente
+agency	Agency Director / the Director	Diretor da Agência / o Diretor	approved	voice of the Agency
+agency	Peacekeeper(s)	Pacificador(es)	approved	Agency police force
+agency	Supply Point	Ponto de Suprimentos	approved	Agency Supply Point = Ponto de Suprimentos da Agência
+agency	Agency Garage	Garagem da Agência	approved
+agency	Agency Tower	Torre da Agência	approved
+agency	Agency Tech	Tecnologia da Agência	approved
+agency	Extract / Extraction	Extrair / Extração	approved	return to a Supply Point
+agency	Dossier	Dossiê	approved
+agency	Agent Profile	Perfil do Agente	approved
+agency	Agent Fusion	Fusão de Agente	approved
+skill	Skill(s)	Habilidade(s)	approved
+skill	Agility	Agilidade	approved
+skill	Driving	Direção	approved
+skill	Explosives	Explosivos	approved
+skill	Firearms	Armas de Fogo	approved
+skill	Strength	Força	approved
+skill	Gadgets	Equipamentos	approved
+skill	4-Star	4 Estrelas	approved	4-star Agility rating = nível de 4 estrelas em Agilidade
+orb	Orb(s)	Orbe(s)	approved	masculine: o orbe
+orb	Agility Orb	Orbe de Agilidade	approved
+orb	Hidden Orb	Orbe Oculto	approved
+orb	Online Orb	Orbe Online	approved
+orb	Driving Orb	Orbe de Direção	approved
+activity	Rooftop Race	Corrida nos Telhados	approved
+activity	Road Race	Corrida de Rua	approved
+activity	Street Racing	Corrida de Rua	approved	the Street Racing pack/mode
+activity	Stunt Ring	Anel de Acrobacia	approved
+activity	Time Trial(s)	Contra o Relógio	approved
+activity	Checkpoint	Ponto de Controle	approved
+activity	Checkpoint Chase	Caça aos Pontos de Controle	approved	minigame name
+activity	Stockpile	Coleta de Orbes	approved	minigame name: collect orbs
+activity	Rocket Tag	Pega-Pega de Foguete	approved	minigame name
+activity	Mini-Game / Mini Games	Minijogo / Minijogos	approved
+activity	Keys to the City	Chaves da Cidade	approved
+activity	Free-For-All Pack	Free-For-All Pack	approved	DLC product name stays
+activity	Four-Play Pack	Four-Play Pack	approved	DLC product name stays
+activity	Vehicle Impounding	Apreensão de Veículos	approved
+activity	Impound / Impounded	Apreender / Apreendido	approved
+activity	Timed Campaign	Campanha Cronometrada	approved
+activity	Resurrect Gangs	Ressuscitar Gangues	approved
+crime	Gang(s)	Gangue(s)	approved
+crime	Gang member	Membro de gangue	approved
+crime	Kingpin	Chefão	approved	top boss of each gang
+crime	Boss / Gang boss	Chefe / Chefe de gangue	approved
+crime	Street Soldier	Soldado de Rua	approved
+crime	Civilian	Civil	approved	Civilian Casualties = Baixas Civis
+crime	Los Muertos	Los Muertos	approved	gang name stays
+crime	The Volk / Volk	os Volk / Volk	approved	gang name stays; article in Portuguese
+crime	Shai-Gen	Shai-Gen	approved	corporation name stays, feminine: a Shai-Gen
+crime	Muchachos / Mob / Corporation (gang ids)	Muchachos / Máfia / Corporação	approved
+place	Pacific City	Pacific City	approved	city name stays
+place	District / Island	Distrito / Ilha	approved
+mode	Campaign	Campanha	approved
+mode	Co-op	Cooperativo / Co-op	approved	Co-op in tight labels
+mode	Solo	Solo	approved
+mode	Crimes On / Crimes Off	Crimes Ligados / Crimes Desligados	approved
+mode	System Link	System Link	approved	Xbox feature name stays
+mode	Xbox Live / Marketplace	Xbox Live / Marketplace	approved
+mode	Quick Match / Custom Match	Partida Rápida / Partida Personalizada	approved
+mode	OptiMatch	OptiMatch	approved
+mode	Host / Join	Hospedar / Entrar	approved	Host Game = Hospedar Partida
+mode	Session	Sessão	approved
+mode	Leaderboard(s)	Placar(es)	approved
+mode	Achievement(s)	Conquista(s)	approved
+mode	Gamerscore	Gamerscore	approved
+mode	Downloadable Content	Conteúdo para Download	approved
+mode	Deathmatch	Mata-Mata	approved
+mode	Free Drive	Direção Livre	approved
+difficulty	Tough / Ruthless / Psychotic	Durão / Implacável / Psicótico	approved
+weapon	Firearm	Arma de fogo	approved
+weapon	Weapon(s)	Arma(s)	approved
+weapon	Pistol / Revolver	Pistola / Revólver	approved
+weapon	Shotgun	Escopeta	approved
+weapon	SMG	Submetralhadora (SMG)	approved	SMG in tight labels
+weapon	Assault Rifle	Fuzil de Assalto	approved
+weapon	Sniper rifle / Sniper Scope	Rifle de Precisão / Mira Telescópica	approved	Sniper in tight labels
+weapon	Machine Gun / Mini-Gun / Chain gun	Metralhadora / Minigun / Metralhadora giratória	approved
+weapon	Rocket Launcher	Lança-Foguetes	approved
+weapon	Homing	Teleguiado	approved
+weapon	Grenade / Grenade Launcher	Granada / Lança-Granadas	approved
+weapon	Cluster Grenade / Shrapnel Grenade	Granada de Fragmentação / Granada de Estilhaços	approved
+weapon	Proximity Charge / Limpet	Carga de Proximidade / Carga Adesiva	approved
+weapon	Harpoon Gun	Arpão	approved
+weapon	Ammo	Munição	approved
+weapon	brand names in quotes ('Punisher', 'Equalizer')	unchanged	approved	manufacturer and model names stay
+vehicle	Vehicle	Veículo	approved
+vehicle	Supercar / SUV / Truck	Supercarro / SUV / Caminhão	approved
+vehicle	Agency Supercar / SUV / Truck	Supercarro / SUV / Caminhão da Agência	approved
+vehicle	Handbrake	Freio de mão	approved
+vehicle	Horn	Buzina	approved
+control	Press <A>	Pressione <A>	approved	button tokens stay exactly
+control	Hold <B>	Segure <B>	approved
+control	Lock-on / Target Lock	Travar Mira	approved
+control	Aim / Precision Targeting	Mirar / Mira de Precisão	approved
+control	Sprint	Correr	approved
+control	Crouch	Agachar	approved
+control	Reload	Recarregar	approved
+control	Force Feedback	Vibração	approved
+control	Invert	Inverter	approved
+ui	Health / Stamina	Vida / Vigor	approved
+ui	Main Menu	Menu Principal	approved
+ui	Resume / Return to Game	Continuar / Voltar ao Jogo	approved
+ui	Options / Settings	Opções / Configurações	approved
+ui	Save / Saving / Saved game	Salvar / Salvando / Jogo salvo	approved	never "guardar"
+ui	Load / Loading	Carregar / Carregando	approved
+ui	Quit / Exit	Sair	approved
+ui	Back / Cancel / OK / Yes / No	Voltar / Cancelar / OK / Sim / Não	approved
+ui	Subtitles	Legendas	approved
+ui	Brightness / Gamma	Brilho / Gama	approved
+ui	Music Volume / SFX Volume	Volume da Música / Volume dos Efeitos	approved
+ui	Storage Device	Dispositivo de Armazenamento	approved
+ui	Gamer Profile / Sign in	Perfil de Jogador / Entrar (na conta)	approved
+ui	Mission / Mission failed	Missão / Missão Fracassada	approved
+ui	Credits	Créditos	approved

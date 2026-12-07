@@ -1,0 +1,151 @@
+# achievements: key, SHA-256 prefix of the English record, Brazilian Portuguese ("=" keeps the English)
+10|label	816e907750209f6e	Perito em Explosivos
+10|description	fd2ba340333fbff8	Exploda tudo até alcançar 4 estrelas em Explosivos
+10|unachieved	fd2ba340333fbff8	Exploda tudo até alcançar 4 estrelas em Explosivos
+11|label	fbd92f05bf3d3972	Atleta da Agência
+11|description	8c9c7a1d2c6f4b97	Corra e pule até alcançar 4 estrelas em Agilidade
+11|unachieved	8c9c7a1d2c6f4b97	Corra e pule até alcançar 4 estrelas em Agilidade
+12|label	66d40197b50c30e3	Piloto da Agência
+12|description	6cfbc9eb5dbc56b3	Acelere e derrape até alcançar 4 estrelas em Direção
+12|unachieved	6cfbc9eb5dbc56b3	Acelere e derrape até alcançar 4 estrelas em Direção
+13|label	808f8f80e8b9bc0c	Brigão da Agência
+13|description	ffddaa799719ab75	Soque, golpeie, chute e arremesse até alcançar 4 estrelas em Força
+13|unachieved	ffddaa799719ab75	Soque, golpeie, chute e arremesse até alcançar 4 estrelas em Força
+14|label	1865d6a6ab9c8a4d	Franco-Atirador
+14|description	d20960d6d88317f4	Acerte o alvo sempre para alcançar 4 estrelas em Armas de Fogo
+14|unachieved	d20960d6d88317f4	Acerte o alvo sempre para alcançar 4 estrelas em Armas de Fogo
+15|label	115470a6b02b8a32	Agente Mestre
+15|description	59617b315cfcdd7b	Alcance 4 estrelas nas cinco habilidades e depois encha ao máximo seus medidores de Status de Habilidades
+15|unachieved	59617b315cfcdd7b	Alcance 4 estrelas nas cinco habilidades e depois encha ao máximo seus medidores de Status de Habilidades
+18|label	1b425f65952552bc	Rei do Atropelo
+18|description	8c27283dc527caed	Atropele e massacre 175 membros de gangue enquanto dirige
+18|unachieved	8c27283dc527caed	Atropele e massacre 175 membros de gangue enquanto dirige
+20|label	98a2a07164267c67	Voo Alto
+20|description	8d778c30f782c1c4	Chegue ao topo da Torre da Agência
+20|unachieved	8d778c30f782c1c4	Chegue ao topo da Torre da Agência
+21|label	b8f33213290e839c	Fuzilamento
+21|description	4b014dbd2313354a	Mande bala: atire e mate 500 membros de gangue com armas de fogo
+21|unachieved	4b014dbd2313354a	Mande bala: atire e mate 500 membros de gangue com armas de fogo
+22|label	d85b34662a8114e0	Brigão de Mãos Nuas
+22|description	c4d43a78ebfab69a	Mate 150 membros de gangue com as próprias mãos (ou com objetos arremessados)
+22|unachieved	c4d43a78ebfab69a	Mate 150 membros de gangue com as próprias mãos (ou com objetos arremessados)
+23|label	08ad03134676194c	Homem-Bomba
+23|description	5225afcbec53edba	Mostre sua personalidade explosiva: mate 500 membros de gangue com explosivos
+23|unachieved	5225afcbec53edba	Mostre sua personalidade explosiva: mate 500 membros de gangue com explosivos
+26|label	784e979f1235d2d9	Agente Intocável
+26|description	5f6a116b32ce3cc9	Mate 200 membros de gangue sem morrer
+26|unachieved	5f6a116b32ce3cc9	Mate 200 membros de gangue sem morrer
+27|label	61e859e26891dda7	Corpo Voador
+27|description	9af17e80af8299dd	Use explosivos para manter um corpo no ar por 10 segundos
+27|unachieved	9af17e80af8299dd	Use explosivos para manter um corpo no ar por 10 segundos
+28|label	982f7f82d2605cd2	Carro Voador
+28|description	6ee8bc959bb3e842	Use explosivos para manter um carro no ar por sete segundos
+28|unachieved	6ee8bc959bb3e842	Use explosivos para manter um carro no ar por sete segundos
+29|label	1e8a140597b13bd0	Voo Perigoso
+29|description	aee311eb2d07d074	Faça um salto de 6 segundos com um veículo
+29|unachieved	aee311eb2d07d074	Faça um salto de 6 segundos com um veículo
+31|label	b92fc37487db422c	Nas Alturas
+31|description	d8538093573a890f	Atinja uma altura de 35 metros ou mais com um veículo
+31|unachieved	d8538093573a890f	Atinja uma altura de 35 metros ou mais com um veículo
+34|label	c8b2b276a25e28f5	Cambalhota
+34|description	41029339ed7aef76	Faça dois giros para frente em um único salto com um veículo em movimento
+34|unachieved	41029339ed7aef76	Faça dois giros para frente em um único salto com um veículo em movimento
+40|label	100a8748df751506	Dublê Contra o Relógio
+40|description	c8be2f2c6d7ae67c	Faça seis acrobacias com carros em 60 segundos
+40|unachieved	c8be2f2c6d7ae67c	Faça seis acrobacias com carros em 60 segundos
+59|label	3661256eec1a164b	=
+59|description	f7e69c627f98b4e7	Pule do topo da Torre da Agência e caia na água lá embaixo
+59|unachieved	f7e69c627f98b4e7	Pule do topo da Torre da Agência e caia na água lá embaixo
+60|label	4b1a801f8b1108c3	Dublê
+60|description	e0c6852982dde3a8	Faça cinco acrobacias com carros: giros para frente e para trás, capotagens e um salto longo
+60|unachieved	e0c6852982dde3a8	Faça cinco acrobacias com carros: giros para frente e para trás, capotagens e um salto longo
+61|label	f331a5f237aba5a3	Caça-Orbes
+61|description	19f4b36412dae406	Colete 300 Orbes Ocultos
+61|unachieved	19f4b36412dae406	Colete 300 Orbes Ocultos
+62|label	d127079b7517564e	Corredor Livre
+62|description	7ccf0b67d3d642bc	Colete 500 Orbes de Agilidade
+62|unachieved	7ccf0b67d3d642bc	Colete 500 Orbes de Agilidade
+63|label	f085e9958ce6de90	Guincheiro
+63|description	65087ee232184801	Tome 100 veículos controlados por gangues
+63|unachieved	65087ee232184801	Tome 100 veículos controlados por gangues
+64|label	e91fa956fa19c629	Dossiê Los Muertos
+64|description	a08561ba60083c9e	Ache todos os alvos do dossiê Los Muertos
+64|unachieved	a08561ba60083c9e	Ache todos os alvos do dossiê Los Muertos
+65|label	a73b26bec493617d	Dossiê Volk
+65|description	62a60f522497ff0c	Ache todos os alvos do dossiê Volk
+65|unachieved	62a60f522497ff0c	Ache todos os alvos do dossiê Volk
+66|label	4124ecb38a2716d6	Dossiê Shai-Gen
+66|description	fc9c1e36e15e8896	Ache todos os alvos do dossiê Shai-Gen
+66|unachieved	fc9c1e36e15e8896	Ache todos os alvos do dossiê Shai-Gen
+67|label	33e56803af6136e0	Primeiro Sangue
+67|description	804dd68f5abbebf1	Elimine o primeiro dos 21 chefes de gangue
+67|unachieved	804dd68f5abbebf1	Elimine o primeiro dos 21 chefes de gangue
+68|label	b23daee9e1be3cab	Faxineiro de Los Muertos
+68|description	ab806c7b6371190b	Mate Los Muertos: elimine todos os membros da gangue Los Muertos
+68|unachieved	ab806c7b6371190b	Mate Los Muertos: elimine todos os membros da gangue Los Muertos
+69|label	520c8bab2402b4fd	Faxineiro dos Volk
+69|description	5ff9b7a16446b4dd	Estripe os Volk: elimine todos os membros da gangue Volk
+69|unachieved	5ff9b7a16446b4dd	Estripe os Volk: elimine todos os membros da gangue Volk
+70|label	6a5ec7103c173fce	Faxineiro da Shai-Gen
+70|description	04f029bd5c4b4c2c	Assassine a Shai-Gen: mate todos os membros da gangue Shai-Gen
+70|unachieved	04f029bd5c4b4c2c	Assassine a Shai-Gen: mate todos os membros da gangue Shai-Gen
+71|label	898c6990895a0d34	A Trinca
+71|description	e25f9a71a2fe5b54	Limpe a cidade eliminando todos os membros das três gangues
+71|unachieved	e25f9a71a2fe5b54	Limpe a cidade eliminando todos os membros das três gangues
+72|label	9c6aa95845a73edc	Fúria
+72|description	ef55f2c4a034bf28	Cause o caos em sequências de 60 segundos
+72|unachieved	ef55f2c4a034bf28	Cause o caos em sequências de 60 segundos
+73|label	b07a69239dae8138	Leve-me ao Seu Ponto de Suprimentos
+73|description	f94db0d08a5044aa	Libere seu primeiro Ponto de Suprimentos
+73|unachieved	f94db0d08a5044aa	Libere seu primeiro Ponto de Suprimentos
+74|label	6853eebfc0727ca2	É Bom Estar Conectado
+74|description	c1b0dffbc2ec643d	Libere todos os Pontos de Suprimentos
+74|unachieved	c1b0dffbc2ec643d	Libere todos os Pontos de Suprimentos
+75|label	1d9d34db4042f565	Assassino Aéreo
+75|description	9570905737533d43	Atire e mate 5 membros de gangue em um único salto (no ar)
+75|unachieved	9570905737533d43	Atire e mate 5 membros de gangue em um único salto (no ar)
+76|label	21677a2067fe2bc0	Arremessador
+76|description	f0a3d2c327353f5a	Arremesse qualquer objeto (exceto granadas) a 62 metros ou mais
+76|unachieved	f0a3d2c327353f5a	Arremesse qualquer objeto (exceto granadas) a 62 metros ou mais
+77|label	81cafe5251be3ba0	Impacto Global
+77|description	da4ac202eecd972f	Mate 15 membros de gangue usando o Globo do Observatório
+77|unachieved	da4ac202eecd972f	Mate 15 membros de gangue usando o Globo do Observatório
+78|label	a2976d7d37a862ee	Rei dos Anéis
+78|description	c329a7f4200da831	Passe por todos os Marcadores de Acrobacia exclusivos
+78|unachieved	c329a7f4200da831	Passe por todos os Marcadores de Acrobacia exclusivos
+79|label	180874cc9ef3c898	Reação em Cadeia
+79|description	86234d876d29ebfd	Exploda 100 objetos explosivos em 60 segundos
+79|unachieved	86234d876d29ebfd	Exploda 100 objetos explosivos em 60 segundos
+86|label	daadc507f6831def	Dose Dupla
+86|description	3e6d211082d0074a	Diversão em dobro: complete sua primeira missão no modo Cooperativo
+86|unachieved	3e6d211082d0074a	Diversão em dobro: complete sua primeira missão no modo Cooperativo
+87|label	8fd8eed09d5f420f	Dupla Dinâmica
+87|description	fbd3f8d7035b56fb	Junte-se a um parceiro e complete todas as missões no modo Cooperativo
+87|unachieved	fbd3f8d7035b56fb	Junte-se a um parceiro e complete todas as missões no modo Cooperativo
+88|label	534e8905bf665e35	Rei da Estrada
+88|description	c850245663875db2	Complete todas as 14 Corridas de Rua
+88|unachieved	c850245663875db2	Complete todas as 14 Corridas de Rua
+89|label	05ebd7db5ee252ab	Acima de Nós
+89|description	355b0fa97acad463	Complete todas as 12 Corridas nos Telhados
+89|unachieved	355b0fa97acad463	Complete todas as 12 Corridas nos Telhados
+91|label	e903463702215cc3	Confiscador
+91|description	cf6c8a999968e6b8	Apreenda todos os veículos marcados e guarde-os na Garagem da Agência
+91|unachieved	cf6c8a999968e6b8	Apreenda todos os veículos marcados e guarde-os na Garagem da Agência
+92|label	7df4ab694fa71fae	Psicopata
+92|description	2146f032fd0f4485	Complete todas as missões Contra o Relógio na dificuldade Psicótico
+92|unachieved	2146f032fd0f4485	Complete todas as missões Contra o Relógio na dificuldade Psicótico
+93|label	019515db7dce01ee	Acumulador
+93|description	1925c1f21a767193	Complete qualquer minijogo Coleta de Orbes no modo Cooperativo em menos de 2 minutos e 30 segundos
+93|unachieved	1925c1f21a767193	Complete qualquer minijogo Coleta de Orbes no modo Cooperativo em menos de 2 minutos e 30 segundos
+94|label	c5d4ed3fe1fa59fc	Corredor de Rua
+94|description	af45c29d1c56fb58	Vença todas as Corridas de Rua com qualquer veículo
+94|unachieved	af45c29d1c56fb58	Vença todas as Corridas de Rua com qualquer veículo
+95|label	b7743a81214167f4	Corredor de Rua de Elite
+95|description	ba1a08cc51e14657	Vença todas as Corridas de Rua com todos os veículos disponíveis
+95|unachieved	ba1a08cc51e14657	Vença todas as Corridas de Rua com todos os veículos disponíveis
+96|label	7399753e87e0e382	Giro Maluco
+96|description	281a062492816acf	Faça 3 giros de qualquer tipo em um único salto com qualquer veículo
+96|unachieved	281a062492816acf	Faça 3 giros de qualquer tipo em um único salto com qualquer veículo
+97|label	ff12b80dd50fd446	Escudo Humano
+97|description	81536c8a6a01a938	Use o Arpão para prender 5 cadáveres de membros de gangue a um único veículo
+97|unachieved	81536c8a6a01a938	Use o Arpão para prender 5 cadáveres de membros de gangue a um único veículo

@@ -337,10 +337,10 @@ std::vector<trg::Option> RenderResolutionOptions(AspectRatio aspect, WindowSize 
   const WindowSize picture = RenderPicture(aspect, auto_shape);
   std::vector<trg::Option> options;
   for (int scale = 1; scale <= 4; ++scale) {
-    std::string label = scale == 1 ? "Original" : std::to_string(scale) + "x";
+    std::string label = scale == 1 ? Tr("Original") : std::to_string(scale) + "x";
     label += " \xE2\x80\x94 " + std::to_string(picture.width * scale) + "x" + std::to_string(picture.height * scale);
     if (scale == 2) {
-      label += " \xE2\x80\x94 Recommended for 1440p";
+      label += std::string(" \xE2\x80\x94 ") + Tr("Recommended for 1440p");
     }
     options.push_back({std::to_string(scale), label});
   }
@@ -386,12 +386,6 @@ class LauncherDialog final : public rex::ui::DialogBase {
     cached_aspect_options_ = AspectRatioOptions();
     for (const auto& [value, label] : FrameRateOptions()) {
       cached_frame_rate_options_.push_back({value, label});
-    }
-    for (const LauncherLanguageOption& opt : kLauncherLanguages) {
-      cached_launcher_languages_.push_back({opt.key, opt.label});
-    }
-    for (const GameLanguage& language : kGameLanguages) {
-      cached_game_languages_.push_back({language.key, language.label});
     }
     ApplyLanguageIfChanged();
     trg::SetTranslator(&TranslateLauncherText);
@@ -692,11 +686,18 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
   }
 
+  // The launcher follows the Language setting and switches as soon as it changes.
   void ApplyLanguageIfChanged() {
-    const std::string lang = settings_.Get(kLauncherLanguageSetting, kDefaultLauncherLanguage);
-    if (lang != last_language_) {
-      last_language_ = lang;
-      SetLauncherLanguage(lang);
+    const std::string lang = settings_.Get(kLanguageSetting, kDefaultLanguage);
+    if (lang == last_language_ && !cached_game_languages_.empty()) {
+      return;
+    }
+    last_language_ = lang;
+    SetActiveLanguage(LanguageFor(lang).key);
+    cached_render_res_valid_ = false;
+    cached_game_languages_.clear();
+    for (const GameLanguage* language : LanguageMenuOrder([](const char* label) { return Tr(label); })) {
+      cached_game_languages_.push_back({language->key, language->label});
     }
   }
 
@@ -1003,7 +1004,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const bool use_tu6 = content_ && content::SelectGuestBuild(content_->State()) == content::GuestBuild::kTitleUpdate6;
     const uint32_t xbox_language = LanguageFor(settings_.Get(kLanguageSetting, kDefaultLanguage)).xbox_language;
     return {paths_.game_dir, paths_.user_dir, use_tu6 ? TitleUpdateFolder(paths_.user_dir) : std::filesystem::path(),
-            game_files_ == GameFiles::kReady, use_tu6, xbox_language};
+            game_files_ == GameFiles::kReady, use_tu6, xbox_language, PortugueseBrazilSelected()};
   }
 
   void PageAchievements(trg::Ui& ui) {
@@ -1104,7 +1105,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   static void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text) {
     ui.Spacer(4);
     ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
-    ImGui::TextUnformatted(title.c_str());
+    ImGui::TextUnformatted(Tr(title).c_str());
     ImGui::PopStyleColor();
     ui.Help(text.c_str());
     ui.Spacer(4);
@@ -1116,8 +1117,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
       return;
     }
     const std::string picked =
-        folder ? trg::BrowseForFolder("Select the folder with the Crackdown disc contents")
-               : trg::BrowseForFile("Select your Crackdown disc image", {{"Xbox 360 disc image", "*.iso"}});
+        folder ? trg::BrowseForFolder(Tr("Select the folder with the Crackdown disc contents"))
+               : trg::BrowseForFile(Tr("Select your Crackdown disc image"), {{Tr("Xbox 360 disc image"), "*.iso"}});
     if (!picked.empty()) {
       StartInstall(PathFromUtf8(picked));
     }
@@ -1253,7 +1254,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       } else {
         REXLOG_INFO("Game install cancelled");
       }
-      launcher_->SetStatus(message.title + ". " + message.text, 6.0);
+      launcher_->SetStatus(Tr(message.title) + ". " + Tr(message.text), 6.0);
       return;
     }
     if (outcome->diagnostics_ready && result.status == InstallStatus::kWrongVersion) {
@@ -1264,7 +1265,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     REXLOG_WARN("Game install failed: {} ({})", message.title, result.detail);
     install_failure_ = message.title;
     install_failure_text_ = message.text;
-    launcher_->SetStatus("Install failed: " + install_failure_, 8.0);
+    launcher_->SetStatus(TrFormat("Install failed: %s", {Tr(install_failure_)}), 8.0);
   }
 
   void PageDisplay(trg::Ui& ui) {
@@ -1428,13 +1429,14 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const int current = settings_.GetInt("monitor", 0);
     auto label = [this](int index) {
       if (index <= 0) {
-        return std::string("Default");
+        return std::string(Tr("Default"));
       }
+      const std::string number = std::to_string(index);
       if (index > int(monitors_.size())) {
-        return "Display " + std::to_string(index) + " (not connected)";
+        return TrFormat("Display %s (not connected)", {number});
       }
       const MonitorInfo& m = monitors_[size_t(index - 1)];
-      return "Display " + std::to_string(index) + (m.primary ? " (primary)" : "") + "   " + Size(m.width, m.height);
+      return TrFormat(m.primary ? "Display %s (primary)" : "Display %s", {number}) + "   " + Size(m.width, m.height);
     };
     if (ImGui::BeginCombo("##monitor", label(current).c_str())) {
       for (int i = 1; i <= int(monitors_.size()); ++i) {
@@ -1457,8 +1459,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
       ui.Combo("Graphics card", "Selects which GPU renders the game and restarts the game window.",
                "crackdown_graphics_adapter", fallback_value.c_str(), cached_adapter_options_);
       if (gpu.fallback_active && !gpu.effective_name.empty()) {
-        const std::string note = "Configured GPU (" + gpu.configured + ") is unavailable; using " + gpu.effective_name +
-                                 " until you select another card.";
+        const std::string note = TrFormat("Configured GPU (%s) is unavailable; using %s until you select another card.",
+                                          {gpu.configured, gpu.effective_name});
         ui.Help(note.c_str());
       }
     } else if (hw.state == HardwareCacheState::kRefreshFailed || hw.state == HardwareCacheState::kConfirmedUnavailable) {
@@ -1505,11 +1507,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   void PageGameplay(trg::Ui& ui) {
-    if (ui.Combo("Launcher language", "Language used by the launcher interface. Changes apply immediately.",
-                 kLauncherLanguageSetting, kDefaultLauncherLanguage, cached_launcher_languages_)) {
+    if (ui.Combo(kLanguageLabel, kLanguageHelp, kLanguageSetting, kDefaultLanguage, cached_game_languages_)) {
       ApplyLanguageIfChanged();
     }
-    ui.Combo("Game language", kLanguageHelp, kLanguageSetting, kDefaultLanguage, cached_game_languages_);
     ui.Row("Player name",
            "Name shown for your local Xbox profile (up to 15 bytes). Leave empty for User.");
     const std::string saved_name = ui.settings().Get(kLocalPlayerNameKey, "");
@@ -2754,7 +2754,6 @@ class LauncherDialog final : public rex::ui::DialogBase {
   double monitors_listed_at_ = 0.0;
   bool cached_render_res_valid_ = false;
   std::vector<trg::Option> cached_frame_rate_options_;
-  std::vector<trg::Option> cached_launcher_languages_;
   std::vector<trg::Option> cached_game_languages_;
   std::filesystem::path cached_licenses_path_;
   BugReportFacts cached_bug_facts_;

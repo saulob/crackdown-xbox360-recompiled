@@ -43,6 +43,9 @@ fn,engine movie,826A8940,82730A70,,,288,208,movie path table MSGS/RTW_Logo at th
 fn,play video,82624A30,82696DA0,,,144,144,videos-disabled singleton byte +152 unchanged; ratio 0.92
 fn,sequence frame,82653FC0,826CD158,,,808,840,callback of the step table 4 5 6 7 8 10 8 10; calls the advance function; ratio 0.84
 fn,apply language,823819A0,823C1188,,,136,216,locale table order unchanged; call site maps; ratio 0.36
+fn,dlc digest check,,826FC858,,,,1264,Title Update 6 only (DLCValidate: Digest2.txt and the files it lists); one caller
+fn,music slider shown,826756B8,826F18D8,,,136,136,audio screen musicSlider: range 0-100; value from the options music volume; ratio 1.00
+fn,voice slider shown,82675740,826F1960,,,136,136,audio screen voiceOverSlider: range 0-100; value from the options voice volume; ratio 1.00
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
 fn,gameplay input,824F7B58,825591D0,,,1696,3096,local player gameplay input; reads the driving actions behind vehicle flags 0x18; the TU6 body calls targeting input; ratio 0.56
 fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
@@ -171,6 +174,9 @@ data,orb_list_vtable,820A83C8,820AD9D8,,,,,slots 0/1 are the matched position ge
 data,orb_supply_points,82DE2678,82E79AD4,,,,,allocation size 2816 (44 entries of 64 bytes) in both; the position getter indexes it at +64 with stride 64 in both
 data,orb_unset_pan,820722DC,820725DC,,,,,read by the orb pickup constructor and the pause map view's world-to-layout conversion identically in both
 data,orb_pan_factor,8207047C,82070594,,,,,base of the same constant block as orb_unset_pan in the pause map view's world-to-layout conversion
+data,options_object,835D47F8,835FC0E0,,,,,global the options accessor allocates (5556 and 5880 bytes) and returns
+layout,options_music_volume,1720,2032,,,,,float the music slider shows and its handler writes
+layout,options_voice_volume,1716,2028,,,,,float the voice slider shows and its handler writes
 site,crackdown_hud_fit_vertices,823D1508,82418998,482E8181,4832A089,,,HUD element draw: bl DrawVerticesUP; r5 vertex count; r6 24-byte vertices; both reach the same draw
 site,crackdown_hud_restore_vertices,823D150C,8241899C,38C00000,38C00000,,,instruction after the HUD element draw
 site,crackdown_hud_fit_vertices,823D98E4,8242157C,482DFDA5,483214A5,,,HUD quad-list batch (first pass) before DrawVerticesUP

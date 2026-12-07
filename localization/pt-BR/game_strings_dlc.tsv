@@ -1,0 +1,309 @@
+# game_strings_dlc: key, SHA-256 prefix of the English record, Brazilian Portuguese ("=" keeps the English)
+IDS_XUIFE_COLOUR_AGENCY	f0a588de69f10348	Padrão da Agência
+IDS_XUIFE_COLOUR_DARK_RED	ba19e9c3d5f49882	Vermelho
+IDS_XUIFE_COLOUR_DARK_GREEN	d486dfbd5fb57834	Verde
+IDS_XUIFE_COLOUR_DARK_BLUE	ec7d56a01607001e	Azul
+IDS_XUIFE_COLOUR_PURPLE	7d465fb9b9314846	Roxo
+IDS_XUIFE_COLOUR_BLACK	c6cfe6e4f129a346	Preto
+IDS_XUIFE_GAME_TYPE_CHEAT_MODE	3ba982ee98426c36	Chaves da Cidade
+IDS_XUIFE_GAME_TYPE_STREET_RACE	f78b99e860cf8d57	Corrida de Rua
+IDS_LIVE_GAME_TYPE_CHEAT_MODE	3ba982ee98426c36	Chaves da Cidade
+IDS_LIVE_GAME_TYPE_STREET_RACE	f78b99e860cf8d57	Corrida de Rua
+IDS_XUIFE_DLC_GAME_MODE	e6e46da3eb8631b2	É necessário um pacote adicional de conteúdo para download para usar este modo de jogo
+IDS_XUIFE_DLC_GAME_MODE_SOLO_FREE	16556f4a5ab493b0	É necessário um pacote adicional gratuito de conteúdo para download para jogar partidas solo neste modo de jogo. Deseja baixá-lo?
+IDS_XUIFE_DLC_GAME_MODE_SOLO_PAID	1fd1df6506096ecd	É necessário um pacote adicional de conteúdo para download para jogar partidas solo neste modo de jogo. Deseja comprá-lo?
+IDS_XUIFE_DLC_GAME_MODE_JOIN_FREE	785712b718dbe373	É necessário um pacote adicional gratuito de conteúdo para download para entrar em partidas neste modo de jogo. Deseja baixá-lo?
+IDS_XUIFE_DLC_GAME_MODE_JOIN_PAID	2b6342d0b814db2a	É necessário um pacote adicional de conteúdo para download para entrar em partidas neste modo de jogo. Deseja comprá-lo?
+IDS_XUIFE_DLC_GAME_MODE_HOST_FREE	321587152120934a	É necessário um pacote adicional gratuito de conteúdo para download para hospedar partidas neste modo de jogo. Deseja baixá-lo?
+IDS_XUIFE_DLC_GAME_MODE_HOST_PAID	0c569892aab23a23	É necessário um pacote adicional de conteúdo para download para hospedar partidas neste modo de jogo. Deseja comprá-lo?
+IDS_XUIFE_DLC_SKIN	7e9f24ac9c1f8328	É necessário um pacote adicional de conteúdo para download para usar este modelo de Agente
+IDS_XUIFE_DLC_SKIN_FREE	63636acae7034769	É necessário um pacote adicional gratuito de conteúdo para download para usar este modelo de Agente. Deseja baixá-lo?
+IDS_XUIFE_DLC_SKIN_PAID	26f1bcbdcdd89ad1	É necessário um pacote adicional de conteúdo para download para usar este modelo de Agente. Deseja comprá-lo?
+IDS_XUIFE_RESURECT_BOSS_ON_SOLO	b2bbb3a0ecbff4e0	Jogar Agora - Solo - Ressuscitar Gangues
+IDS_XUIFE_RESURECT_BOSS_OFF_SOLO	5b5cebf678f2e28c	Jogar Agora - Solo
+IDS_XUIFE_RESURECT_BOSS_ON_COOP	89c7c80a53194360	Jogar Agora - Co-op - Ressuscitar Gangues
+IDS_XUIFE_RESURECT_BOSS_OFF_COOP	53e657f041fea812	Jogar Agora - Co-op
+IDS_XUIFE_RESURECT_BOSS_WARNING	5d30f4d329173f66	Todo o progresso das missões será perdido.\n\nTem certeza?
+IDS_XUIFE_RESURECT_BOSS_WARNING_COOP	87e53755ea95ef46	Todo o progresso das missões será perdido se você hospedar uma partida.\n\nTem certeza?
+IDS_XUIFE_DLC_AVAILABLE	1cd8c194c334c4fe	Conteúdo para Download Disponível
+IDS_XUIFE_INCOMPATIBLE_DLC_FREE_FIX	64218fcbfe32faa5	Você está hospedando ou entrando nesta partida com uma versão incompatível de Crackdown. Nem todos os participantes baixaram o mesmo conteúdo da Xbox LIVE. Há um pacote gratuito de conteúdo para download disponível que pode resolver esta situação. Deseja baixá-lo?
+IDS_XUIFE_INCOMPATIBLE_DLC_PAID_FIX	10d277284deedf28	Você está hospedando ou entrando nesta partida com uma versão incompatível de Crackdown. Nem todos os participantes baixaram o mesmo conteúdo da Xbox LIVE. Há um pacote de conteúdo para download disponível que pode resolver esta situação. Deseja comprá-lo?
+IDS_XUIFE_SUGGESTED_DLC_FREE	79546785a2f7af82	Muitos anfitriões estão usando conteúdo adicional baixado.\n\nHá um pacote gratuito de conteúdo para download disponível que vai melhorar sua experiência de matchmaking. Deseja baixá-lo?
+IDS_XUIFE_SUGGESTED_DLC_PAID	974d59af83ccb65d	Muitos anfitriões estão usando conteúdo adicional baixado.\n\nHá um pacote de conteúdo para download disponível que vai melhorar sua experiência de matchmaking. Deseja comprá-lo?
+IDE_XUIFE_TIME_TRIAL_BOSSES_COMPLETED	ae6cdb518441efd6	=
+IDS_XUIFE_VEHICLE_CATEGORY_AGENCY	86f357cfb8c2c100	Agência
+IDS_XUIFE_VEHICLE_CATEGORY_PEACEKEEPER	996d6e692e7379b4	Pacificador
+IDS_XUIFE_VEHICLE_CATEGORY_LOS_MUERTOS	45e6bc07722c15fe	=
+IDS_XUIFE_VEHICLE_CATEGORY_VOLK	eeaeab51ea4cb064	=
+IDS_XUIFE_VEHICLE_CATEGORY_SHAI_GEN	7981e84d3a0c2b3c	=
+IDS_XUIFE_VEHICLE_CATEGORY_CIVILIAN	e64e4fcf96447aff	Civil
+IDS_XUIFE_DLC_VEHICLE_FREE	1c243488a843bfc9	É necessário um pacote adicional gratuito de conteúdo para download para acessar este veículo. Deseja baixá-lo?
+IDS_XUIFE_DLC_VEHICLE_PAID	b3b722acd7366ccd	É necessário um pacote adicional de conteúdo para download para acessar este veículo. Deseja comprá-lo?
+IDS_XUIFE_DLC_VEHICLE	5df49f7e45502f0d	É necessário um pacote adicional de conteúdo para download para acessar este veículo
+IDS_XUIFE_DLC_WEAPON_FREE	a499b0bdb26e3c82	É necessário um pacote adicional gratuito de conteúdo para download para acessar esta arma. Deseja baixá-lo?
+IDS_XUIFE_DLC_WEAPON_PAID	b5370fd376c1b28c	É necessário um pacote adicional de conteúdo para download para acessar esta arma. Deseja comprá-lo?
+IDS_XUIFE_DLC_WEAPON	ec4bff338173b2ae	É necessário um pacote adicional de conteúdo para download para acessar esta arma
+IDS_XUIFE_DLC_MINIGAME_FREE	46d10bbf78649322	É necessário um pacote adicional gratuito de conteúdo para download para acessar esta missão. Deseja baixá-lo?
+IDS_XUIFE_DLC_MINIGAME_PAID	a38eee906268d823	É necessário um pacote adicional de conteúdo para download para acessar esta missão. Deseja comprá-lo?
+IDS_XUIFE_DLC_MINIGAME	6c71a7e0affd801c	É necessário um pacote adicional de conteúdo para download para acessar esta missão
+IDS_XUIFE_STREET_RACE_TIME	051bd95a70990db6	=
+IDS_XUIFE_STREET_RACE_PLAYER_NAME	85bc3c5ef4283835	=
+IDS_XUIFE_STREET_RACE_PLAYER_TIME	b7a25b3b8ebedf50	=
+IDS_XUIFE_STREET_RACE_PLAYER_WINS	db7e618962eaae43	=
+IDS_XUIFE_STREET_RACE_SINGLE_PLAYER_DEAD	19a4f3a5980d8c20	Pressione <A> para voltar ao Menu de Corrida
+IDS_XUIFE_STREET_RACE_COOP_PLAYER_DEAD_FORFEIT	8cafdd95cdbd72ce	Pressione <A> para desistir da corrida
+IDS_XUIFE_STREET_RACE_COOP_PLAYER_FORFEIT	bc9f98658deededb	Ao selecionar uma nova corrida, você desiste da corrida atual.\n Deseja continuar?
+IDS_XUIFE_STREET_RACE_COOP_PLAYER_FORFEITINFO	eec2fdde11a60ca4	%s desistiu da corrida atual.\n %s venceu!\nUma nova corrida vai começar...
+IDS_XUIFE_STREET_RACE_COOP_PLAYER_UICONTROL	9b747cb97610f0c8	%s está controlando a seleção de corrida
+IDS_XUIFE_STREET_RACE_QUIT	08e2a385bb9d6a82	Pressione <B> para voltar ao Menu Principal
+IDS_XUIFE_STREET_RACE_RESUME	fb10d027452a6d9e	Pressione <B> para continuar a corrida atual
+IDS_XUIFE_STREET_RACE_SELECT_RACE	c61ace286c83269b	Selecione a pista em que deseja correr
+IDS_XUIFE_STREET_RACE_SELECT_VEHICLE	b1c70c4dc27dba0c	Selecione o veículo com que deseja correr
+IDS_XUIFE_STREET_RACE_RESTART_CONFIRM	be2d90dcac43c4bd	Tem certeza de que deseja sair da corrida atual e começar uma nova?
+IDS_HELP_MAIN_MENU_CHEAT_MODE	c2f5a444a3f4b908	Jogue com trapaças ativadas, mas sem salvar o progresso
+IDS_HELP_MAIN_MENU_STREET_RACING	e2bd1431a374e113	Dispute corridas de veículos
+IDS_HELP_MAIN_MENU_QUIT_NO_SAVE	4965b60eaab55c68	Encerrar o jogo e voltar ao Menu Principal
+IDS_HELP_SOLOCOOP_RESTART_MISSIONS	c880d67db0fd8d0b	Escolha se todos os chefes de gangue devem voltar à cidade
+IDS_HELP_GARAGE_OTHER_VEHICLE_UNLOCKED_AGENCY	ec9810cac70ef1b4	Veículo da Agência apreendido
+IDS_HELP_GARAGE_OTHER_VEHICLE_UNLOCKED_CIVILIAN	5095baa522373ac6	Veículo civil apreendido
+IDS_HELP_GARAGE_SUPER_CAR	1af1282781c56e8c	O Carro de Corrida tem potência incrível e dirigibilidade superior
+IDS_HELP_GARAGE_BUGGY	dd6fd9c15fbae1c4	Um veículo extremamente ágil, capaz de velocidades extremas em qualquer terreno, armado com uma metralhadora giratória
+IDS_HELP_GARAGE_APC	8bc8d13c45cf5a39	Um veículo fortemente blindado, armado com lança-foguetes triplos
+IDS_HELP_GARAGE_OTHER_VEHICLE_LOCKED	0588e099929d428a	Encontre este veículo e leve-o à Garagem da Agência para desbloqueá-lo
+IDS_HELP_GARAGE_OTHER_VEHICLE_UNLOCKED	50066bb4b7695109	Veículo de gangue apreendido
+IDS_HELP_GARAGE_AGENCY	29e6b707d1619e24	Selecione um veículo da Agência
+IDS_HELP_GARAGE_PEACEKEEPER	651338b8f0c97fa4	Selecione um veículo dos Pacificadores
+IDS_HELP_GARAGE_CIVILIAN	9febb4f13e56e753	Selecione um veículo civil
+IDS_HELP_GARAGE_LOS_MUERTOS	256d5d08e62d591c	Selecione um veículo da gangue Los Muertos
+IDS_HELP_GARAGE_VOLK	b39044dfff36ebc6	Selecione um veículo da gangue Volk
+IDS_HELP_GARAGE_SHAI_GEN	0ef9fd37ad52410d	Selecione um veículo da gangue Shai-Gen
+IDS_HELP_GARAGE_COLOUR	83548a8a03fa12d0	Selecione a cor do veículo
+IDS_HELP_QUIT_YES_NO_SAVE	49c07c1020fcbbcb	Encerrar o jogo e voltar ao Menu Principal
+IDS_VOA_PROMPT_ENTERED_IMPOUNDABLE_VEHICLE	94679e39f9f5746f	Leve este veículo à Garagem da Agência para apreendê-lo
+IDS_VOA_PROMPT_RETURNED_IMPOUNDABLE_VEHICLE	22267dcba366d65d	Deixe o veículo na Garagem e ele será apreendido
+IDS_VOA_PROMPT_GROUND_STRIKE	09e788cdb7e6384e	Segure <B> no ar para fazer um ataque ao solo
+IDS_VOA_PROMPT_VEHICLE_WEAPONS	d30a66805fe67d0f	Pressione <B> ou <LB> para disparar a arma do veículo
+IDS_XUIFE_WEAPON_HARPOON_GUN	7345d319b8743aef	Arpão Colby HRX
+IDS_XUIFE_WEAPON_CLOAKING_DEVICE	fe277b3bafc9b647	Colby VS1 'Cloaking Device'
+IDS_XUIFE_WEAPON_PROX_MINE	52a6bc438324b5e1	Carga de Proximidade Colby EX1
+IDS_XUIFE_WEAPON_FLOCKET_LAUNCHER	e52e9dc688fbdf61	Colby MSK Lobber
+IDS_XUIFE_WEAPON_CHAIN_GUN	9aa121ffb27a9fb5	Minigun Colby MZ360
+IDS_XUIFE_WEAPON_VORTEX_SHOTGUN	32c563322f84a3a1	Escopeta Vortex
+IDS_XUIFE_WEAPON_CALTROP_GRENADE	e4ca4173a83681b8	Granada Caltrop
+IDS_VEHICLE_AGENCY_SPORTS_CAR	ce7b4d1bea89757f	Supercarro da Agência
+IDS_VEHICLE_AGENCY_SUV	3cef829b1a3ddb65	SUV da Agência
+IDS_VEHICLE_AGENCY_TRUCK	e7a1a9c7a26a3a4b	Caminhão da Agência
+IDS_VEHICLE_AGENCY_POLICE_CAR	f423b19cd48c9bc4	Viatura
+IDS_VEHICLE_AGENCY_APC	c6511ac96dee5a60	Blindado da Agência
+IDS_VEHICLE_AGENCY_BUGGY	62ea8f2b1cc57b2c	Buggy da Agência
+IDS_VEHICLE_AGENCY_SUPERCAR	c05ad485e6fa3202	Carro de Corrida da Agência
+IDS_VEHICLE_CIV_001_SALOON	2f8eb68a47bd5c8d	Sedã
+IDS_VEHICLE_CIV_002_COMMUTERCAR	8e135405ee0d2471	Carro Urbano
+IDS_VEHICLE_CIV_004_CABRIOLET	c9ed28903a5a1388	Conversível
+IDS_VEHICLE_CIV_005_SPORTSCAR01	bdcc690174f4e436	Esportivo
+IDS_VEHICLE_CIV_006_ESTATECAR	90c9c7d001a500e8	Perua
+IDS_VEHICLE_CIV_007_HATCHBACK	517aae40f1b6b879	Hatch
+IDS_VEHICLE_CIV_008_PEOPLECARRIER	8728e212bce29421	Minivan
+IDS_VEHICLE_CIV_009_ROADSTER	832e1c7d4ebede15	Cupê
+IDS_VEHICLE_CIV_010_SPORTSPICKUP	7d578a1066607b0f	Picape Esportiva
+IDS_VEHICLE_CIV_011_SUPERMINI	59d211cf32512c76	Microcarro
+IDS_VEHICLE_CIV_012_COMMUTERCAR02	8e135405ee0d2471	Carro Urbano
+IDS_VEHICLE_CIV_013_COMMUTERCAR03	8e135405ee0d2471	Carro Urbano
+IDS_VEHICLE_CIV_014_SPORTSCAR02	96a660ed26de821c	Esportivo de Luxo
+IDS_VEHICLE_CIV_017_BAGGAGECARRIER	2e5bbe546b513d85	Carregador de Bagagem
+IDS_VEHICLE_CIV_018_PICKUP	b685076a60570de2	Picape
+IDS_VEHICLE_CIV_020_SUV	917ca2fafa479cea	SUV
+IDS_VEHICLE_CIV_021_SMALLVAN	842ed749b008ef3f	Van Pequena
+IDS_VEHICLE_CIV_022_BOXVAN	3d88f2720bff22f5	Furgão
+IDS_VEHICLE_CIV_023_GARBAGETRUCK	24a88116fad09c5a	Caminhão de Lixo
+IDS_VEHICLE_CIV_024_CONSTRUCTIONTRUCK	d8a2f5c16d5277e9	Caminhão de Obras
+IDS_VEHICLE_CIV_024_CONSTRUCTIONTRUCKARMOURED	35fa900b3679643d	Caminhão Blindado
+IDS_VEHICLE_CIV_025_DELIVERYTRUCK	0c87e2a06a788458	Caminhão de Entregas
+IDS_VEHICLE_CIV_026_RAMPTRUCK	296991ff6a74b967	Caminhão-Rampa
+IDS_VEHICLE_CIV_027_TRUCKCAB	32e1614982110329	Cavalo Mecânico
+IDS_VEHICLE_CIV_028_COACH	e6b7456c0995a1c6	Ônibus
+IDS_VEHICLE_G1_038_MODDED_COUPE	e27f649ad0acdb1e	Hatch Modificado
+IDS_VEHICLE_G1_039_JAPANESECAR	c0379ebb7d5f0292	Esportivo Modificado
+IDS_VEHICLE_G1_040_PONYCAR	5a4c29ca4cdb2ab3	Pony Car
+IDS_VEHICLE_G1_041_MUSCLECAR	6c7637175e43e6ac	Muscle Car
+IDS_VEHICLE_G1_042_MODDEDSALOON02	b1508197ef565013	Sedã Modificado
+IDS_VEHICLE_G1_044_MODDEDVAN	fe535ad860ac724b	Van Modificada
+IDS_VEHICLE_G1_045_LOWRIDER	b03789a6e2dab6cb	Picape Rebaixada
+IDS_VEHICLE_G1_046_LOWRIDER02	48245482255b38f8	Lowrider
+IDS_VEHICLE_G1_053_DELIVERYVAN	71397ec76cc53656	Van de Entregas
+IDS_VEHICLE_G1_054_DELIVERYVAN02	71397ec76cc53656	Van de Entregas
+IDS_VEHICLE_G1_056_TOWTRUCK	f323bad28514a9bb	Guincho
+IDS_VEHICLE_G1_057_ARTICTRUCKCAB	32e1614982110329	Cavalo Mecânico
+IDS_VEHICLE_G2_059_MILITARYTRUCK	cbd15415d70b472a	Caminhão Militar
+IDS_VEHICLE_G2_060_LARGERIGIDTRUCK	7377389e02c6a4ea	Caminhão Rígido Grande
+IDS_VEHICLE_G2_061_MEDIUMTRUCK	552f05c7222578c1	Caminhão Médio
+IDS_VEHICLE_G2_062_MOBSALOON	f57019d5a20ea260	Sedã de Luxo
+IDS_VEHICLE_G2_063_SMALLSALOON	13861a9a43e586d0	Sedã Popular
+IDS_VEHICLE_G2_064_LIMO	72afe575d40b3d93	Limusine
+IDS_VEHICLE_G2_065_DELIVERYVAN	71397ec76cc53656	Van de Entregas
+IDS_VEHICLE_G2_069_APC	a43915481c3b48d8	Blindado de Transporte
+IDS_VEHICLE_G2_072_MILITARYSUV	62909f0baa17c68f	SUV Militar
+IDS_VEHICLE_G3_074_SPORTSCAR	bdcc690174f4e436	Esportivo
+IDS_VEHICLE_G3_075_BLACKSEDAN	18c9b86509cc396a	Sedã
+IDS_VEHICLE_G3_076_UNMARKEDVAN	c7775c7df26bad8c	Van Descaracterizada
+IDS_VEHICLE_G3_078_LONGNOSEDTRUCK	32e1614982110329	Cavalo Mecânico
+IDS_VEHICLE_G3_083_6WHEELEDSUV	3f2837e63fb3ea6b	SUV 6x6
+IDS_VEHICLE_G3_084_SUV02	917ca2fafa479cea	SUV
+IDS_VEHICLE_G3_085_LIMO	72afe575d40b3d93	Limusine
+IDS_DLC_AGENT_HEADS	25eab0b2fdeb7cb6	Four-Play Pack
+IDS_DLC_CHEAT_MODE	3ba982ee98426c36	Chaves da Cidade
+IDS_DLC_TIMED_CAMPAIGN	65d3a049e6cfdd3c	Campanha Cronometrada
+IDS_DLC_ENLIST_PEACEKEEPERS	891389ae74d3b402	Alistar Pacificadores
+IDS_DLC_STREET_RACING_DEMO	036794761c39d401	Demo de Corrida de Rua
+IDS_DLC_STREET_RACING_FULL	f78b99e860cf8d57	Corrida de Rua
+IDS_DLC_AGENT_BODIES	7b45a2a7770d3a1f	Novos Corpos de Agente
+IDS_DLC_VEHICLE_IMPOUNDING	f32b100ab6a5007a	Apreensão de Veículos
+IDS_DLC_EXTRA_EQUIPMENT	4d6e87381e89f723	Equipamento Extra
+IDS_DLC_MINI_GAMES	c969a75bf34e5a1e	Minijogos
+IDS_DLC_EXTRA_VEHICLES	37c2013e9079ce00	Veículos Extras
+IDS_INPUT_ACTION_FIRE_CAR_GUN	15ee05fad9719510	Disparar Arma Montada
+IDS_MINIGAME	b3aa82fe67cca2cc	Minijogo
+IDS_MINIGAME_ROAD_RACE	652a560b515143bc	Corrida de Rua
+IDS_MINIGAME_ROOFTOP_RACE	30a273ffc1881d4d	Corrida nos Telhados
+IDS_MINIGAME_CHECKPOINT_CHASE	8b73a61a60e6afc5	Caça aos Pontos de Controle
+IDS_MINIGAME_COLLECT	9b11b7f0ac83b9a3	Coleta de Orbes
+IDS_MINIGAME_TAG	ef30a55fea7c2598	Pega-Pega de Foguete
+IDS_MINIGAME_NOT_PURCHASED	3337203dd5a49a48	É necessário um pacote adicional de conteúdo para download para pelo menos um\nparticipante jogar esta missão de %minigametype%\nFique na área de largada se quiser baixá-lo
+IDS_MINIGAME_COOP_REQUIRED	3082caedfaaa42ea	São necessários dois Agentes para começar uma missão de %minigametype%!
+IDS_MINIGAME_PLAYER2_REQUIRED	ee8e831adb601778	%player2% precisa entrar para que %minigametype% comece
+IDS_MINIGAME_TIMEOUT	dbce7f7f6015ecf7	Tempo Limite de %minigametype%:
+IDS_MINIGAME_SCOREBOARD	d95ea7a042508937	Placar de %minigametype%:\n\n%player1%: %player1score%\n%player2%: %player2score%
+IDS_MINIGAME_MISSION_NAME	57389182fbf006d4	Missão de %minigametype%: %minigamename%
+IDS_MINIGAME_STARTING_MINIGAME	1f9480a7a56bf163	%player1% está tentando iniciar uma missão de %minigametype%.
+IDS_MINIGAME_PLAYER2_JOIN	ca5b124b9cbb8a5c	%player2%, você tem %u segundos antes de a missão de %minigametype% começar, se quiser entrar.
+IDS_MINIGAME_STAY_IN_AREA	a20d1d8e53191183	Fique na área de largada até a contagem regressiva dizer JÁ! para jogar
+IDS_MINIGAME_ABORTED	ca0af55805c3af5c	Missão de %minigametype% abortada!
+IDS_MINIGAME_PARTICIPANT_LEFT	80d82d840a9674dd	%leavingplayer% saiu da área de largada da missão de %minigametype%. Parece que só sobrou %remainingplayer%
+IDS_MINIGAME_CANCEL_TIMER	cb06ed9298fb7587	Cancelando a missão de %minigametype% em %time% segundos
+IDS_MINIGAME_CANCELLED	265c31782975c00d	Missão de %minigametype% cancelada!
+IDS_MINIGAME_AGILITY_LEVEL_TOO_LOW	6c2b6a225ea492e1	Esta missão de %minigametype% está além do seu nível de habilidade atual.\nVolte quando for um Agente com %u Estrelas em Agilidade
+IDS_CHECKPOINT_CHASE_BRIEFING	687e44cb7e728d4b	Vá até o ponto de controle destacado no seu minimapa.\n Quem chegar primeiro marca um ponto!
+IDS_CHECKPOINT_CHASE_REACHED	eb5b8a1595e1c376	Ponto de controle alcançado - %player%
+IDS_CHECKPOINT_CHASE_FINAL	696320be18f2140c	%player%, falta 1 ponto de controle para vencer!
+IDS_CHECKPOINT_CHASE_TIMED_OUT	3959921f6a81f55a	TEMPO ESGOTADO!
+IDS_CHECKPOINT_CHASE_WINNER	09c9144f0802bde9	VITÓRIA!\n\n%winner%: %winnerscore%\n%loser%: %loserscore%
+IDS_CHECKPOINT_CHASE_LOSER	d462780dc8fb139b	DERROTA!\n\n%winner%: %winnerscore%\n%loser%: %loserscore%
+IDS_COLLECT_BRIEFING	dc9cc05d722aff99	Colete os Orbes prateados da Agência destacados\nno seu HUD e no minimapa
+IDS_COLLECT_ALL_PICKUPS_COLLECTED	66da900467df3c51	TODOS OS ORBES COLETADOS!\n\nTempo Total: %time%
+IDS_COLLECT_TIMED_OUT	3959921f6a81f55a	TEMPO ESGOTADO!
+IDS_COLLECT_WINNER	deca08c7d0938a4a	VITÓRIA!\n\n%winner% coletou %winnerscore%\n%loser% coletou %loserscore%
+IDS_COLLECT_LOSER	4fb078910fb18fa2	DERROTA!\n\n%winner% coletou %winnerscore%\n%loser% coletou %loserscore%
+IDS_COLLECT_TIE_GAME	05174ee734ff3bc6	EMPATE!\n\nOs dois jogadores coletaram %score%
+IDS_TAG_BRIEFING_IT	d8c531acb7387b87	Pegue o outro jogador acertando-o com a explosão de um foguete\n Você tem 60 segundos para isso, ou perde!
+IDS_TAG_BRIEFING_NOT_IT	542adf0451010363	Se conseguir escapar sem ser pego por 60 segundos, você vence!
+IDS_TAG_NEARLY_FINISHED_IT	43826600d17c5e8b	Rápido, o tempo está acabando!
+IDS_TAG_NEARLY_FINISHED_NOT_IT	72a6b239fa5dba07	Calma, você está quase lá!
+IDS_TAG_FINISHED	74a5feebf0a5d607	VITÓRIA! %winner%\nDERROTA! %loser%
+IDS_ROOFTOP_RACE_NAME_27	e0aee6a585208dee	Volta no Royal Vista
+IDS_ROOFTOP_RACE_NAME_28	06fda5f35e727f0e	Sprint na Praça da Cidade
+IDS_ROOFTOP_RACE_NAME_29	6aa83c43a0f72bc4	Disparada no Cais
+IDS_ROOFTOP_RACE_NAME_30	32404661cc244d1c	Perseguição Costeira
+IDS_ROOFTOP_RACE_NAME_31	0c81130601e6e1e9	Perseguição Industrial
+IDS_ROOFTOP_RACE_NAME_32	6fc7c98687184b6b	Desafio no Topo da Torre
+IDS_ROOFTOP_RACE_NAME_33	d8e197b4011bb59c	Teste de Salto de Precisão
+IDS_ROOFTOP_RACE_NAME_34	5bbba806026e7675	Treino no Sportiz
+IDS_ROOFTOP_RACE_NAME_35	a959b89be7a947e1	Ajuste de Agilidade no Hot Rides
+IDS_RACE_MISSION_RACE_POSITION	1011270a44ae7561	Posição: %d / %d \n Volta:   %d / %d
+IDS_RACE_MISSION_PAY_TO_GET_ACHIEVEMENTS	4efa118aa453df1c	Compre o pacote premium de conteúdo para download para registrar suas vitórias e disputar as Conquistas de Corrida de Rua
+IDS_RACE_MISSION_RESULTS_SUMMARY	cf0e25258cc5d9d3	%s\n\nPosição: %d / %d
+IDS_STREET_RACE_CHECKPOINT_MISSED	c1c7ba1a0c327d97	Ponto de Controle Perdido!
+IDS_CHECKPOINT_CHASE_NAME_1	79c9ec38ffa84960	=
+IDS_COLLECT_NAME_LM_1	29e4f508dbc5bb77	Shopping Sun
+IDS_COLLECT_NAME_MOB_1	7b06c9a9a3f94e66	Torres de Resfriamento
+IDS_COLLECT_NAME_CORP_1	b7bea471c47d1a97	=
+IDS_COLLECT_NAME_AG_1	b6b4adfc159c7b7d	=
+IDS_TAG_NAME_LM_1	35807ac1baf4cf21	Apartamentos
+IDS_TAG_NAME_LM_2	df7a284e82715e3f	=
+IDS_TAG_NAME_LM_3	63525b32772a425d	Boate do Guerra
+IDS_TAG_NAME_LM_4	a6a34d9d166ed2e1	=
+IDS_TAG_NAME_LM_5	68bd571fcc5b8ddc	Farol
+IDS_TAG_NAME_LM_6	0d879daf3a9814e0	=
+IDS_TAG_NAME_LM_7	afad4c579e50189c	Mansão
+IDS_TAG_NAME_MOB_1	c8836a25f2aff4d5	As Docas
+IDS_TAG_NAME_MOB_2	1107c593bbc3072a	=
+IDS_TAG_NAME_MOB_3	163af6fd7104ac17	Pedreira Mason
+IDS_TAG_NAME_MOB_4	8e500fe851e83a34	Observatório Memorial da Cidade
+IDS_TAG_NAME_MOB_5	e19fdb64136ab34a	Refinaria Puregy
+IDS_TAG_NAME_MOB_6	a9d4de6ef7e9ea3d	Plataforma de Petróleo Exetron
+IDS_TAG_NAME_MOB_7	8dd1ef21e33c8a64	Garagem de Ônibus
+IDS_TAG_NAME_CORP_1	664d93ff038936a2	=
+IDS_TAG_NAME_CORP_2	699c520b932dd7b7	A Torre
+IDS_TAG_NAME_CORP_3	7504adb062a7918e	Complexo de Segurança
+IDS_TAG_NAME_CORP_4	2ccb109418c28801	=
+IDS_TAG_NAME_CORP_5	f799d0a7876d174a	Knowledge Bank
+IDS_TAG_NAME_CORP_6	e62af46e437f42c6	Instituto de Pesquisa P.C.N.
+IDS_TAG_NAME_CORP_7	23fc39d8bd993429	Complexo PR
+IDS_STREET_RACE_POSITION	1011270a44ae7561	Posição: %d / %d \n Volta:   %d / %d
+IDS_STREET_RACE_COUNTDOWN	c4501ce05688c039	Largada %d
+IDS_STREET_RACE_GOGOGO	afa2f87ff77003a8	Vai! Vai! Vai!
+IDS_STREET_RACE_FINISHED	0b6162eb92f7d619	%s terminou!\n\n Posição: %d / %d\nTempo: %s
+IDS_STREET_RACE_PAY_TO_GET_ACHIEVEMENTS	4efa118aa453df1c	Compre o pacote premium de conteúdo para download para registrar suas vitórias e disputar as Conquistas de Corrida de Rua
+IDS_STREET_RACE_VIEW_RACE_MENU	e1e301dd56b3a490	Ver Menu\nde Corrida
+IDS_CHEAT_MENU_ACTIVATE_MESSAGE	a857c6f5beaf98e9	Mostrar chaves\nda cidade
+IDS_CHEAT_MENU_HIDE_MESSAGE	a8e5d8fb31626b06	Ocultar chaves\nda cidade
+IDS_CHEAT_MENU_TITLE	24d6278ccc569bdf	Menu de Trapaças  <DU><DD>
+IDS_CHEAT_MENU_GOD_MODE	0eaddab3f17c47a4	Modo Deus
+IDS_CHEAT_MENU_FAST_SKILLS	d805b8032c4aa5b5	Evolução Rápida de Habilidades
+IDS_CHEAT_MENU_ATHLETIC_SKILL	d69c158dfea95247	Alterar Agilidade
+IDS_CHEAT_MENU_DRIVING_SKILL	0d3e15796611d3c3	Alterar Direção
+IDS_CHEAT_MENU_EXPLOSIVE_SKILL	5c7b977214d3d002	Alterar Explosivos
+IDS_CHEAT_MENU_STRENGTH_SKILL	567d2542cd9749a5	Alterar Força
+IDS_CHEAT_MENU_FIREARM_SKILL	60475bd98e1b652d	Alterar Armas de Fogo
+IDS_CHEAT_MENU_SUPER_AGILITY	a521aa3f0d7b4354	Agilidade de Superagente
+IDS_CHEAT_MENU_SUPER_STRENGTH	c2978b74ba0aa5f8	Força de Superagente
+IDS_CHEAT_MENU_INF_AMMO	d8087b77421cdcee	Munição Infinita
+IDS_CHEAT_MENU_ALL_WEAPONS	3a717bc5f6bc97c8	Suprimentos - Todas as Armas
+IDS_CHEAT_MENU_ALL_SUPPLYPOINTS	33c324cb9fcd87c4	Ativar Pontos de Suprimentos
+IDS_CHEAT_MENU_SUMMON_CAR	839212f71152a702	Gerar Supercarro da Agência
+IDS_CHEAT_MENU_SUMMON_SUV	cb31c6a879412e37	Gerar SUV da Agência
+IDS_CHEAT_MENU_SUMMON_TRUCK	fe54b67a34954894	Gerar Caminhão da Agência
+IDS_CHEAT_MENU_SUMMON_RAMPTRUCK	11d1c50441deea18	Gerar Caminhão-Rampa
+IDS_CHEAT_MENU_SUMMON_BARREL	21ec7fff892c4056	Gerar Barril Explosivo
+IDS_CHEAT_MENU_TIME_OF_DAY	ca5f1477f767b6c9	Mudar Hora do Dia
+IDS_CHEAT_MENU_TOD_TOGGLE	31327248b313ac8b	Congelar Hora do Dia
+IDS_CHEAT_MENU_POPULATION	5a0c161217a48178	Ruas Vazias
+IDS_CHEAT_MENU_PEACEKEEPERS	c06b1ba5357b028f	Executores da Agência
+IDS_CHEAT_MENU_LOSMUERTOS_ENFORCERS	cf7caf143ac7a203	Lançar Esquadrões de Ataque
+IDS_CHEAT_MENU_VOLK_ENFORCERS	755561ec756d9e2e	Esquadrões Volk
+IDS_CHEAT_MENU_SHAIGEN_ENFORCERS	e8794ae1e516b3ac	Esquadrões Shai-Gen
+IDS_CHEAT_MENU_AGENCY_ENFORCERS	45b0cbea532853a9	Lançar Executores da Agência
+IDS_CHEAT_MENU_SPAWN_RACECAR	a55be48c17841819	Gerar Carro de Corrida
+IDS_CHEAT_MENU_SPAWN_BUGGY	63fa0218154d5822	Gerar Buggy da Agência
+IDS_CHEAT_MENU_SPAWN_ARMORED_VEHICLE	73fff8062ce813f5	Gerar Blindado da Agência
+IDS_LIVE_STAT_DLC_COLLECT_COOP1	6a2407e0221f6660	Coleta de Orbes - Shopping Sun (Co-op)
+IDS_LIVE_STAT_DLC_COLLECT_COOP2	fb2adf1ab1b02945	Coleta de Orbes - Torres de Resfriamento (Co-op)
+IDS_LIVE_STAT_DLC_COLLECT_COOP3	30a211b533b6a6b0	Coleta de Orbes - CloudBusters (Co-op)
+IDS_LIVE_STAT_DLC_COLLECT_COOP4	3f0aa7090edff3cf	Coleta de Orbes - A Fortaleza (Co-op)
+IDS_LIVE_STAT_DLC_COLLECT_SINGLE1	1f3affc726cd4ab1	Coleta de Orbes - Shopping Sun
+IDS_LIVE_STAT_DLC_COLLECT_SINGLE2	a4fb38d076c43d8b	Coleta de Orbes - Torres de Resfriamento
+IDS_LIVE_STAT_DLC_COLLECT_SINGLE3	7b8c45447e9e0946	Coleta de Orbes - CloudBusters
+IDS_LIVE_STAT_DLC_COLLECT_SINGLE4	08b5821811935e24	Coleta de Orbes - A Fortaleza
+IDS_LIVE_STAT_DLC_STREETRACE1	0f0cbd6ebdc4cebf	Tour Pacific
+IDS_LIVE_STAT_DLC_STREETRACE2	1ab8b9afc45130c9	O Covil
+IDS_LIVE_STAT_DLC_STREETRACE3	516dbfa0cd3b5081	=
+IDS_LIVE_STAT_DLC_STREETRACE4	df2c02654c2f9688	=
+IDS_LIVE_STAT_DLC_STREETRACE5	ab631b8b2b9d650f	=
+IDS_LIVE_STAT_DLC_STREETRACE6	ce0a89a86adf9d75	=
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP01	f25a7ad1a51359af	Volta no Royal Vista (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP02	3cf54a3f8e62caba	Sprint na Praça da Cidade (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP03	206d80e90c1fd082	Disparada no Cais (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP04	e024123874dc449a	Perseguição Costeira (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP05	e72fb684380106ad	Perseguição Industrial (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP06	c4f453b519100de2	Desafio no Topo da Torre (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP07	b688f1f32eb4dc94	Teste de Salto de Precisão (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP08	b8f58f5af1ba477f	Treino no Sportiz (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_COOP09	9a610decc54da5a1	Ajuste de Agilidade no Hot Rides (Co-op)
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE01	46068c85b4d91418	Volta no Royal Vista
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE02	06fda5f35e727f0e	Sprint na Praça da Cidade
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE03	6aa83c43a0f72bc4	Disparada no Cais
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE04	32404661cc244d1c	Perseguição Costeira
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE05	0c81130601e6e1e9	Perseguição Industrial
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE06	6fc7c98687184b6b	Desafio no Topo da Torre
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE07	d8e197b4011bb59c	Teste de Salto de Precisão
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE08	5bbba806026e7675	Treino no Sportiz
+IDS_LIVE_STAT_DLC_ROOFTOPRACE_SINGLE09	a959b89be7a947e1	Ajuste de Agilidade no Hot Rides

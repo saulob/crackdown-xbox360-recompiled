@@ -67,6 +67,9 @@ void PlayVideo(PPCContext&, uint8_t*, GuestFunction original);
 void SequenceFrame(PPCContext&, uint8_t*, GuestFunction original);
 
 void ApplyLanguage(PPCContext&, uint8_t*, GuestFunction original);
+void DlcDigestCheck(PPCContext&, uint8_t*, GuestFunction original);
+void MusicSliderShown(PPCContext&, uint8_t*, GuestFunction original);
+void VoiceSliderShown(PPCContext&, uint8_t*, GuestFunction original);
 void VehicleAction(PPCContext&, uint8_t*, GuestFunction original);
 
 void OrbConstructed(PPCContext&, uint8_t*, GuestFunction original);

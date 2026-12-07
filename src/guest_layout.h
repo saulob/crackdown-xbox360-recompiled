@@ -77,6 +77,11 @@ struct GuestLayout {
   uint32_t orb_supply_points;
   uint32_t orb_unset_pan;
   uint32_t orb_pan_factor;
+
+  // The options object's global and its music and voice volumes, the values the audio screen's sliders show.
+  uint32_t options_object;
+  uint32_t options_music_volume;
+  uint32_t options_voice_volume;
 };
 
 inline constexpr uint32_t kCharacterPositionOffset = 0x140;
@@ -134,6 +139,9 @@ inline constexpr GuestLayout kLayoutBase = {
     .orb_supply_points = 0x82DE2678,
     .orb_unset_pan = 0x820722DC,
     .orb_pan_factor = 0x8207047C,
+    .options_object = 0x835D47F8,
+    .options_music_volume = 1720,
+    .options_voice_volume = 1716,
 };
 
 inline constexpr GuestLayout kLayoutTitleUpdate6 = {
@@ -189,6 +197,9 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .orb_supply_points = 0x82E79AD4,
     .orb_unset_pan = 0x820725DC,
     .orb_pan_factor = 0x82070594,
+    .options_object = 0x835FC0E0,
+    .options_music_volume = 2032,
+    .options_voice_volume = 2028,
 };
 
 inline constexpr const GuestLayout& LayoutFor(content::GuestBuild build) {

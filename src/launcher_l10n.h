@@ -1,30 +1,21 @@
 #pragma once
 
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
 namespace crackdown {
 
-inline constexpr char kLauncherLanguageSetting[] = "crackdown_launcher_language";
-inline constexpr char kDefaultLauncherLanguage[] = "en";
+// The port's own text follows the game language setting: Brazilian Portuguese when it is pt-BR, English otherwise.
+// Set from the saved setting at start and by the launcher as soon as the choice changes.
+void SetActiveLanguage(std::string_view game_language_key);
+bool PortugueseBrazilSelected();
 
-struct LauncherLanguageOption {
-  const char* key;
-  const char* label;
-};
-
-inline constexpr LauncherLanguageOption kLauncherLanguages[] = {
-    {"en", "English"},
-    {"pt-BR", "Portugu\xC3\xAAs (Brasil)"},
-};
-
-std::string_view NormalizeLauncherLanguage(std::string_view key);
-void SetLauncherLanguage(std::string_view key);
-std::string_view ActiveLauncherLanguage();
-bool IsPortugueseBrazilActive();
-
-// Translates an English launcher string to the active launcher language; falls back to English.
+// Translates an English launcher string to the active language; falls back to English.
 const char* Tr(const char* english);
 std::string Tr(const std::string& english);
+
+// Tr(pattern) with each %s replaced, in order, by the next value.
+std::string TrFormat(const char* pattern, std::initializer_list<std::string_view> values);
 
 }  // namespace crackdown

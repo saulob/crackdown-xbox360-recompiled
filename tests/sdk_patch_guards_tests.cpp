@@ -608,9 +608,22 @@ void TestHostHooksUseGuestPtr() {
   CHECK(mouse.find("base + ") == std::string::npos);
 }
 
+// 0180: the unlock notification takes its heading from the application, and the port sets it for Brazilian Portuguese.
+void TestAchievementToastHeadingIsSettable() {
+  const std::string patch = ReadPatch("0180-");
+  CHECK(ChangedLinesContain(patch, "REX_UI_API void SetAchievementToastHeading(std::string_view heading);"));
+  CHECK(ChangedLinesContain(patch, "-    ImGui::TextUnformatted(\"Achievement Unlocked\");"));
+  CHECK(ChangedLinesContain(patch, "+    ImGui::TextUnformatted(Heading().c_str());"));
+  const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
+  const std::string source = check::ReadText(root / "src/title_language.cpp");
+  CHECK(source.find("rex::ui::SetAchievementToastHeading(\"Conquista Desbloqueada\");") != std::string::npos);
+  CHECK(source.find("TranslateAchievementCatalog(runtime->GetAchievementManager())") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestAchievementToastHeadingIsSettable();
   TestXamEnumerateCountStartsAtZero();
   TestAbsorbedPatchesStayRetired();
   TestMassiveCountHookIsWired();

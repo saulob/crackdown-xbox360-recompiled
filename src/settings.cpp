@@ -61,7 +61,6 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "crackdown_graphics_adapter",
       "crackdown_aspect_ratio",
       kLanguageSetting,
-      "crackdown_launcher_language",
       kLocalPlayerNameKey,
       kLetterboxSetting,
       "resolution_scale",
@@ -277,6 +276,10 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
   }
   MigrateRendererSetting(path);
   MigrateRetiredSettings(path);
+  if (MigratePlayerSettings(path, DropRetiredLauncherLanguage)) {
+    REXLOG_INFO("Player settings: the launcher now follows {}; the old launcher language line was removed",
+                kLanguageSetting);
+  }
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {

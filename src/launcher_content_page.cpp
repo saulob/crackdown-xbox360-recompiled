@@ -138,9 +138,9 @@ int DrawCard(trg::Ui& ui, const CardView& card, bool busy, int* choice_clicked =
 void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text) {
   ui.Spacer(4);
   ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
-  ImGui::TextUnformatted(title.c_str());
+  ImGui::TextUnformatted(Tr(title).c_str());
   ImGui::PopStyleColor();
-  ui.Help(text.c_str());
+  ui.Help(Tr(text).c_str());
   ui.Spacer(4);
 }
 
@@ -211,7 +211,7 @@ void ContentPage::Draw(trg::Ui& ui) {
     ui.TaskProgress(task_);
     ui.Spacer(6);
   } else if (!removing_.empty()) {
-    ui.Help(("Removing " + removing_ + "...").c_str());
+    ui.Help(TrFormat("Removing %s...", {removing_}).c_str());
   }
 
   {
@@ -365,7 +365,7 @@ void ContentPage::BrowseAndInstall(const char* what, ContentKind expected) {
   if (task_.running()) {
     return;
   }
-  const std::string picked = trg::BrowseForFile(what, {{"Xbox 360 package", "*"}});
+  const std::string picked = trg::BrowseForFile(Tr(what), {{Tr("Xbox 360 package"), "*"}});
   if (!picked.empty()) {
     StartInstall(PathFromUtf8(picked), expected == ContentKind::kTitleUpdate, expected);
   }
@@ -386,7 +386,7 @@ void ContentPage::InstallPackage(const std::filesystem::path& package) {
   const ContentMessage message = DescribeContent(ContentStatus::kNotDlcPackage);
   failure_ = message.title;
   failure_text_ = message.text;
-  status_("Install failed: " + failure_, 8.0);
+  status_(TrFormat("Install failed: %s", {Tr(failure_)}), 8.0);
 }
 
 void ContentPage::StartInstall(const std::filesystem::path& package, bool update, ContentKind expected) {
@@ -489,9 +489,9 @@ void ContentPage::Finish(const Outcome& outcome) {
       name = kTitleUpdateName;
     }
     REXLOG_INFO("{} {}", name, removal ? "removed" : "installed");
-    std::string text = name + (removal ? " removed." : " installed.");
+    std::string text = TrFormat(removal ? "%s removed." : "%s installed.", {name});
     if (outcome.kind == Outcome::Kind::kInstallUpdate) {
-      text += " Free-For-All Pack can be installed now.";
+      text += std::string(" ") + Tr("Free-For-All Pack can be installed now.");
     }
     status_(text, 6.0);
     return;
@@ -499,13 +499,13 @@ void ContentPage::Finish(const Outcome& outcome) {
   const ContentMessage message = DescribeContent(result);
   if (result.status == ContentStatus::kCancelled) {
     REXLOG_INFO("Install cancelled");
-    status_(message.title + ". " + message.text, 6.0);
+    status_(Tr(message.title) + ". " + Tr(message.text), 6.0);
     return;
   }
   REXLOG_WARN("{} failed: {} ({})", removal ? "Removal" : "Install", message.title, result.detail);
   failure_ = message.title;
   failure_text_ = message.text;
-  status_(std::string(removal ? "Removal failed: " : "Install failed: ") + failure_, 8.0);
+  status_(TrFormat(removal ? "Removal failed: %s" : "Install failed: %s", {Tr(failure_)}), 8.0);
 }
 
 void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
@@ -538,12 +538,12 @@ void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
   const RemoveTarget target = *remove_target_;
   const bool saves_switch = target.update && content::RemovalSwitchesSaves(snapshot_.State());
   ImGui::PushFont(ui.fonts().semibold, ui.fonts().size * 1.1f);
-  ImGui::TextUnformatted(("Remove " + target.name).c_str());
+  ImGui::TextUnformatted(TrFormat("Remove %s", {target.name}).c_str());
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(0, 6 * s));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextUnformatted(saves_switch
+  ImGui::TextUnformatted(Tr(saves_switch
                              ? "Your Title Update 6 progress will be preserved.\n"
                                "If no base-game save exists, the base game will start with a new save.\n"
                                "You can install the package again later."
@@ -551,16 +551,16 @@ void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
                              ? "This removes the installed update from this PC. Your saves are not touched.\n"
                                "You can install the package again later."
                              : "This removes the installed files from this PC. Your saves are not touched.\n"
-                               "You can install the package again later.");
+                               "You can install the package again later."));
   ImGui::PopTextWrapPos();
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 14 * s));
 
-  bool cancel = ImGui::Button("Cancel", ImVec2(150 * s, 0));
+  bool cancel = ImGui::Button(Tr("Cancel"), ImVec2(150 * s, 0));
   ImGui::SetItemDefaultFocus();
   ImGui::SameLine();
   PushDangerButton(t);
-  const bool remove = ImGui::Button("Remove", ImVec2(150 * s, 0));
+  const bool remove = ImGui::Button(Tr("Remove"), ImVec2(150 * s, 0));
   ImGui::PopStyleColor(4);
 
   cancel |= ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);

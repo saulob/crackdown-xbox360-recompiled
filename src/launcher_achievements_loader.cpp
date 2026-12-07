@@ -1,5 +1,8 @@
 #include "launcher_achievements_loader.h"
 
+#include "launcher_l10n.h"
+#include "localization/text_catalog.h"
+
 #include <algorithm>
 #include <cctype>
 #include <format>
@@ -135,6 +138,36 @@ StaticXdbf ReadXdbfFromXex(const fs::path& xex_path) {
 
 }  // namespace
 
+void TranslateAchievement(rex::Achievement& info) {
+  const localization::Catalog& catalog = localization::PortugueseCatalog(localization::CatalogKind::kAchievements);
+  const std::string id = std::to_string(info.id);
+  for (auto [field, text] : {std::pair{"|label", &info.label}, std::pair{"|description", &info.description},
+                             std::pair{"|unachieved", &info.unachieved_description}}) {
+    if (const std::string* translated = localization::Translate(catalog, id + field, *text, nullptr)) {
+      *text = *translated;
+    }
+  }
+}
+
+AchievementCatalogTranslation TranslateAchievementCatalog(rex::xam::IAchievementManager& manager) {
+  AchievementCatalogTranslation result;
+  std::vector<rex::Achievement> catalog = manager.ListAchievements();
+  result.total = int(catalog.size());
+  for (rex::Achievement& info : catalog) {
+    const rex::Achievement english = info;
+    TranslateAchievement(info);
+    if (info.label != english.label || info.description != english.description ||
+        info.unachieved_description != english.unachieved_description) {
+      ++result.translated;
+    }
+  }
+  if (result.translated > 0 && !manager.RegisterAchievements(catalog)) {
+    result.translated = 0;
+    result.failed = true;
+  }
+  return result;
+}
+
 std::vector<AchievementEntry> ReadAchievementEntries(const rex::filesystem::IXDBFTitleData& xdbf,
                                                      uint32_t requested_language,
                                                      const std::function<bool(uint32_t)>& unlocked,
@@ -156,6 +189,9 @@ std::vector<AchievementEntry> ReadAchievementEntries(const rex::filesystem::IXDB
     info.label = xdbf.GetStringTableEntry(lang, uint16_t(raw.label_id));
     info.description = xdbf.GetStringTableEntry(lang, uint16_t(raw.description_id));
     info.unachieved_description = xdbf.GetStringTableEntry(lang, uint16_t(raw.unachieved_id));
+    if (PortugueseBrazilSelected() && lang == rex::kernel::XLanguage::kEnglish) {
+      TranslateAchievement(info);
+    }
     info.image_id = uint32_t(raw.image_id);
     info.gamerscore = uint16_t(raw.gamerscore);
     info.flags = uint32_t(raw.flags);

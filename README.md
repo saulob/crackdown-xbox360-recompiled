@@ -15,53 +15,126 @@
 <img width="2133" height="1147" alt="2026-10-16_23-35" src="https://github.com/user-attachments/assets/b5b7f3d7-1a8d-419c-8339-43b244cda1e2" />
 
 
-Crackdown Recompiled is a native PC recompilation of Crackdown for Xbox 360, with enhanced graphics, high frame rates, modern display support, keyboard and mouse support, a full launcher, offline achievements, language selection, and native Windows support plus experimental Linux / Steam Deck support.
+Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with substantial enhancements beyond the original Xbox 360 release. The game's own code is translated to native PC code, not emulated, and comes with high frame rates, high-resolution rendering, true ultrawide support, keyboard and mouse controls, an exclusive Brazilian Portuguese translation, offline achievements, DLC support and a full launcher. It runs natively on Windows, with experimental Linux and Steam Deck support.
 
-## Features
+## Highlights
 
-### Graphics & Display
-- **Render Resolution up to 4x**: 1x (Original, 1280x720 at 16:9), 2x, 3x or 4x, including 4K-class output depending on the selected aspect ratio and display setup.
-- **Internal Render Resolution**: 100% Native, 75% Performance or 50% Low-end. The GPU draws the game at that share of the Render Resolution and the picture is scaled up to it, for more speed on slower GPUs.
-- **Native Aspect Ratio**: 16:9 Original, 16:10, **21:9 Ultrawide**, **32:9 Super Ultrawide**, 4:3 and 5:4. The game renders in the chosen format, so wider formats show more of the scene to the sides. Menus and videos made for 16:9 are not redesigned for every format.
+- **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
+- **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
+- **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
+- **True Ultrawide and Super Ultrawide Support**: 21:9 and 32:9, plus Auto. The game renders extra scene to the sides instead of stretching a 16:9 image.
+- **Properly Scaled HUD and Menus**: the HUD, menus, text, circular minimap and markers keep their proportions, and backgrounds, videos and fades cover the full frame.
+- **Free Aim with Native Over-the-Shoulder Camera**: optional aiming without target lock-on, using the game's own aim camera. The original lock-on stays when Free Aim is off.
+- **Enhanced Keyboard and Mouse Controls**: direct mouse aiming, adjustable sensitivity, several inputs per action, remappable keys, mouse wheel weapon switching and mouse buttons.
+- **PC-style Driving Controls**: optional driving keys that only drive while you are in a vehicle.
+- **Modern Xbox and PlayStation Button Prompts**: sharp prompts for Xbox, PlayStation and keyboard, switching automatically with the input you use.
+- **Base Game and Title Update 6 Support**: both game versions in one program, with saves kept apart for each.
+- **DLC Support**: Four-Play Pack and Free-For-All Pack, installed from your own packages, including the Getting Busy content and Keys to the City.
+- **13 Game Language Options**: twelve from your own game files plus the exclusive Português Brasil.
+- **Offline Achievements**: original icons and Gamerscore, unlock notifications and an in-game list on **F7**.
+- **Collectible Orb Tracking**: optional agility and hidden orb markers on the minimap and the pause menu's map.
+- **Built-in Cheats**: nine optional cheats on the launcher and an in-game menu on **F10**.
+- **Modern PC Launcher**: game and content installer, display, graphics, gameplay and controls pages, achievements, and bug reports.
+- **Automatic Updates**: the launcher checks for new releases and installs one only when you choose.
+- **Native Windows Support**: a native Direct3D 12 build, not an emulator.
+- **Experimental Native Linux and Steam Deck Support**: a native Vulkan AppImage, not Proton or Wine. Not yet validated on real Linux PCs or Steam Deck hardware.
+
+Also included: a **Skip intro** option, an **FPS counter** and the frame rate and render resolution in the window title, a portable `user_data` folder, graphics card selection, MSAA Off/2x/4x, texture filtering, and detailed logs with crash and hang reports.
+
+## Exclusive Brazilian Portuguese Translation (pt-BR)
+
+**Exclusive to Crackdown Recompiled.** An original Brazilian Portuguese translation created exclusively for Crackdown Recompiled, bringing Portuguese game text, menus, subtitles, achievements and launcher localization to the PC port, while preserving the original English voice acting.
+
+> Tradução exclusiva em português brasileiro, desenvolvida especialmente para o Crackdown Recompiled, com textos, menus, legendas, conquistas e interface do launcher em português, mantendo a dublagem original em inglês.
+
+- **Original and unofficial**: written for this port. It is not an official release and not a third-party fan translation.
+- **What it covers**: game text and menus, subtitles, achievement names and descriptions, achievement notifications, the launcher interface and the port's in-game overlays (F7 achievements and F10 cheats).
+- **Game versions**: the base game and Title Update 6, plus the supported DLC.
+- **Voices**: the original English voices stay.
+- **Nothing to install**: choose **Português Brasil** in **Launcher > Gameplay > Language**. The translation is built at launch from your own English game files, and your original game files are never changed.
+
+The translation needs further runtime validation after its latest corrections, so complete Portuguese coverage is not claimed. See [docs/localization-pt-br.md](docs/localization-pt-br.md) for how it works and what stays in English.
+
+## Graphics and display
+
+- **Native high-resolution rendering**: **Render resolution** Original (1280x720 at 16:9), 2x (2560x1440, recommended for 1440p), 3x (3840x2160) or 4x (5120x2880). This is the resolution the GPU draws, not a scaled-up image. 4x is above 4K, so it needs a strong GPU.
+- **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end. The GPU draws at that share of the render resolution and the picture is scaled up to it, for more speed on slower GPUs. This is presentation scaling, separate from the native render resolution above.
+- **Aspect ratio**: 16:9 Original, 16:10, **21:9 Ultrawide**, **32:9 Super Ultrawide**, 4:3, 5:4 or **Auto (match display)**. Wider formats use a true Hor+ view: the game renders more of the scene to the sides, and the 16:9 picture is not stretched. Auto follows the monitor in Borderless Fullscreen and the window in Windowed mode.
+- **HUD, menus and videos**: the HUD, menus, text, circular minimap and markers keep their proportions in every format, and full-screen backgrounds, videos and fades cover the whole frame.
 - **Presentation**: Letterbox keeps the picture's proportions in a window of another shape; Stretch fills the window.
-- **Windowed or Borderless Fullscreen**, with **F11** to switch while playing, and monitor selection.
-- **Graphics card selection** (Windows): choose which compatible GPU renders the game.
-
-### Graphics fixes
-- **Modern button prompts**: the HUD's old Xbox 360 button glyphs are replaced by sharp modern ones, and the HUD text is
-  redrawn from the system's Arial (the game's own typeface) at twice the original atlas resolution. With keyboard and
-  mouse in use, prompts show your bound keys and switch back to the controller glyphs as soon as a pad is used.
+- **Windowed or Borderless Fullscreen**, with **F11** to switch while playing, and monitor selection. The launcher and the game remember their own window position and size separately, and the port handles monitors with different DPI.
+- **Graphics card selection**: choose which compatible GPU renders the game (Direct3D 12 adapters on Windows, Vulkan devices on Linux).
+- **Anti-aliasing**: Off, FXAA or FXAA Extreme. **Multisampling**: 2x MSAA (default), Off (single-sample, for performance) or 4x MSAA (Compatibility) if 2x shows graphics problems on your GPU or driver.
+- **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x.
+- **Modern button prompts**: the HUD's old Xbox 360 button glyphs are replaced by sharp modern ones, and the HUD text is redrawn from the system's Arial (the game's own typeface) at twice the original atlas resolution.
 - **Corrected exposure and brightness**: scenes where the exposure stayed stale or wrong now adapt properly, without the frame rate cost of a full readback.
 
-### Performance
+## Performance
+
 - **Frame rates**: 30 (Original), 60 (Recommended, the default), 90, 120, 144, 165, 240 and **Unlimited**. Game speed stays the same at every rate.
-- **Missed frames no longer slow the game down**: at 30 and 60 FPS the game catches up, so game time keeps its normal speed when the PC misses a frame. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a frame rate dip keeps the game at normal speed without upsetting its physics.
-- **Lower CPU overhead and better scaling at high frame rates**, with improved performance in demanding city scenes and better use of modern CPUs.
-- **Faster graphics command processing**, with less repeated GPU state work, fewer redundant memory uploads, and less render-target and texture-sampler work per draw.
+- **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, no speed build-up running down stairs and slopes, fewer characters stuck in walls, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
+- **Frame pacing**: at 30 and 60 FPS the game catches up when the PC misses a frame, so game time keeps its normal speed. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a dip keeps the game at normal speed without upsetting its physics.
+- **Lower CPU overhead and better scaling** at high frame rates, with improved performance in demanding city scenes and better use of modern CPUs.
+- **Faster graphics command processing**, with less repeated GPU state work, fewer redundant memory uploads, and less render-target and texture-sampler work per draw. Compiled shaders are cached in `user_data`, so they are not rebuilt at every start.
 - **Direct3D 12 submission on its own thread** (Windows): graphics submission runs independently of the main GPU command processor thread. On CPUs with eight or more logical processors, the heavy graphics host threads are also scheduled away from the first two.
 - **Less waiting on the GPU**, with reduced synchronization and fence overhead on both platforms.
 - **Improved audio synchronization** and audio worker thread behavior.
-- **Compatibility fixes** for the recompiled game's graphics and audio.
-
-### Quality of Life
-- **Offline achievements** with the original icons and Gamerscore: an **Achievements** page in the launcher and an in-game overlay on **F7**, usable with keyboard or controller.
-- **Cheats**: 9 optional cheats set on the launcher's **Cheats** page, and changed for the session with the in-game menu on **F10**, including markers for the agility and hidden orbs you have not collected yet on the minimap and the pause menu's map.
-- **Save-load fix**: the crash that could happen after Loading Saved Game is fixed.
-- **High frame rate fixes**: above 30 FPS, no more launches on slopes or off ledges, no speed build-up running down
-  stairs and slopes, fewer characters stuck in walls, rockets and grenade rounds explode on impact again, and the
-  explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Xbox 360 vector math**: multiply-adds and dot products round once, as on the console.
-- **Language selector** with twelve choices from your own game files: English, French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian, Japanese, Korean and Chinese (Traditional). Korean and Chinese (Traditional) are text-only: they use the game's own Korean and Chinese text, subtitles, menus and fonts with the English voices, as the original game does.
-- **Skip intro**: starts directly at the title screen.
-- **Frame rate and render resolution in the window title**, and an **FPS counter** in the corner (toggled with **F2**).
-- **Full launcher** with an installer for your disc image or extracted files, and display, graphics and gameplay options. Author and project links open in the browser.
-- **Keyboard and mouse support** with mouse aiming, menu navigation and configurable mouse sensitivity, while Xbox controllers continue to work normally.
-- Portable `user_data` folder for saves, settings and caches.
-- **Diagnostics**: optional detailed logging, an **Open logs folder** button, and on Windows a crash appends a `CRASH REPORT` block to the same session log (no separate crash file or minidump), and a freeze writes every thread's call stack to `hang_<n>.txt` in the logs folder.
 
-### Platforms
-- **Windows** (primary): native build using Direct3D 12.
-- **Linux x86_64 and Steam Deck** (**Experimental**): native build using Vulkan, shipped as an AppImage. Not Proton or Wine.
+How high a frame rate and resolution you reach depends on your PC. Neither 4K nor 120 FPS is guaranteed on every system.
+
+## Controls and driving
+
+- **Controllers**: Xbox, PlayStation (DualShock and DualSense), generic USB and Bluetooth gamepads, and Steam Input controllers recognized by SDL3 work without setup, with hotplug. Any connected pad can press Start.
+- **Keyboard and mouse** (off by default, enable it on the launcher's **Controls** page): direct mouse look, not an emulated stick, so there is no stick deadzone or speed curve, with configurable **Mouse sensitivity** from 0.10x to 10.00x (default 1.00x). A click in gameplay captures the mouse, and **Esc** always releases it. It works together with any connected controller.
+- **Remappable controls**: every control, including Start and Back, takes several inputs. Click one to replace it, or add another: keys, mouse buttons (left, right, middle and the side buttons) and the mouse wheel. **Reset to defaults** restores the default keys and sensitivity.
+- **Defaults**: **W A S D** move, the mouse turns the camera and aims, the **left mouse button** fires and the **right mouse button** aims and locks on. The **mouse wheel** switches weapons and equipment while playing. Arrow keys also turn the camera, and menus use **W A S D** or **Shift + arrow** keys.
+- **Free Aim** (Gameplay page, off by default): aiming does not lock on to targets, and the game's own over-the-shoulder aim camera is used. With Free Aim off, the original lock-on is unchanged.
+- **PC-style driving** (Controls page, off by default): while you drive, the driving keys (**W** accelerate, **S** brake and reverse, **A** and **D** steer, all remappable) only drive and stop doing anything else. Controllers do not change.
+- **Button prompts**: choose **Auto**, **Xbox** or **PlayStation** for the port's overlays. The HUD shows the modern Xbox glyphs, or your bound keys while a keyboard and mouse are in use, and switches back to controller glyphs as soon as a pad is used.
+
+If a controller is not recognized automatically, see [Controllers](#controllers).
+
+## Game versions and content
+
+Crackdown Recompiled runs the original disc version of the game or **Title Update 6**, in the same program. The launcher picks the version from what you installed. Saves of each version are kept apart in `user_data`, and switching versions never overwrites the other's saves ([docs/title-update-6.md](docs/title-update-6.md)).
+
+Everything comes from your own files. The port includes no game files, updates or DLC, and you install them from the launcher's **Play** and **DLC** pages:
+
+| Content | What it is |
+| --- | --- |
+| **Base game** | Your Crackdown disc image or its extracted files |
+| **Title Update 6** | The update's Xbox 360 package. Adds its game fixes and content. The **Jump Height** cheat is not available with it |
+| **Four-Play Pack** | The DLC's Xbox 360 package |
+| **Free-For-All Pack** | The DLC's Xbox 360 package. It needs Title Update 6, which cannot be removed while the pack is installed |
+| **Getting Busy** | Its weapons, Agency vehicles and activities, such as Street Racing, come with the Free-For-All Pack. Switch it **On** or **Off** on the DLC page; it is on by default |
+| **Keys to the City** | A cheat-mode game type that exists in the Title Update 6 game code. Its loading screen text ships with the Free-For-All Pack. The game disables saving, loading, achievements and leaderboards in it |
+
+The launcher checks every package and file before installing it, marks what it installed, and refuses anything it cannot verify. **Remove** and **Reinstall** repair or remove only the content the port installed, and keep your settings and saves.
+
+## Languages
+
+The **Language** setting on the Gameplay page offers thirteen choices, in this order: English, Português Brasil, Chinese (Traditional), Czech, French, German, Hungarian, Italian, Japanese, Korean, Polish, Spanish (Latin America) and Spanish (Spain). English is the default.
+
+- **Twelve languages come from your own game files**: their text, subtitles, menus and fonts are the game's own. Korean and Chinese (Traditional) are text-only.
+- **Português Brasil** is the [exclusive translation](#exclusive-brazilian-portuguese-translation-pt-br) made for this port. Selecting it also switches the launcher and the port's overlays to Portuguese. The other languages use the English launcher.
+- **English voices**: the disc has no Portuguese, Korean or Chinese dialogue, so Português Brasil, Korean and Chinese (Traditional) keep the English voices. The other ten languages have recorded dialogue of their own.
+- **Missing files**: if the game folder lacks the files of the chosen language, the game starts in English and the session log says why.
+
+Chinese (Traditional) still needs runtime confirmation, and Português Brasil needs further runtime validation after its latest corrections.
+
+## Quality of life
+
+- **Offline achievements** with the original icons and Gamerscore. See [Offline achievements](#offline-achievements).
+- **Cheats**: nine optional cheats, set on the launcher's **Cheats** page and changed for the session with **F10** in the game. See [Cheats](#cheats).
+- **Orb markers**: agility and hidden orbs you have not collected appear on the minimap and, if you choose, on the pause menu's city and district maps, with the correct marker visibility.
+- **Skip intro**: starts directly at the title screen, without the startup videos. Off by default.
+- **FPS counter** in the corner (**F2**), and the frame rate and render resolution in the window title.
+- **Portable `user_data` folder** for saves, settings, achievements and caches, and the **Player name** shown for your local profile. The game uses its own native profile and save format, so the saves are compatible with the original.
+- **Content management**: install, verify, reinstall and remove the game, Title Update 6 and DLC from the launcher.
+- **Automatic updates**: the launcher checks the project's GitHub releases once per start. When a newer release exists, a banner appears; nothing is installed until you choose **UPDATE NOW** and then **RESTART TO UPDATE**. Only the port's own program files are replaced, and your game files, DLC, `user_data`, saves, settings and logs are kept.
+- **Bug Report** page with a preview of exactly what will be sent. See [Reporting problems](#reporting-problems).
+- **Save-load fix**: the crash that could happen after Loading Saved Game is fixed.
 
 ## What you need
 
@@ -78,15 +151,18 @@ Crackdown Recompiled is a native PC recompilation of Crackdown for Xbox 360, wit
 
 The launcher accepts the disc image (`.iso`) or a folder holding the files extracted from the disc, and checks `Default.xex` and every required file against this table. Any other version is refused, because the port is built for this exact game code. The `$SystemUpdate` folder on the disc is not needed and is not copied.
 
+**Optional, for Title Update 6**: your own Title Update 6 package for Crackdown. The launcher verifies it and installs its `Default.xexp` (1,853,440 bytes, SHA-256 `A0D4FE06D6A4A2FD96D18F5DE426F761FE1B8CCE5D5BC7F981D738C3519C819E`). Any other update is refused. The Four-Play Pack and Free-For-All Pack are your own Xbox 360 packages too, verified the same way.
+
 ## Installing
 
 ### Windows
 
-1. Download **Crackdown-v0.6.2-windows-x64.zip** from the [latest release](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest) and extract it anywhere you can write to.
+1. Download the Windows ZIP from the [latest release](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest) and extract it anywhere you can write to.
 2. Run **crackdown.exe**. The launcher opens.
 3. On the **Play** page click **Install from disc image...** and pick your Crackdown `.iso`, or click **Install from folder...** for extracted disc files. You can also drop either on the launcher window.
 4. Wait until **Ready to play** appears. The game files are copied into the `game` folder next to the program.
-5. Press **PLAY**.
+5. Optional: on the **DLC** page, install Title Update 6, the Four-Play Pack and the Free-For-All Pack from your own packages.
+6. Press **PLAY**.
 
 **Reinstall from disc image...** repairs the game files and keeps your settings and saves.
 
@@ -96,11 +172,11 @@ Windows may warn the first time you run the program, because the release is not 
 
 **Experimental.** Crackdown Recompiled includes a native Linux x86_64 build using ReXGlue's Vulkan backend. It does not use Proton or Wine, and the AppImage contains the same platform-neutral game and launcher features as the Windows build, including the keyboard and mouse implementation. It is built and checked by automated scripts and tests, but this release has not yet been fully validated on real Linux PCs or Steam Deck hardware, and keyboard and mouse input has been tested manually on Windows only. Reports are welcome.
 
-1. Download **CrackdownRecompiled-v0.6.2-x86_64.AppImage** from the release and mark it executable (right-click > **Properties** > **Permissions** > **Is executable**, or `chmod +x`).
+1. Download the AppImage from the [latest release](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest) and mark it executable (right-click > **Properties** > **Permissions** > **Is executable**, or `chmod +x`).
 2. Run it, then install your disc image from the **Play** page as on Windows. The game files go in a `game` folder next to the AppImage.
 3. On a Steam Deck, do this in **Desktop Mode**, then add the AppImage with **Games > Add a Non-Steam Game to My Library** and play it from **Game Mode**.
 
-If the system cannot mount AppImages with FUSE, the AppImage unpacks itself into a temporary folder and runs from there. Everything is shared with Windows except **Graphics card selection**, which chooses a Direct3D 12 adapter and so exists on Windows only. Settings and saves are in `user_data`, and logs in `logs`, both next to the AppImage. Requirements, the startup behavior and building the AppImage are in [docs/linux.md](docs/linux.md).
+If the system cannot mount AppImages with FUSE, the AppImage unpacks itself into a temporary folder and runs from there. Settings and saves are in `user_data`, and logs in `logs`, both next to the AppImage. Requirements, the startup behavior and building the AppImage are in [docs/linux.md](docs/linux.md).
 
 **No game files are included** in either download.
 
@@ -122,30 +198,32 @@ The launcher opens before the game. Your choices are saved to `settings.toml` in
 - **Install from disc image...**, **Install from folder...** and **Reinstall from disc image...**, with the game version checks
 - The **Ready to play** status, and the **Show this launcher** setting
 
+### DLC
+- **Four-Play Pack**, **Title Update 6** and **Free-For-All Pack**: install, verify and remove them from your own Xbox 360 packages
+- **Getting Busy Bonus Pack**: On or Off, once Title Update 6 and the Free-For-All Pack are installed
+
 ### Display
 - **Display mode**: Windowed or Borderless Fullscreen. Press **F11** while playing to switch between them.
 - **Window size** and **Monitor**. The launcher reopens at its last position and size, maximized or in its own F11 fullscreen if it was. This is separate from the game's Display mode.
-- **Aspect Ratio**: 16:9 Original, 16:10, 21:9 Ultrawide, 32:9 Super Ultrawide, 4:3 or 5:4. It sets the game's target rendering format, and the Window size choices follow it.
+- **Aspect Ratio**: 16:9 Original, 16:10, 21:9 Ultrawide, 32:9 Super Ultrawide, 4:3, 5:4 or Auto (match display). It sets the game's target rendering format, and the Window size choices follow it.
 - **VSync** on or off
 - **Presentation**: Letterbox or Stretch
 
 Window size, monitor, VSync and graphics card take effect when you press **PLAY**. If one differs from the launcher's window, the game restarts once in a new window.
 
 ### Graphics
-- **Graphics card** (Windows): the GPU that renders the game; the first detected one is the default
+- **Graphics card**: the GPU that renders the game; the first detected one is the default
 - **Render resolution**: Original (1280x720 at 16:9), 2x (recommended for 1440p), 3x or 4x
 - **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end
 - **Anti-aliasing**: Off, FXAA or FXAA Extreme
-- **Multisampling**: 2x MSAA (default), Off (single-sample render targets, for performance), or 4x MSAA (Compatibility) if 2x shows graphics problems on your GPU or driver. Applies at the next start; an earlier Compatibility choice is kept as 4x MSAA
+- **Multisampling**: 2x MSAA (default), Off, or 4x MSAA (Compatibility). Applies at the next start
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x
 
 ### Gameplay
-- **Language**: the game's text and interface language. Choose English (the default), French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian, Japanese, Korean or Chinese (Traditional). The resources come from your own game files, and the language is applied when the game starts. If the game folder lacks the files of the chosen language, the game starts in English and the session log says why.
-  - **Text and voices**: the text, subtitles, menus and font follow the chosen language. Ten languages also have recorded dialogue of their own (English, French, German, Italian, Spanish (Spain), Spanish (Latin America), Czech, Polish, Hungarian and Japanese). The disc has no Korean or Chinese dialogue, so those two keep the English voices, which is the original game's behavior.
-  - **Button prompts**: the modern Xbox, PlayStation and keyboard prompts are only drawn into a language's font after a check that they cannot overwrite its text. If a font fails the check, the original prompts are kept for that language.
-  - **Slovak**: the disc has a Slovak folder, but its files are copies of the Czech ones, so Slovak is not offered.
-  - Korean and Chinese (Traditional) are new and still waiting for in-game confirmation.
+- **Language**: the one language setting for the game, the launcher and the port's own screens. See [Languages](#languages). The launcher switches as soon as you choose; the game uses the language when it starts.
+- **Player name**: the name shown for your local profile, up to 15 bytes. Empty means User.
 - **Skip intro**: starts directly at the title screen, without the startup videos. Off by default.
+- **Free Aim**: aim without target lock-on. Off by default.
 - **Frame rate**: 30 (Original), 60 (Recommended), 90, 120, 144, 165, 240 or Unlimited
 - **Frame rate in title**: shows the frame rate in the window title, for example `Crackdown Recompiled | FPS: 60.00`. On by default.
 - **Render resolution in title**: shows the render resolution in the window title, for example `Crackdown Recompiled | 2560x1440 | FPS: 60.00`. Off by default.
@@ -154,17 +232,26 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 ### Cheats
 Optional gameplay modifiers, all off by default. They start with the values saved here, and **F10** in the game changes them for that session only, without touching the launcher settings (keyboard: **Up** / **Down**, **Enter**, **Esc**; controller: D-pad or left stick, **A**, **B**). Cheats apply to the local player in single player only.
 - **Infinite Health**, **No Fall Damage**, **Infinite Ammo** and **Infinite Vehicle Health** (the vehicle you drive): Off or On
-- **Movement Speed** and **Jump Height**: Off, 2x, 4x, 6x, 8x or 10x
+- **Movement Speed** and **Jump Height**: Off, 2x, 4x, 6x, 8x or 10x. Jump Height is not available with Title Update 6.
 - **Vehicle Speed**: Off, 2x, 4x or 6x
 - **Agility Orbs on Map** and **Hidden Orbs on Map**: Off, Minimap, or Minimap + World. Marks the orbs you have not collected yet, green for agility and magenta for hidden, on the minimap and, with Minimap + World, on the pause menu's city and district maps.
 
 ### Controls
-- Xbox and XInput controllers work without setup; any connected pad can press Start
-- **Keyboard and mouse**: enabled or disabled (off by default). By default **W A S D** move, the mouse turns the camera and aims, the **left mouse button** fires and the **right mouse button** locks on. It works together with any connected Xbox controller.
-- **Direct mouse look**: the mouse turns the camera directly, not by emulating the right stick, so there is no stick deadzone or speed curve. A click in gameplay captures the mouse. **Esc** always releases it, and so do the keys bound to Start and Back, so rebinding those also changes which keys release it.
-- **Mouse sensitivity**: 0.10x to 10.00x (default 1.00x).
-- **Remappable keyboard controls**: every keyboard control, including Start and Back, can be rebound on the Controls page: click a control, then press the new key (**Esc** cancels). **Reset to defaults** restores the default keys and sensitivity. By default, plain arrow keys also turn the camera, and menus use **W A S D** or **Shift + arrow** keys.
-- **Button prompts**: choose **Auto**, **Xbox**, or **PlayStation** for runtime overlay prompts (Auto follows the active SDL controller; in-game HUD font prompts use Xbox and keyboard/mouse glyphs).
+- **Button prompts**: Auto, Xbox or PlayStation
+- **Keyboard and mouse**: on or off (off by default), and **Mouse sensitivity**
+- **Keyboard controls**: every control takes several inputs (keys, mouse buttons and the mouse wheel), and can be replaced or added to. **Reset to defaults** restores them.
+- **Vehicle controls**: **PC-style driving** on or off, and the accelerate, brake and reverse, and steering keys
+
+### Achievements
+- Every achievement with its icon, description, Gamerscore and unlock status. It shows the same progress as the in-game **F7** list.
+
+### Bug Report
+- Describe a problem, pick a session log, and send a report. See [Reporting problems](#reporting-problems).
+
+### About
+- The port version, game version and library versions
+- Open the game folder, or the saves and settings folder
+- **Show settings file**, and **Reset all settings**
 
 ## Controllers
 
@@ -172,25 +259,18 @@ Xbox, PlayStation (DualShock / DualSense), generic USB/Bluetooth gamepads, and S
 
 If a controller is not recognized automatically, check the latest log in `logs/` for `Controller: unmapped joystick:` — the line includes the device's name, GUID, and VID:PID. Add a standard [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) mapping line for that GUID to `user_data/gamecontrollerdb.txt` (or `gamecontrollerdb.txt` next to the executable / AppImage; `user_data/gamecontrollerdb.txt` takes precedence, and `SDL_GAMECONTROLLERCONFIG` keeps SDL's environment priority) and restart the game. The file is optional and never overwritten by updates.
 
-### Achievements
-- Every achievement with its icon, description, Gamerscore and unlock status. It shows the same progress as the in-game **F7** list.
-
-### About
-- The port version, game version and library versions
-- Open the game folder, or the saves and settings folder
-- **Show settings file**, and **Reset all settings**
-
 ## Offline achievements
 
-Crackdown includes offline achievement tracking with the original achievement icons and Gamerscore. Press **F7** while the game is running to open the achievement list, which shows each achievement's icon, description, Gamerscore, unlock status and progress. Unlock progress is saved automatically on this PC.
+Crackdown includes offline achievement tracking with the original achievement icons and Gamerscore. Press **F7** while the game is running to open the achievement list, which shows each achievement's icon, description, Gamerscore, unlock status and progress, and can be scrolled and closed with the keyboard or a controller. An unlock notification appears when you earn one. Unlock progress is saved automatically on this PC, and the launcher's **Achievements** page shows the same list without starting the game.
 
-Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or online achievement synchronization.
-
-The launcher's **Achievements** page shows the same list without starting the game. In the game, **F7** opens the overlay, which can be scrolled and closed with the keyboard or a controller.
+Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or online achievement synchronization, and nothing about offline achievements is sent anywhere.
 
 ## Known issues
 
 - Background music may occasionally stop during gameplay while sound effects and voices continue.
+- Português Brasil needs further runtime validation after its latest corrections, and Chinese (Traditional) needs runtime confirmation.
+- Online multiplayer is not implemented yet.
+- Linux and Steam Deck are experimental and have not been validated on real hardware.
 
 ## Screenshots
 
@@ -202,7 +282,12 @@ The launcher's **Achievements** page shows the same list without starting the ga
 
 The launcher's **Bug Report** page builds a report from a problem description and a selected session log, shows an exact preview of what will be sent, and (once a report service is configured) sends it and gives you a private receipt. **My reports** tracks the status, developer messages and test requests, and can resend a crash dump. Reports and crash dumps are always sent only when you choose to send them. See [docs/bug-reports.md](docs/bug-reports.md) for the workflow, the private receipt, the local history, the administrative dashboard, rate limits, retention and the manual Worker deployment steps.
 
-If the game does not start or crashes, you can also open an [issue](https://github.com/saulob/crackdown-xbox360-recompiled/issues). Attach the newest `crackdown_*.log` file from the `logs` folder next to the program (next to the AppImage on Linux), and say what you were doing when the problem happened. The launcher's **About** page opens that folder. **Detailed logging** is on by default; turned off, a normal session still writes a shorter log but discards it on exit, while a crash keeps it. After a crash on Windows the same log ends with a `CRASH REPORT` section; no separate crash file or minidump is written. For Linux reports, please also say your distribution and graphics card, and whether you start the AppImage from Steam.
+If the game does not start or crashes, you can also open an [issue](https://github.com/saulob/crackdown-xbox360-recompiled/issues). Attach the newest `crackdown_*.log` file from the `logs` folder next to the program (next to the AppImage on Linux), and say what you were doing when the problem happened. The launcher's **About** page opens that folder. **Detailed logging** is on by default; turned off, a normal session still writes a shorter log but discards it on exit, while a crash keeps it.
+
+- **Crash (Windows)**: the session log ends with a `CRASH REPORT` section, and a paired minidump (`<log name>.dmp`) is written next to it. The dump stays on your PC unless you choose to attach it to a bug report.
+- **Freeze (Windows)**: when the game stops responding, the hang watchdog appends a delimited hang report with every thread's call stack to the same session log. There is no separate hang file.
+
+For Linux reports, please also say your distribution and graphics card, and whether you start the AppImage from Steam.
 
 ## Building it yourself
 
@@ -216,12 +301,14 @@ In an existing clone, run `git submodule update --init --recursive`.
 
 1. Install Visual Studio with the C++ and LLVM/Clang components.
 2. Extract the files of your disc into `game\assets`, so that `game\assets\Default.xex` exists.
-3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.10.0, checks `Default.xex` and generates the C++ into `generated\`.
-4. `.\tools\build.ps1` builds `build\crackdown.exe`. It first checks that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk`) and rebuilds them from the v0.10.0 source when they were not (network access the first time). It does not regenerate the C++; when that is stale it says so.
+3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.13.0, checks `Default.xex` and generates the base game's C++ into `generated\default`. For Title Update 6, run `.\tools\codegen-tu6.ps1` (it takes your Title Update 6 package with `-UpdatePackage`) to generate `generated\tu6`; without it the build carries the base game only.
+4. `.\tools\build.ps1` builds `build\crackdown.exe`, one executable with both guests. It first checks, by content hash, that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk-v0.13`, selected by `patches\rexglue-sdk-stack.env`) and rebuilds them from the SDK source when they were not (network access the first time). It rebuilds incrementally, does not regenerate the C++, and says when that is stale.
 5. `.\tools\package-release.ps1` makes the release ZIP in `dist\`. It builds the same way, builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`), refuses to package a runtime that does not match the patches, and publishes nothing.
 6. `.\tools\test.ps1` builds and runs the tests that need no game files.
 
-The Linux AppImage is built on Linux or WSL with `tools/package-linux.sh`, after the steps above have generated the C++, and `tools/build.sh` makes a plain Linux build without packaging. See [docs/linux.md](docs/linux.md) and [docs/build-workflow.md](docs/build-workflow.md).
+The Linux AppImage is built on Linux or WSL with `tools/package-linux.sh`, after the steps above have generated the C++, and `tools/build.sh` makes a plain Linux build without packaging. The AppImage keeps a glibc 2.31 baseline. See [docs/linux.md](docs/linux.md), [docs/build-workflow.md](docs/build-workflow.md), [docs/title-update-6.md](docs/title-update-6.md) and [docs/rexglue-patches.md](docs/rexglue-patches.md).
+
+Settings are in `user_data/settings.toml`, and logs in `logs/crackdown_NNN.log`, beside the program (a per-user folder is used if that folder is read-only).
 
 ## Sponsoring
 

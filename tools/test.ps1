@@ -62,7 +62,7 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 . (Join-Path $PSScriptRoot 'rexglue-migration-ledger.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'updater', 'worker', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
@@ -149,6 +149,7 @@ $pureGroupMap = @{
     lote16_shader_cache_tests        = @('pure', 'graphics', 'gpu', 'patches', 'lote16', 'lote17_5')
     keyboard_tests                   = @('pure', 'input', 'lote8', 'lote9', 'lote10')
     language_setting_tests           = @('pure', 'launcher', 'content', 'lote9', 'lote11')
+    localization_tests               = @('pure', 'launcher', 'content', 'localization')
     launcher_assets_tests            = @('pure', 'launcher', 'lote9', 'lote10')
     launcher_quit_tests              = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote9', 'lote10')
     lifecycle_tests                  = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote8', 'lote10')
@@ -315,6 +316,9 @@ function Build-TestCatalog {
         -Target 'crackdown_lote11_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'cache device, legacy save layout and filesystem containment (headless runtime)' -Exe 'crackdown_cache_device_tests' `
         -Target 'crackdown_cache_device_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11', 'lote17_5') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'Brazilian Portuguese folders and Free-For-All routing on the SDK file system (headless runtime)' `
+        -Exe 'crackdown_localization_runtime_tests' -Target 'crackdown_localization_runtime_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'content', 'localization') -Quiet -Nominal 30))
     $catalog.Add((Test-Step 'guest stop request reaches a thread waiting in a hook (headless runtime)' -Exe 'crackdown_guest_stop_tests' `
         -Target 'crackdown_guest_stop_tests' -Kind 'runtime' -Groups @('runtime', 'shutdown', 'lote17_5') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `

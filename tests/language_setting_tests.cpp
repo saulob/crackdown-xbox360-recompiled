@@ -89,8 +89,8 @@ void TestDefaultIsEnglishAtTitleIndexZero() {
 }
 
 void TestInvalidValuesSelectEnglish() {
-  for (std::string_view value : {"", "xx-XX", "fr-fr", "ru-RU", "pt-BR", "french", " fr-FR", "fr-FR\n", "sk-SK", "ko-kr",
-                                 "zh-CN", "ko-KR "}) {
+  for (std::string_view value : {"", "xx-XX", "fr-fr", "ru-RU", "pt-br", "pt_BR", "pt", "pt-PT", "french", " fr-FR",
+                                 "fr-FR\n", "sk-SK", "ko-kr", "zh-CN", "ko-KR "}) {
     CHECK(std::string_view(LanguageFor(value).key) == "en-US");
     CHECK(!IsOfferedLanguage(value));
   }
@@ -132,22 +132,32 @@ void TestOfferedLanguagesAreOnTheDiscWithAllTheirFiles() {
   std::set<std::string> labels;
   for (const GameLanguage& language : kGameLanguages) {
     CHECK(keys.insert(language.key).second);
-    CHECK(indexes.insert(language.title_index).second);
     CHECK(labels.insert(language.label).second);
-    CHECK(OnDisc(language.key));
+    CHECK(OnDisc(language.local_folder));
     CHECK(LanguageFor(language.key).title_index == language.title_index);
+    if (IsPortugueseBrazil(language.key)) {
+      continue;
+    }
+    CHECK(std::string_view(language.local_folder) == language.key);
+    CHECK(indexes.insert(language.title_index).second);
     for (std::string_view resource : resources) {
       CHECK(ManifestEntry("Local/" + std::string(language.key) + "/" + std::string(resource)) != nullptr);
     }
   }
-  CHECK(keys.size() == 12);
+  CHECK(keys.size() == 13);
+  CHECK(indexes.size() == 12);
+  CHECK(!OnDisc("pt-BR"));
 }
 
 void TestMappingToTitleLocaleTable() {
   for (const GameLanguage& language : kGameLanguages) {
     CHECK(language.title_index < kGuestLocaleTable.size());
-    CHECK(kGuestLocaleTable[language.title_index] == language.key);
+    CHECK(kGuestLocaleTable[language.title_index] == language.local_folder);
   }
+  // The title's own pt-BR slot (15, console language 9) has no files on any disc, update or pack.
+  CHECK(LanguageFor("pt-BR").title_index == 0);
+  CHECK(LanguageFor("pt-BR").xbox_language == 1);
+  CHECK(std::string_view(LanguageFor("pt-BR").local_folder) == "en-US");
   CHECK(LanguageFor("ko-KR").title_index == 10);
   CHECK(LanguageFor("zh-TW").title_index == 11);
 }
@@ -157,7 +167,7 @@ void TestEveryDiscLocaleIsOfferedOrExplicitlyNot() {
   CHECK(on_disc.size() == 13);
   std::set<std::string> accounted;
   for (const GameLanguage& language : kGameLanguages) {
-    accounted.insert(language.key);
+    accounted.insert(language.local_folder);
   }
   for (std::string_view locale : kUnofferedLocales) {
     CHECK(accounted.insert(std::string(locale)).second);
@@ -199,7 +209,7 @@ void TestVoiceBanksAndTextOnlyLanguages() {
     }
   }
   CHECK(own_banks.size() == 10);
-  for (std::string_view key : {"ko-KR", "zh-TW"}) {
+  for (std::string_view key : {"ko-KR", "zh-TW", "pt-BR"}) {
     const GameLanguage& language = LanguageFor(key);
     CHECK(!HasOwnVoice(language));
     CHECK(std::string_view(language.voice_key) == "en-US");
@@ -230,17 +240,45 @@ void TestLabels() {
   CHECK(std::string_view(LanguageFor("ja-JP").label) == "Japanese");
   CHECK(std::string_view(LanguageFor("ko-KR").label) == "Korean");
   CHECK(std::string_view(LanguageFor("zh-TW").label) == "Chinese (Traditional)");
+  CHECK(std::string_view(LanguageFor("pt-BR").label) == "Portugu\xC3\xAAs Brasil");
 }
 
-void TestDropdownKeepsTheExistingEntriesFirst() {
-  constexpr std::array<std::string_view, 12> order = {"en-US", "fr-FR", "de-DE", "it-IT", "es-ES", "es-LA",
-                                                      "cs-CZ", "pl-PL", "hu-HU", "ja-JP", "ko-KR", "zh-TW"};
+void TestTableKeysKeepTheirPositions() {
+  constexpr std::array<std::string_view, 13> order = {"en-US", "fr-FR", "de-DE", "it-IT", "es-ES", "es-LA", "cs-CZ",
+                                                      "pl-PL", "hu-HU", "ja-JP", "ko-KR", "zh-TW", "pt-BR"};
   CHECK(std::size(kGameLanguages) == order.size());
   for (size_t i = 0; i < order.size(); ++i) {
     CHECK(kGameLanguages[i].key == order[i]);
     CHECK(std::string_view(kGameLanguages[i].label).size() <= 24);
     CHECK(!std::string_view(kGameLanguages[i].label).empty());
   }
+}
+
+void TestMenuOrderInEnglish() {
+  constexpr std::array<std::string_view, 13> expected = {
+      "English", "Portugu\xC3\xAAs Brasil", "Chinese (Traditional)", "Czech", "French", "German", "Hungarian",
+      "Italian", "Japanese", "Korean", "Polish", "Spanish (Latin America)", "Spanish (Spain)"};
+  const auto order = LanguageMenuOrder([](const char* label) { return std::string_view(label); });
+  for (size_t i = 0; i < expected.size(); ++i) {
+    CHECK(std::string_view(order[i]->label) == expected[i]);
+  }
+  std::set<const GameLanguage*> distinct(order.begin(), order.end());
+  CHECK(distinct.size() == kGameLanguageCount);
+  for (const GameLanguage* language : order) {
+    CHECK(std::string_view(language->key) != "sk-SK");
+  }
+}
+
+void TestMenuOrderFoldsAccents() {
+  CHECK(SortKey("\xC3\x89gua") == "egua");
+  CHECK(SortKey("Tcheco") > SortKey("H\xC3\xBAngaro"));
+  CHECK(SortKey("Espanhol (Am\xC3\xA9rica Latina)") < SortKey("Espanhol (Espanha)"));
+  // Display names that sort before English or Portuguese still come after them.
+  const auto order = LanguageMenuOrder([](const char* label) {
+    return std::string_view(label) == "English" || std::string_view(label).starts_with("Portugu") ? "zz" : "aa";
+  });
+  CHECK(std::string_view(order[0]->key) == "en-US");
+  CHECK(std::string_view(order[1]->key) == "pt-BR");
 }
 
 void TestChoiceUsesTheRequestedLanguageWhenItsFilesExist() {
@@ -283,6 +321,20 @@ void TestChoiceForUnknownAndEnglishValues() {
   CHECK(english.fallback == LanguageFallback::kNone);
   CHECK(checked == 0);
   CHECK(DescribeLanguageChoice(english) == "English (en-US), own voices");
+}
+
+void TestPortugueseRunsTheEnglishLocaleWithoutFileChecks() {
+  int checked = 0;
+  const LanguageChoice choice = ChooseLanguage("pt-BR", [&](std::string_view) {
+    ++checked;
+    return std::string("never");
+  });
+  CHECK(checked == 0);
+  CHECK(choice.fallback == LanguageFallback::kNone);
+  CHECK(std::string_view(choice.effective->key) == "pt-BR");
+  CHECK(DescribeLanguageChoice(choice) ==
+        "Portugu\xC3\xAAs Brasil (pt-BR), port translation served in Local\\en-US, English voices (no recorded dialogue "
+        "for this language)");
 }
 
 void TestMissingLanguageFileWithTheRealManifest() {
@@ -343,7 +395,7 @@ void TestSettingsFileWithAndWithoutTheKey() {
   CHECK(CheckPlayerSettings(file).state == SettingsFileState::kValid);
   CHECK(check::ReadText(file) == old_file);
 
-  for (const char* value : {"fr-FR", "ko-KR", "zh-TW"}) {
+  for (const char* value : {"fr-FR", "ko-KR", "zh-TW", "pt-BR"}) {
     const std::string with_key = old_file + "crackdown_language = \"" + value + "\"\n";
     check::WriteText(file, with_key);
     CHECK(CheckPlayerSettings(file).state == SettingsFileState::kValid);
@@ -377,10 +429,13 @@ int main() {
   TestVoicesFollowTheGuestVoiceMapper();
   TestConsoleLanguageIdsMatchTheGuestSwitch();
   TestLabels();
-  TestDropdownKeepsTheExistingEntriesFirst();
+  TestTableKeysKeepTheirPositions();
+  TestMenuOrderInEnglish();
+  TestMenuOrderFoldsAccents();
   TestChoiceUsesTheRequestedLanguageWhenItsFilesExist();
   TestChoiceFallsBackToEnglishWhenFilesAreMissing();
   TestChoiceForUnknownAndEnglishValues();
+  TestPortugueseRunsTheEnglishLocaleWithoutFileChecks();
   TestMissingLanguageFileWithTheRealManifest();
   TestMissingLanguageFileMatchesNamesIgnoringCase();
   TestSettingsFileWithAndWithoutTheKey();

@@ -1,0 +1,449 @@
+# scenes: key, SHA-256 prefix of the English record, Brazilian Portuguese ("=" keeps the English)
+absorbtion_friend.xus|Absorbtion Friend.Name.Text	5c4e3b679dc6b548	=
+achievementContent.xus|achievementContent.completed-yes-no.Text	c14190bd6a122016	Concluída\r\nConcluída
+achievementContent.xus|achievementContent.completed-yes-no8.Text	d0f6e532d641e39e	Nome\r\nNome
+achievementContent.xus|achievementContent.description1.Text	5ad697f233cb9b7c	Descrição\r\nDescrição
+achievements.xus|agencyAchievementProfile.AchievementName.Text	9bd36efa27d2fa37	Nome da Conquista
+achievements.xus|agencyAchievementProfile.XuiLabel2.Text	0cf2814604b4c9ad	Descrição:
+achievements.xus|agencyAchievementProfile.XuiLabel3.Text	755c8b2a9fb11446	Status:
+achievements.xus|agencyAchievementProfile.pageTitle.Text	74cf2bc63fe12220	Conquistas
+agencyGaragePopUp.xus|agencyGaragePopUp.SUVButton.Text	a4b5f3df6d4eea12	O SUV da Agência
+agencyGaragePopUp.xus|agencyGaragePopUp.pageTitle.Text	b898c70334a1ce82	Garagem da Agência
+agencyGaragePopUp.xus|agencyGaragePopUp.sportscarButton.Text	433db2f79079b2b6	O Supercarro da Agência
+agencyGaragePopUp.xus|agencyGaragePopUp.truckButton.Text	a854796541892280	O Caminhão da Agência
+agencyNode.xus|agencyNode.currentSelection.Text	7cb328692f51337f	Explosivos Equipados: XXXXXXXXXXXXXXXXXX
+agencyNode.xus|agencyNode.exit.Text	d6419cdadf145abb	Recarregar Munição e Sair
+agencyNode.xus|agencyNode.newSupplyPoint.Text	dbdeb5b6e7cec4f4	Ir para Outro Ponto de Suprimentos
+agencyNode.xus|agencyNode.pageTitle.Text	5df67d1ed4f0e43b	Ponto de Suprimentos da Agência: XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+agencyOlympicsPopUp1.xus|agencyOlympicsPopUp1.XuiLabel5.Text	99261e124c3d49d6	Entrada e Convites
+agencyOlympicsPopUp1.xus|agencyOlympicsPopUp1.bringButton.Text	31120378f872e6c0	Levar <gamertag> junto
+agencyOlympicsPopUp1.xus|agencyOlympicsPopUp1.doNotBringButton.Text	6d5abeae768b598c	Não Levar <gamertag> Junto
+audio.xus|AudioOptions.audioVol-background.Text	b3f848c2a09aa9ed	Volume da Música
+audio.xus|AudioOptions.jukebox_button.Text	b2ced5c6bc6abca1	=
+audio.xus|AudioOptions.pageTitle.Text	6e00805398ec156b	Configurações de Áudio
+audio.xus|AudioOptions.reset_button.Text	bf39d45690613996	Restaurar Padrões
+audio.xus|AudioOptions.speakerChoices.XuiRadioButton1.Text	ca7981b46ecf2c17	Desligado
+audio.xus|AudioOptions.speakerChoices.XuiRadioButton2.Text	130011756125313c	Ligado
+audio.xus|AudioOptions.speakersTitle.Text	607262160f937d5a	Modo Alto-Falante Pequeno
+audio.xus|AudioOptions.subtitleChoices.XuiRadioButton1.Text	ca7981b46ecf2c17	Desligado
+audio.xus|AudioOptions.subtitleChoices.XuiRadioButton2.Text	130011756125313c	Ligado
+audio.xus|AudioOptions.subtitles.Text	0ee695bdeb26a296	Legendas
+audio.xus|AudioOptions.voiceVol-background.Text	e209a191983bc94d	Volume das Vozes
+auto_save_game.xus|AutoSave.XuiText1.Text	079a9d3679dc6656	Salvando conteúdo\r\nNão desligue o console
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.Sniper Scope.Text	1a6c5409f91ab547	Mira Telescópica
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.Swap-Pickup.Text	4d4c7c3977a32d5f	Trocar Arma / Pegar Arma (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.XuiLabel_On Foot.Text	0ccb1207e6cff3c5	A Pé
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.aim-precision-target.Text	7132177d0627ba42	Mirar / Mira de Precisão
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.crouch-steady aim.Text	a6105e78df6087dc	Agachar\r\nMira Estável (alternar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.enter-exit-supply point.Text	6b3db8485cb01c91	Ponto de Suprimentos
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.explolsives.Text	8e3ebd47f946161d	Lançar Granada /\r\nDetonar (segurar)\r\nAproximar Zoom (Mira)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.fire.Text	7b07c7302c44b948	Atirar / Arremessar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.jump1.Text	f76d48b23366cec2	Pular (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.jump2.Text	f76d48b23366cec2	Pular (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.map.Text	f2e19f74c76effbf	Mapa da Cidade
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.melee-pickup-objects.Text	5b543265754595fd	Chutar / Pegar Objetos (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.movement.Text	49ba63e89af69e4d	Movimento
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.pause.Text	858e4ba7a29fd38b	Pausa
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.sprint.Text	eadf7f5ea6639549	Recarregar\r\nAfastar Zoom (Mira)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.targetLock.Text	ac59d88c386d66a0	Travar Mira
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.Next Music Track.Text	150cc36fa664bc35	Próxima Música
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.Previous Music Track.Text	da3b85ba8688131a	Música Anterior
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.XuiLabel_Supply Points.Text	097270ac10cd5256	No Veículo
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.accelerate.Text	599ca636a25b4504	Acelerar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.brake-reverse.Text	2d1316988045684f	Frear / Ré
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.enter-exit-vehicle.Text	01907f77497ed3ca	Entrar / Sair
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.handbrake.Text	c31f1e1b028e1bcc	Freio de Mão
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.horn - agency tech.Text	e01645c018acf9a2	Buzina / Tecnologia
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.map1.Text	f2e19f74c76effbf	Mapa da Cidade
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.pause.Text	858e4ba7a29fd38b	Pausa
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.steering.Text	52e040775796b008	Dirigir / No Ar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-look.Text	48548b6cd5e680a5	Olhar ao Redor
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-lookL.Text	52e040775796b008	Dirigir / No Ar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-lookR.Text	1863d69d9664468f	Olhar Atrás
+controllerOptions.xus|controllerOptions.invert.aming.Text	7686b834266d6ce1	Mira
+controllerOptions.xus|controllerOptions.invert.options.Inverted.Text	7a2f99b751adea95	Invertido
+controllerOptions.xus|controllerOptions.invert.options.Normal.Text	ef6691545d2c5523	Padrão
+controllerOptions.xus|controllerOptions.layout.layout.Text	49ba63e89af69e4d	Movimento
+controllerOptions.xus|controllerOptions.layout.options.default1.Text	654a436c945a96de	Analógico Direito
+controllerOptions.xus|controllerOptions.layout.options.southpaw1.Text	d9ae40b5fba600dc	Analógico Esquerdo
+controllerOptions.xus|controllerOptions.pageTitle.Text	5f7b4eea318d9cc3	Configurações do Controle
+controllerOptions.xus|controllerOptions.vibration.options.Off.Text	ca7981b46ecf2c17	Desligado
+controllerOptions.xus|controllerOptions.vibration.options.On.Text	130011756125313c	Ligado
+controllerOptions.xus|controllerOptions.vibration.vibration.Text	59e1fd02f6c20f7e	Vibração
+credits.xus|credits.pageTitle.Text	2a6b24ad28722034	Créditos
+DisplayOptions.xus|DisplayOptions.HUD-background.Text	ec2313027875e606	Transparência do HUD
+DisplayOptions.xus|DisplayOptions.brightness-background.Text	ec811d30a89ce96d	Brilho
+DisplayOptions.xus|DisplayOptions.pageTitle.Text	a1fd1a872c2b3f7d	Configurações de Vídeo
+DisplayOptions.xus|DisplayOptions.preset.XuiRadioButton1.Text	0ebb303427616339	Contraste Padrão
+DisplayOptions.xus|DisplayOptions.preset.XuiRadioButton2.Text	faf73cec0083cb11	Alto Contraste
+DisplayOptions.xus|DisplayOptions.reset_button.Text	bf39d45690613996	Restaurar Padrões
+dlc.xus|dlc.Halo Download.Text	63045c98adfe8522	Halo 3 Beta
+dlc.xus|dlc.Marketplace.Text	c91a1482cafa8668	Ir para o Marketplace
+dlc.xus|dlc.New Content.Text	8ff43b7f0aec4745	Novo Conteúdo Disponível!
+dlc.xus|dlc.Package List.ItemsText	fb5c4c8640ff48ea	Pacote 1\r\nPacote 2\r\nPacote 3\r\nPacote 4\r\nPacote N\r\nPacote N\r\nPacote N\r\nPacote N\r\nPacote N\r\nPacote L\r\n
+dlc.xus|dlc.XuiText1.Text	c4191f7935ffa320	Conteúdo Adicional Ativo:
+dlc.xus|dlc.pageTitle.Text	d5fdc1af021e2d36	Downloads
+dossier-detail.xus|dossier3.dossier3.Tab1.activitiesText.Text	5db79c36035e9fbd	=
+dossier-detail.xus|dossier3.dossier3.Tab1.locationText.Text	53a22722fe5f8298	=
+dossier-detail.xus|dossier3.dossier3.Tab1.replayMovieButton.Text	26ece873a0e1da4e	Rever Vídeo
+dossier-detail.xus|dossier3.dossier3.Tab2.activitiesText.Text	e69886cda3762065	=
+dossier-detail.xus|dossier3.dossier3.Tab2.locationText.Text	53a22722fe5f8298	=
+dossier-detail.xus|dossier3.dossier3.Tab2.replayMovieButton.Text	26ece873a0e1da4e	Rever Vídeo
+dossier-detail.xus|dossier3.dossier3.Tab2.videoText.Text	ca3099060bb573c8	=
+dossier-detail.xus|dossier3.dossier3.Tab3.activitiesText.Text	ebb2600ef6a16b0b	=
+dossier-detail.xus|dossier3.dossier3.Tab3.locationText.Text	c98214b2490c88f1	=
+dossier-detail.xus|dossier3.dossier3.Tab3.replayMovieButton.Text	26ece873a0e1da4e	Rever Vídeo
+dossier-detail.xus|dossier3.dossier3.Tab3.videoText.Text	ca3099060bb573c8	=
+dossier-detail.xus|dossier3.dossier3.header.Text	1010d9b9565a1e4a	Nome do Membro de Gangue
+dossier-detail.xus|dossier3.footer1.Text	1438484b1a629148	\r\nUse o direcional ou alterne para a esquerda e direita para mudar a visão.
+dossier-losmuertos-hierarchy.xus|losMuertos.a-button.Text	97b4b40cd3ef535f	Detalhes do Membro
+dossier-losmuertos-hierarchy.xus|losMuertos.b-button.Text	76900f1bfd16c8d4	Voltar
+dossier-losmuertos-hierarchy.xus|losMuertos.memberName.Text	424e93aa51340639	=
+dossier-losmuertos-hierarchy.xus|losMuertos.memberText.Text	47d4dff923bee9a9	=
+dossier-losmuertos-hierarchy.xus|losMuertos.pageTitle.Text	0ec53b3a33e0d5c8	Hierarquia da Gangue Los Muertos
+dossier-losmuertos-hierarchy.xus|losMuertos.replayVideoButton.Text	f35d648f6d074d76	Rever Briefing
+dossier-shaigen-hierarchy.xus|shaiGen.a-button.Text	97b4b40cd3ef535f	Detalhes do Membro
+dossier-shaigen-hierarchy.xus|shaiGen.b-button.Text	76900f1bfd16c8d4	Voltar
+dossier-shaigen-hierarchy.xus|shaiGen.memberName.Text	e038b348b4ac6d49	=
+dossier-shaigen-hierarchy.xus|shaiGen.memberText.Text	335fac7d9100b772	=
+dossier-shaigen-hierarchy.xus|shaiGen.pageTitle.Text	ae07642900758b73	Hierarquia da Gangue Shai-Gen
+dossier-shaigen-hierarchy.xus|shaiGen.replayVideoButton.Text	f35d648f6d074d76	Rever Briefing
+dossier-volk-hierarchy.xus|volk.a-button.Text	97b4b40cd3ef535f	Detalhes do Membro
+dossier-volk-hierarchy.xus|volk.b-button.Text	76900f1bfd16c8d4	Voltar
+dossier-volk-hierarchy.xus|volk.memberName.Text	1eda6e8b94308b6c	=
+dossier-volk-hierarchy.xus|volk.memberText.Text	335fac7d9100b772	=
+dossier-volk-hierarchy.xus|volk.pageTitle.Text	a91205188debdd47	Hierarquia da Gangue Volk
+dossier-volk-hierarchy.xus|volk.replayVideoButton.Text	f35d648f6d074d76	Rever Briefing
+dossier.xus|Dossier.losMuertos.Text	45e6bc07722c15fe	=
+dossier.xus|Dossier.pageTitle.Text	61ec1a55745d06a2	Dossiês das Gangues
+dossier.xus|Dossier.shaiGen.Text	4df7421a410d4cf1	Shai-Gen
+dossier.xus|Dossier.trainingVideos.Text	66de607940bddb48	Vídeos de Treinamento
+dossier.xus|Dossier.volk.Text	c768de1b44ebd44d	Os Volk
+dossier2A-corp.xus|corp a.headerText.Text	c6b7bd23dfdfc632	=
+dossier2A-corp.xus|corp a.text.Text	30862086afa667bc	=
+dossier2A-mob.xus|mob a.headerText.Text	c6b7bd23dfdfc632	=
+dossier2A-mob.xus|mob a.text.Text	0d57632e40e7f9d6	=
+dossier2A.xus|muchachos a.headerText.Text	c6b7bd23dfdfc632	=
+dossier2A.xus|muchachos a.text.Text	578e776f1633812f	=
+Error.xus|Error.No.Text	1ea442a134b2a184	Não
+Error.xus|Error.OK.Text	565339bc4d33d728	=
+Error.xus|Error.Text.Text	09ebc40c8f3f2cd4	AVISO:\r\nNão foi possível fazer algo importante\r\nResolva isso.
+Error.xus|Error.Yes.Text	85a39ab345d672ff	Sim
+Error.xus|Error.pageTitle.Text	54a0e8c17ebb21a1	Erro
+extractPopUp.xus|extractPopUp.noButton.Text	1ea442a134b2a184	Não
+extractPopUp.xus|extractPopUp.pageTitle.Text	dbb46fdb0ed5232d	=
+extractPopUp.xus|extractPopUp.yesButton.Text	85a39ab345d672ff	Sim
+friendListPopUp.xus|friendsListPopUp.friendsList.ItemsText	3c968f817e36d39d	=
+friendListPopUp.xus|friendsListPopUp.pageTitle.Text	efc1b2846286a7ec	Lista de Amigos
+fusion.xus|fusion.XuiLabel10.Text	f1ba0acf0b4fc578	=
+fusion.xus|fusion.XuiLabel2.Text	f1ba0acf0b4fc578	=
+fusion.xus|fusion.XuiLabel4.Text	f1ba0acf0b4fc578	=
+fusion.xus|fusion.XuiLabel6.Text	f1ba0acf0b4fc578	=
+fusion.xus|fusion.agentChoices.Text	570d6a576d178c3e	Agentes para Fusão\r\n
+fusion.xus|fusion.agentList.Text	2925bc50a6b22883	Agentes Disponíveis
+fusion.xus|fusion.agentSkills.Text	5df929d312e8a865	Níveis de Habilidade do Agente
+fusion.xus|fusion.footer.Text	1e075650fa34095a	Pressione uma direção no direcional para atribuir um Agente a ela durante o jogo
+fusion.xus|fusion.pageTitle.Text	0b8f61f2dc6cfa32	Fusão de Agente\s
+fusion.xus|fusion.skills.Text	f06b4957c6355cb4	Agilidade\r\nDireção\r\nExplosivos\r\nForça\r\nArmas de Fogo \r\n
+gangmember-detail.xus|gangmemberDetail.XuiHtmlControl1.Text	cf540b62406ed10f	=
+gangmember-detail.xus|gangmemberDetail.headerText.Text	f41eef0e62f7ed55	=
+gangmember-detail.xus|gangmemberDetail.playIntroButton.Text	3c479b0f085c8c8a	Ver Abertura
+gangmember-detail.xus|gangmemberDetail.playOutroButton.Text	4d421c660f3006a9	Ver Final
+hostCriteria.xus|hostPreferences.cleanupList.any-gang.Text	2b505597daa736f1	Qualquer
+hostCriteria.xus|hostPreferences.cleanupList.losMuertos.Text	45e6bc07722c15fe	=
+hostCriteria.xus|hostPreferences.cleanupList.shaiGen.Text	7981e84d3a0c2b3c	Shai-Gen
+hostCriteria.xus|hostPreferences.cleanupList.volk.Text	c768de1b44ebd44d	Os Volk
+hostCriteria.xus|hostPreferences.cleanupTitle.Text	49c745820c31880a	Gangues a Eliminar
+hostCriteria.xus|hostPreferences.done.Text	c3de5fe254fc5cde	Hospedar Partida
+hostCriteria.xus|hostPreferences.languageList.any-language.Text	2b505597daa736f1	Qualquer
+hostCriteria.xus|hostPreferences.languageList.my-language.Text	7bcd46da6a0ae27b	Meu Idioma
+hostCriteria.xus|hostPreferences.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
+hostCriteria.xus|hostPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Xbox Live
+hostCriteria.xus|hostPreferences.quiet-talkitiveList.quiet.Text	bd14a7d41e44be92	Jogadores Quietos
+hostCriteria.xus|hostPreferences.quiet-talkitiveList.talkitive.Text	05b807768cee0eed	Jogadores Falantes
+hostCriteria.xus|hostPreferences.quite-talkativeTitle.Text	1ffbf14f33a1fad7	Preferências de Chat
+hostCriteria.xus|hostPreferences.spcialtiesTitle.Text	ff03f796b3f62e75	Procurando Agentes com Habilidades Específicas
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton1.Text	2b505597daa736f1	Qualquer
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton2.Text	49796694dc677011	Agilidade
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton3.Text	d61f3033cbb6e0b2	Direção
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton4.Text	bd53a0ff71789854	Explosivos
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton5.Text	63ee3a1b965a7bd2	Força
+hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton6.Text	c75b0bd83d10f0d9	Armas de Fogo
+InGame.xus|In Game.Paused.Text	ba5712f1baf9a258	Aguardando o Outro Jogador...
+initialScreen.xus|initialScreen.XuiText1.Text	72dfa59d3820cf7b	Pressione START
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.JoinPlayerButton.Text	fa15c825f3619bea	Entrar em uma Partida Xbox Live
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text	59a64d70d8460804	Hospedar/Entrar em Partida System Link
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.inviteFriendButton.Text	9312476772223db2	Convidar um Amigo
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.invitePlayerButton.Text	43736a8a299dd23e	Hospedar uma Partida Xbox Live
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.joinFriendButton.Text	e880f533eac9c2df	Juntar-se a um Amigo
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.pageTitle.Text	46ade6c06190a348	Junte-se a Outro Agente
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.x_friendsOnline.Text	1996eec55384dc36	X Amigos Online\s\s\s\s
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.y_friendsJoinable.Text	9068b74a6a711553	Y amigos disponíveis
+jukebox.xus|jukebox.legalInfo.Text	dd90f2f7b203a131	"Grin-Gosano" interpretada por Control Machete (P) 1999 Universal Music Mexico S.A. de C.V. Cortesia de Universal Music Mexico S.A de C.V. sob licença de Universal Music Enterprises.  De Fermin IV Caballero Elizondo, Raul Chapa Elizalde, Antonio Hernandez Luna e Jason Roberts. (C) 1997 por Beechwood de Mexico, S.A. de C.V., Jason D. Roberts Music/Ensign Music Corporation (BMI).  Todos os direitos para os Estados Unidos e o Canadá controlados e administrados por EMI Blackwood Music Inc.  Todos os direitos reservados. Copyright internacional assegurado. Usada com permissão.
+jukebox.xus|jukebox.pageTitle.Text	b2ced5c6bc6abca1	Músicas
+jukebox.xus|jukebox.playlist.ItemsText	8a74b426c60adb30	Música1\r\nMúsica2\r\nMúsica3\r\nMúsica4\r\nMúsica5\r\nMúsica6\r\nMúsica7\r\nMúsica8\r\nMúsica9\r\nMúsica10\r\nMúsica11\r\nMúsica12\r\nMúsica13\r\nMúsica14\r\nMúsica15\r\n
+jukebox.xus|jukebox.trackNum.Text	a1ed9f8b3f87f8ee	Faixa __ de 15
+leaderboard2Data.xus|leaderboard2Header.DateSet.Text	b365c505b584d3dc	Data
+leaderboard2Data.xus|leaderboard2Header.Name.Text	4582e2c8dac9c345	=
+leaderboard2Data.xus|leaderboard2Header.Value 1.Text	2ef9d509bd5a5dff	Posição
+leaderboard2Header.xus|leaderboard2Header.Date.Text	b365c505b584d3dc	Data
+leaderboard2Header.xus|leaderboard2Header.GamerTag.Text	163eacd7e20c22f2	=
+leaderboard2Header.xus|leaderboard2Header.Ranking.Text	2ef9d509bd5a5dff	Classificação
+leaderboard2Header.xus|leaderboard2Header.Value.Text	8e37953d23daca5f	Valor
+leaderboardData.xus|leaderboardHeader.name.Text	ac7d0d08f5151f43	Nome da Atividade
+leaderboardData.xus|leaderboardHeader.value 1.Text	6b0946bb89ee034d	Melhor Solo\r\nMelhor Solo
+leaderboardData.xus|leaderboardHeader.value 2.Text	1e3bb66e10649e56	Melhor Co-op\r\nMelhor Co-op
+leaderboardDetail.xus|leaderboardDetail.TabScene.Tab1.XuiNavButton1.Text	d460f2db787978bc	Melhores do Mundo
+leaderboardDetail.xus|leaderboardDetail.TabScene.Tab2.XuiNavButton2.Text	d6ebf1f9b7d7fc50	Só Amigos
+leaderboardDetail.xus|leaderboardDetail.TabScene.Tab3.XuiNavButton3.Text	d460f2db787978bc	Melhores do Mundo
+leaderboardDetail.xus|leaderboardDetail.TabScene.Tab4.XuiNavButton4.Text	d6ebf1f9b7d7fc50	Só Amigos
+leaderboardDetail.xus|leaderboardDetail.XuiNavButton1.Text	d460f2db787978bc	Melhores do Mundo
+leaderboardDetail.xus|leaderboardDetail.XuiNavButton2.Text	d6ebf1f9b7d7fc50	Só Amigos
+leaderboardDetail.xus|leaderboardDetail.XuiNavButton3.Text	d460f2db787978bc	Melhores do Mundo
+leaderboardDetail.xus|leaderboardDetail.XuiNavButton4.Text	d6ebf1f9b7d7fc50	Só Amigos
+leaderboardDetail.xus|leaderboardDetail.pageTitle.Text	8d7f14b5fd006639	Placar de <Section> / <Specific Achievement>
+leaderboardDetail.xus|leaderboardDetail.soloTitle.Text	a6db480094950db2	Solo
+leaderboardDetail.xus|leaderboardDetail.soloTitle1.Text	a2aa67812fc42add	Co-op
+leaderboardHeader.xus|leaderboardHeader.ActivityName.Text	31b4712158726342	Placar
+leaderboardHeader.xus|leaderboardHeader.coopBest.Text	8450cd4d1142cfbf	Melhor Co-op
+leaderboardHeader.xus|leaderboardHeader.soloBest.Text	e24edb996f6c55ac	Melhor Solo
+leaderboards.xus|leaderboard.XuiNavButton1.Text	93ffb8ce98c75447	Missões
+leaderboards.xus|leaderboard.XuiNavButton2.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.XuiNavButton3.Text	c910d474dcd724bf	Geral
+leaderboards.xus|leaderboard.XuiNavButton4.Text	f08e7f4a8d5c7b2a	Exploração
+leaderboards.xus|leaderboard.XuiNavButton5.Text	66d0f523a379b2de	Habilidades
+leaderboards.xus|leaderboard.XuiNavButton6.Text	eb78cf85c6c592a5	Mágica do Minuto
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab1.XuiNavButton1.Text	6407ca00d34a64c5	Missões\r\n
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab1.pageTitle.Text	93ffb8ce98c75447	Missões
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab2.XuiNavButton2.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab2.pageTitle.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab3.XuiNavButton3.Text	c910d474dcd724bf	Geral
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab3.pageTitle.Text	c910d474dcd724bf	Geral
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab4.XuiNavButton4.Text	f08e7f4a8d5c7b2a	Exploração
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab4.pageTitle.Text	f08e7f4a8d5c7b2a	Exploração
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab5.XuiNavButton5.Text	66d0f523a379b2de	Habilidades
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab5.pageTitle.Text	74cf400d29d939f8	Habilidades e Mortes
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab6.XuiNavButton6.Text	eb78cf85c6c592a5	Mágica do Minuto
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab6.pageTitle.Text	eb78cf85c6c592a5	Mágica do Minuto
+leaderboardStats.xus|Leaderboard_Stats.name.Text	ac7d0d08f5151f43	Nome da Atividade
+leaderboardStats.xus|Leaderboard_Stats.navigateInstruction.Text	3c9be1247e4e7fbc	Pressione A para Ver o Placar
+leaderboardStats.xus|Leaderboard_Stats.value 1.Text	e24edb996f6c55ac	Melhor Solo
+leaderboardStats.xus|Leaderboard_Stats.value 2.Text	276556ae1c81146b	Melhor Co-op
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.canJoinHeader.Text	87496ae8906466e0	Quem pode entrar na minha partida em andamento:
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.anyone.Text	053d8400da997734	Qualquer Um Pode Entrar
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.onlyFriends.Text	793ba4f8694a456f	Só Amigos
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.onlyInvited.Text	eefb3fcc9a00b6a2	Só Jogadores Convidados
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.pageTitle.Text	80946377414d5cd3	Configurações Padrão da Xbox Live
+loading.xus|Loading.DemoLoadingText.Text	fc543eb2b7b5d96d	Modo Demo: Evolução Acelerada de Habilidades
+loadingSaveGame.xus|loadingSaveGame.pageTitle.Text	3d710da08a4ab7f4	Aguarde...
+loadingSaveGame.xus|loadingSaveGame.waitText.Text	4146677879dd0a67	Carregando Jogo Salvo...
+lobby.xus|lobby.gamertag.Text	75a9f99a2c1f61d0	Jogar com XXXXXXXXXXXX
+lobby.xus|lobby.kick.Text	dd6fe2b42ec07bcc	Expulsar Jogador
+lobby.xus|lobby.pageTitle.Text	66379403136a7ba7	Aguarde...
+lobby.xus|lobby.start.Text	ec155f2e34a29d77	Iniciar Jogo
+lobby.xus|lobby.waitText.Text	ba5712f1baf9a258	Aguardando o Outro Jogador...
+LoopingVideo.xus|Looping Video.XuiText1.Text	c07725f65827e9ad	VÍDEO EM LOOP: \r\nCENAS DO JOGO
+matchCriteria2.xus|matchPreferences.cleanupList.any-gang.Text	2b505597daa736f1	Qualquer
+matchCriteria2.xus|matchPreferences.cleanupList.losMuertos.Text	45e6bc07722c15fe	=
+matchCriteria2.xus|matchPreferences.cleanupList.shaiGen.Text	7981e84d3a0c2b3c	Shai-Gen
+matchCriteria2.xus|matchPreferences.cleanupList.volk.Text	c768de1b44ebd44d	Os Volk
+matchCriteria2.xus|matchPreferences.cleanupTitle.Text	49c745820c31880a	Gangues a Eliminar
+matchCriteria2.xus|matchPreferences.done.Text	80ea4f2ef641140a	Procurar Partida
+matchCriteria2.xus|matchPreferences.languageList.any-language.Text	2b505597daa736f1	Qualquer
+matchCriteria2.xus|matchPreferences.languageList.my-language.Text	7bcd46da6a0ae27b	Meu Idioma
+matchCriteria2.xus|matchPreferences.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
+matchCriteria2.xus|matchPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Xbox Live
+matchCriteria2.xus|matchPreferences.quiet-talkitiveList.quiet.Text	bd14a7d41e44be92	Jogadores Quietos
+matchCriteria2.xus|matchPreferences.quiet-talkitiveList.talkitive.Text	05b807768cee0eed	Jogadores Falantes
+matchCriteria2.xus|matchPreferences.quite-talkativeTitle.Text	1ffbf14f33a1fad7	Preferências de Chat
+matchCriteria2.xus|matchPreferences.spcialtiesTitle.Text	342c11cf74127867	Especialidades Pessoais
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton1.Text	2b505597daa736f1	Qualquer
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton2.Text	49796694dc677011	Agilidade
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton3.Text	d61f3033cbb6e0b2	Direção
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton4.Text	bd53a0ff71789854	Explosivos
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton5.Text	63ee3a1b965a7bd2	Força
+matchCriteria2.xus|matchPreferences.specialtiesList.XuiRadioButton6.Text	c75b0bd83d10f0d9	Armas de Fogo
+matchSelection.xus|matchSelection.Abutton.Text	89713b9c9c1b8f65	Aceitar
+matchSelection.xus|matchSelection.Bbutton.Text	76900f1bfd16c8d4	Voltar
+matchSelection.xus|matchSelection.Language.Text	8c16819a2bd49b95	Idioma:
+matchSelection.xus|matchSelection.Searching.Text	668caa844cf7f1dc	Procurando...
+matchSelection.xus|matchSelection.agentSkills.Text	5df929d312e8a865	Níveis de Habilidade do Agente
+matchSelection.xus|matchSelection.gangList.Text	fdbedd36358301ec	=
+matchSelection.xus|matchSelection.gangsToCleanUp.Text	49c745820c31880a	Gangues a Eliminar
+matchSelection.xus|matchSelection.languageName.Text	9fbbe623c843291a	Nome do Idioma
+matchSelection.xus|matchSelection.pageTitle.Text	8f9dcc7aa301f60b	Seleção de Partida
+matchSelection.xus|matchSelection.richtext.Text	d2af69cbf7387501	um exemplo de texto formatado longo o bastante para quebrar em duas linhas
+matchSelection.xus|matchSelection.skills1.Text	26833fc2018fb344	Chefes Derrotados:
+matchSelection.xus|matchSelection.skills2.Text	a0795a53e9c16646	Status do Jogador
+matchSelection.xus|matchSelection.skills3.Text	f06b4957c6355cb4	Agilidade\r\nDireção\r\nExplosivos\r\nForça\r\nArmas de Fogo \r\n
+matchSelection.xus|matchSelection.skillsList.Text	af643e4aa7942f71	Força, Agilidade, Direção, Armas de Fogo, Explosivos
+matchSelection.xus|matchSelection.skillsRequired.Text	dcebc74f7203eab6	Habilidades Necessárias:
+matchSelection.xus|matchSelection.timeTrial.Text	3e4ec88a578806b8	=
+matchSelection.xus|matchSelection.timeTrialTitle.Text	c08a587a632b5e2c	Contra o Relógio
+matchSelectionData.xus|matchSelectionData.playerName.Text	72c84ba99d77ee76	=
+matchSelectionSysLink.xus|matchSelectionSysLink.Abutton.Text	89713b9c9c1b8f65	Aceitar
+matchSelectionSysLink.xus|matchSelectionSysLink.Bbutton.Text	76900f1bfd16c8d4	Voltar
+matchSelectionSysLink.xus|matchSelectionSysLink.Searching.Text	668caa844cf7f1dc	Procurando...
+matchSelectionSysLink.xus|matchSelectionSysLink.pageTitle.Text	8f9dcc7aa301f60b	Seleção de Partida
+menuHud_3.xus|Menu.Menu.Tab1.audioSetup.Text	6e00805398ec156b	Configurações de Áudio
+menuHud_3.xus|Menu.Menu.Tab1.controllerSettings.Text	5f7b4eea318d9cc3	Configurações do Controle
+menuHud_3.xus|Menu.Menu.Tab1.displaySetup.Text	a1fd1a872c2b3f7d	Configurações de Vídeo
+menuHud_3.xus|Menu.Menu.Tab1.gameCredits.Text	84b5ee78b37389c7	Créditos\r\n
+menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text	ba08e06e69218da4	Configurações da Xbox Live
+menuHud_3.xus|Menu.Menu.Tab1.optionsButton.Text	d0db8b5e364b6989	Opções
+menuHud_3.xus|Menu.Menu.Tab2.DLC.Text	d5fdc1af021e2d36	Downloads
+menuHud_3.xus|Menu.Menu.Tab2.campaign.Text	268286d2ef7573e0	Campanha
+menuHud_3.xus|Menu.Menu.Tab2.extract.Text	c15301c0e6470e21	Extrair
+menuHud_3.xus|Menu.Menu.Tab2.mainMenuButton.Text	35f9896e9461c34e	Menu Principal
+menuHud_3.xus|Menu.Menu.Tab2.quit.Text	b3eb37acb66ba4bb	Sair
+menuHud_3.xus|Menu.Menu.Tab2.timeTrials.Text	d453b760649075f6	Contra o Relógio
+menuHud_3.xus|Menu.Menu.Tab3.achievements.Text	74cf2bc63fe12220	Conquistas
+menuHud_3.xus|Menu.Menu.Tab3.agencyInfo.Text	16b446a50c5e2bd7	Info da Agência
+menuHud_3.xus|Menu.Menu.Tab3.dossier.Text	469fec9e4878c15f	Dossiê das Gangues
+menuHud_3.xus|Menu.Menu.Tab3.leaderboards.Text	f78ecb98414719d2	Placares\s
+menuHud_3.xus|Menu.Menu.Tab3.map.Text	be176b0015c424b7	Mapa
+menuHud_3.xus|Menu.Menu.agencyPlaceholder.Text	16b446a50c5e2bd7	Info da Agência
+menuHud_3.xus|Menu.Menu.gamePlaceholder.Text	d0db8b5e364b6989	Opções
+menuHud_3.xus|Menu.Menu.mainMenuPlaceholder.Text	35f9896e9461c34e	Menu Principal
+menuHud_3.xus|Menu.XuiLabel_PauseButton.Text	0355eac5cec590eb	Jogo Pausado
+mob-gang-overview.xus|mob.headerText.Text	15e5c91a8167622d	Máfia
+mob-gang-overview.xus|mob.infoText.Text	9888673f42ed2262	Informações sobre o membro de gangue atual. A imagem deve aparecer ao receber foco. Pressione A para mais informações.
+muchachos-gang-overview.xus|muchachos.headerText.Text	c6b7bd23dfdfc632	=
+muchachos-gang-overview.xus|muchachos.infoText.Text	9888673f42ed2262	Informações sobre o membro de gangue atual. A imagem deve aparecer ao receber foco. Pressione A para mais informações.
+newDlc.xus|newDLC.XuiText1.Text	53680f460b8c0d3f	NOVO DLC Disponível!
+save_game_list.xus|Save Game List.pageTitle.Text	c9af517f370feda3	Dispositivo de Armazenamento
+save_game_list.xus|Save Game List.waitText.Text	620a398368852ff6	Selecione o Dispositivo de Armazenamento...
+savingSaveGame.xus|savingSaveGame.pageTitle.Text	66379403136a7ba7	Aguarde...
+savingSaveGame.xus|savingSaveGame.waitText.Text	5b0099d177b0ae13	Salvando conteúdo. \r\nNão desligue o console.
+searchingForGame.xus|searchingForGame.pageTitle.Text	66379403136a7ba7	Aguarde...
+searchingForGame.xus|searchingForGame.waitText.Text	b768dd0a055b79f6	Procurando Outro Jogador...
+sessionOptions2.xus|sessionOptions.canJoinTitle.Text	0dddf088fbc7e3db	Preferências de Entrada em Andamento
+sessionOptions2.xus|sessionOptions.inviteFriendButton.Text	9312476772223db2	Convidar um Amigo
+sessionOptions2.xus|sessionOptions.joinInProgressList.anyone.Text	8d486bb2d3f85d1b	Qualquer Um
+sessionOptions2.xus|sessionOptions.joinInProgressList.friendsOnly.Text	d6ebf1f9b7d7fc50	Só Amigos
+sessionOptions2.xus|sessionOptions.joinInProgressList.invitedPlayersButton.Text	391592a48d349c5e	Só Quem Eu Convidar
+sessionOptions2.xus|sessionOptions.languageList.anyLanguageButton.Text	4862f96c489aaa44	Qualquer Idioma
+sessionOptions2.xus|sessionOptions.languageList.myLanguageButton.Text	7bcd46da6a0ae27b	Meu Idioma
+sessionOptions2.xus|sessionOptions.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
+sessionOptions2.xus|sessionOptions.pageTitle.Text	ba08e06e69218da4	Configurações da Xbox Live
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton1.Text	2b505597daa736f1	Qualquer
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton2.Text	49796694dc677011	Agilidade
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton3.Text	d61f3033cbb6e0b2	Direção
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton4.Text	bd53a0ff71789854	Explosivos
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton5.Text	63ee3a1b965a7bd2	Força
+sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton6.Text	c75b0bd83d10f0d9	Armas de Fogo
+sessionOptions2.xus|sessionOptions.specialtiesTitle.Text	9caf83f30af89cb2	Especialidades Desejadas
+signin.xus|signIn.pageTitle.Text	bcc0bcc9140b0c97	Entrar
+signin.xus|signIn.waitText.Text	8e847d30e3bb1797	Entrando no Perfil de Jogador...
+skin_default.xus|menubar2.XuiGroup.a-button.XuiLabel1.Text	89713b9c9c1b8f65	Aceitar
+skin_default.xus|menubar2.XuiGroup.b-button.XuiLabel1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|menubar5.XuiGroup.b-button.XuiLabel1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|pauseFooter2.abut.XuiText1.Text	2a78025de6aae5e7	Selecionar
+skin_default.xus|pauseFooter2.bbut.XuiText1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|pauseFooter2.ybut.XuiText2.Text	b79cac926e0b2e34	Ajuda
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab1.Text	4bffdeacd089b6e7	Dificuldade - Durão
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab2.Text	2ed1fd62591e0139	Dificuldade - Implacável
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab3.Text	7d9bc1f2c149b61d	Dificuldade - Psicótico
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.browseSkins.Text	34f9e5f1e8e9c10d	Ver Opções de Aparência do Agente
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.pageTitle.Text	268286d2ef7573e0	Campanha
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.playCoOpButton.Text	53e657f041fea812	Jogar Agora - Co-op
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.playSoloButton.Text	5b5cebf678f2e28c	Jogar Agora - Solo
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.x_friendsOnline.Text	c7bd5c5022a1b4ae	X Amigos Online
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.y_friendsOnline.Text	13c861a5000cd622	Y Amigos Disponíveis
+SystemLinkHostJoin.xus|systemLinkHostJoin.hostButton.Text	4b36065d99b96004	Hospedar uma Partida
+SystemLinkHostJoin.xus|systemLinkHostJoin.joinButton.Text	0f86e5d7d94d553f	Juntar-se a Outro Jogador
+SystemLinkHostJoin.xus|systemLinkHostJoin.pageTitle.Text	e092cdb90078548e	Hospedar / Entrar em Partida System Link
+timeTrial.xus|timeTrial.XuiLabel1.Text	45e6bc07722c15fe	=
+timeTrial.xus|timeTrial.XuiLabel8.Text	c768de1b44ebd44d	Os Volk
+timeTrial.xus|timeTrial.XuiLabel9.Text	4df7421a410d4cf1	Shai-Gen
+timeTrial.xus|timeTrial.memberName.Text	e038b348b4ac6d49	=
+timeTrial.xus|timeTrial.name1.Text	161defe6829a3e3f	Melhor do Mundo:
+timeTrial.xus|timeTrial.name2.Text	e4a2b047f57e5062	Seu Melhor:
+timeTrial.xus|timeTrial.pageTitle.Text	d453b760649075f6	Contra o Relógio
+timeTrial.xus|timeTrial.value1.Text	cd42404d52ad55cc	valor
+timeTrial.xus|timeTrial.value2.Text	cd42404d52ad55cc	valor
+timeTrialPopUp.xus|timeTrialPopUp.Name1.Text	1a23c60fcd38c16e	Seu Tempo:
+timeTrialPopUp.xus|timeTrialPopUp.Name2.Text	da321702a2d3cef3	Seu Recorde Pessoal:
+timeTrialPopUp.xus|timeTrialPopUp.Name3.Text	fb3cf88738085d3c	Melhor Tempo Mundial Atual:
+timeTrialPopUp.xus|timeTrialPopUp.Updating.Text	cfc29a22606f331a	Atualizando Placar...
+timeTrialPopUp.xus|timeTrialPopUp.WaitingForPlayer.Text	ba5712f1baf9a258	Aguardando o Outro Jogador...
+timeTrialPopUp.xus|timeTrialPopUp.continueButton.Text	47c0e9151510a141	Selecionar Nova Missão
+timeTrialPopUp.xus|timeTrialPopUp.defeatedText.Text	a409368f6c816ffa	Você Derrotou Jose Gerrera!
+timeTrialPopUp.xus|timeTrialPopUp.endButton.Text	b3eb37acb66ba4bb	Sair
+timeTrialPopUp.xus|timeTrialPopUp.pageTitle.Text	ed7a9987f2648122	Parabéns
+timeTrialPopUp.xus|timeTrialPopUp.retryButton.Text	ce1bb4c73a25885e	Repetir Missão
+training-videos.xus|trainingVideos.agility.Text	49796694dc677011	Agilidade
+training-videos.xus|trainingVideos.driving.Text	d61f3033cbb6e0b2	Direção
+training-videos.xus|trainingVideos.explosives.Text	bd53a0ff71789854	Explosivos
+training-videos.xus|trainingVideos.firearms.Text	c75b0bd83d10f0d9	Armas de Fogo
+training-videos.xus|trainingVideos.pageTitle.Text	66de607940bddb48	Vídeos de Treinamento
+training-videos.xus|trainingVideos.strength.Text	63ee3a1b965a7bd2	Força
+xboxLiveJoinCustomQuickPopUp.xus|xboxLiveJoinQuickMatch.customButton.Text	5aadd3d88c1953ac	Partida Personalizada
+xboxLiveJoinCustomQuickPopUp.xus|xboxLiveJoinQuickMatch.pageTitle.Text	7543b7757c16a062	Partida Rápida / Partida Personalizada
+xboxLiveJoinCustomQuickPopUp.xus|xboxLiveJoinQuickMatch.quickButton.Text	c3c4e5e75836ebf6	Partida Rápida
+XUI_DistrictMap.xus|NewDistrictMap.XuiLabel_Text_Boss Name Right.Text	883a7186f1725344	Nome do Chefe
+XUI_DistrictMap.xus|NewDistrictMap.XuiLabel_Text_GangBoss Description.Text	746710c4a72139b0	O líder maneta\r\ndos Los Muertos. Muito\r\ninteligente, violento\r\nao extremo e grande fã\r\nde camisas havaianas.
+XUI_DistrictMap.xus|NewDistrictMap.XuiScene_Boss Graphic Image.Text	6c4264ebe9204850	Imagem do chefe aparece aqui
+XUI_DistrictMap.xus|NewDistrictMap.XuiTabScene1.Tab1.XuiLabel_Boss Locations.Text	2540e05224f0cd96	Suprimentos
+XUI_DistrictMap.xus|NewDistrictMap.XuiTabScene1.Tab2.XuiLabel_Supply Points.Text	6d73a7c3007bdc2a	Locais dos Chefes
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Bottom left tab.Text	50b0266d8a01de0a	Legenda do Mapa
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Co-op Player.Text	a1f57b0ce69b344b	Jogador Co-op
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Locked Supply Point.Text	8dc7e8e3287bac82	Suprimentos Bloqueados
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Player.Text	64aee8c6cbd026d9	Jogador
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Top left tab.Text	2a78025de6aae5e7	Selecionar
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Top right tab.Text	1cb0ba125f84c982	Informações
+XUI_DistrictMap.xus|NewDistrictMap.XuiText_Unlocked Supply Point.Text	199a3f82d69cb177	Suprimentos Liberados
+XUI_MainMap.xus|NewMap.XuiLabel_Icon_Dynamic_Boss Deceased.Text	da6798eac70770e1	=
+XUI_MainMap.xus|NewMap.XuiLabel_Icon_Dynamic_Boss Discovered.Text	da6798eac70770e1	=
+XUI_MainMap.xus|NewMap.XuiLabel_Icon_Dynamic_Final Crime.Text	da6798eac70770e1	=
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss1.Text	db82fd6fab319a21	Nome do Chefe 1
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss2.Text	7f279a66b0a92159	Nome do Chefe 2
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss3.Text	ce647e9a40dcaa48	Nome do Chefe 3
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss4.Text	7577abd4a2416925	Nome do Chefe 4
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss5.Text	7649c6ba308e5ba5	Nome do Chefe 5
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss6.Text	947ab6568418ab75	Nome do Chefe 6
+XUI_MainMap.xus|NewMap.XuiLabel_Text_Boss7.Text	e962fa6f5be87ad6	Nome do Chefe 7
+XUI_MainMap.xus|NewMap.XuiLabel_Text_DistrictName.Text	d5f92ded794875ff	Nome do Distrito
+XUI_MainMap.xus|NewMap.XuiText_Bottom left tab.Text	50b0266d8a01de0a	Legenda do Mapa
+XUI_MainMap.xus|NewMap.XuiText_Co-op Player.Text	a1f57b0ce69b344b	Jogador Co-op
+XUI_MainMap.xus|NewMap.XuiText_Deceased.Text	2cb272887fc048b8	Mortos
+XUI_MainMap.xus|NewMap.XuiText_Discovered.Text	96a5ba634bfc2ed4	Descobertos
+XUI_MainMap.xus|NewMap.XuiText_Final Crime.Text	c5c7cd395f5d4e5d	Crime Final
+XUI_MainMap.xus|NewMap.XuiText_Locked Supply Point.Text	8dc7e8e3287bac82	Suprimentos Bloqueados
+XUI_MainMap.xus|NewMap.XuiText_Player.Text	64aee8c6cbd026d9	Jogador
+XUI_MainMap.xus|NewMap.XuiText_Top left tab.Text	50f1878d24fe66e5	Distrito
+XUI_MainMap.xus|NewMap.XuiText_Top right tab.Text	1cb0ba125f84c982	Informações
+XUI_MainMap.xus|NewMap.XuiText_Unlocked Supply Point.Text	199a3f82d69cb177	Suprimentos Liberados
+XUI_MainMap.xus|NewMap.agencyIsland.Text	86f357cfb8c2c100	Agência
+XUI_MainMap.xus|NewMap.losMuertosIsland.Text	45e6bc07722c15fe	=
+XUI_MainMap.xus|NewMap.shaiGenIsland.Text	7981e84d3a0c2b3c	Shai-Gen
+XUI_MainMap.xus|NewMap.volkIsland.Text	eeaeab51ea4cb064	=
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Connection.ItemsText	958816354d6d9ae2	SYSTEM LINK\r\nLIVE\r\n
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Game Type.ItemsText	12b14608f8baba6f	DIREÇÃO LIVRE\r\nMATA-MATA\r\nOUTRA COISA\r\n
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Map.Text	ec4ecc14f8b5a115	LOCAL
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Private.ItemsText	b7d931f7b0589df4	PARTIDA ABERTA\r\nSÓ COM CONVITE\r\n
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Skill Based.ItemsText	c80ba1446a705512	RANQUEADA\r\nPADRÃO\r\n
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Title.Text	70d03b90ffead181	SELECIONE A PARTIDA
+Matchmaking\Arena Lobby.xus|Matchmaking - Arena Lobby.Start.Text	edc89c635497a0f3	INICIAR PARTIDA
+Matchmaking\Arena Lobby.xus|Matchmaking - Arena Lobby.Title.Text	ad0a1cc1af309fb8	AGUARDANDO JOGADOR
+Matchmaking\Arena Player.xus|Matchmaking - Arena Player.Location.Text	059d64790f17f091	ILHA DA AGÊNCIA
+Matchmaking\Arena Player.xus|Matchmaking - Arena Player.Name.Text	fd49e5bc2a30c83c	JOGADOR
+Matchmaking\Invite.xus|Matchmaking - Invite.Cancel.Text	1d7a64ea7c80cabe	Pressione START para abortar a partida multijogador
+Matchmaking\Invite.xus|Matchmaking - Invite.Explaination.Text	35ec4cc073cab8a9	Defina as opções da partida
+Roll Of Honour\Roll Of Honour.xus|Player Statistics.Title.Text	353ff3c6f3ccaae8	QUADRO DE HONRA
+Roll Of Honour\Text Statistic 2.xus|Text Statistic 2.Name.Text	3944b7689699b0c8	JOGADOR
+Roll Of Honour\Text Statistic 2.xus|Text Statistic 2.Value 1.Text	a60ffbb10dc4cf25	PTS.
+Roll Of Honour\Text Statistic 2.xus|Text Statistic 2.Value 2.Text	a60ffbb10dc4cf25	PTS.
+Roll Of Honour\Text Statistic Header 2.xus|Header.Name.Text	3944b7689699b0c8	JOGADOR
+Roll Of Honour\Text Statistic Header 2.xus|Header.Value 1.Text	a60ffbb10dc4cf25	PTS.
+Roll Of Honour\Text Statistic Header 2.xus|Header.Value 2.Text	a60ffbb10dc4cf25	PTS.
+Roll Of Honour\Text Statistic Header.xus|Header.Name.Text	3944b7689699b0c8	JOGADOR
+Roll Of Honour\Text Statistic Header.xus|Header.Value.Text	a60ffbb10dc4cf25	PTS.
+Roll Of Honour\Text Statistic.xus|Text Statistic.Name.Text	82a3537ff0dbce7e	nome
+Roll Of Honour\Text Statistic.xus|Text Statistic.Value.Text	cd42404d52ad55cc	valor
+Root\Demo\Start Prompt.xus|Start Prompt.Prompt.Text	72dfa59d3820cf7b	Pressione START
+Splash\splash1.xus|Splash.Copyright.Text	3214066911bf85bf	=
+Splash\splash1.xus|Splash.Esrb.Text	f7e0e38c45b1e6fd	=
+Warchest\Confirm Overwrite\Confirm Overwrite.xus|Confirm Overwrite.Overwrite No.Text	23794d91c53ae875	NÃO
+Warchest\Confirm Overwrite\Confirm Overwrite.xus|Confirm Overwrite.Overwrite Yes.Text	f9171164593756e5	SIM
+Warchest\Confirm Overwrite\Confirm Overwrite.xus|Confirm Overwrite.Title.Text	0b8f42e2e5a3d611	CONFIRMAR SUBSTITUIÇÃO:

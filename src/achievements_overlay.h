@@ -33,6 +33,9 @@ class AchievementsOverlay final : public rex::ui::DialogBase {
   rex::kernel::TitleRuntime& runtime_;
   AchievementIconCache icons_;
   Controls controls_;
+  // The last layout written to the log: one line per change of viewport, not one per frame.
+  float logged_scale_ = 0.0f;
+  ImVec2 logged_viewport_{0.0f, 0.0f};
 };
 
 }  // namespace crackdown

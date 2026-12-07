@@ -32,7 +32,6 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"crackdown_graphics_adapter", "crackdown.graphics_adapter"},
     {"crackdown_aspect_ratio", "crackdown.aspect_ratio"},
     {"crackdown_language", "crackdown.language"},
-    {"crackdown_launcher_language", "crackdown.launcher_language"},
     {"crackdown_launcher_x", "crackdown.launcher_x"},
     {"crackdown_launcher_y", "crackdown.launcher_y"},
     {"crackdown_launcher_width", "crackdown.launcher_width"},

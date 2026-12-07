@@ -44,20 +44,32 @@ void TestPageIconsAtPhysicalDpiSizes() {
 }
 
 void TestLocalizationEnAndPtBr() {
-  CHECK(crackdown::NormalizeLauncherLanguage("en") == "en");
-  CHECK(crackdown::NormalizeLauncherLanguage("pt-BR") == "pt-BR");
-  CHECK(crackdown::NormalizeLauncherLanguage("pt_BR") == "pt-BR");
-  CHECK(crackdown::NormalizeLauncherLanguage("pt") == "pt-BR");
-  CHECK(crackdown::NormalizeLauncherLanguage("unknown") == "en");
-
-  crackdown::SetLauncherLanguage("en");
-  CHECK(!crackdown::IsPortugueseBrazilActive());
+  crackdown::SetActiveLanguage("fr-FR");
+  CHECK(!crackdown::PortugueseBrazilSelected());
+  crackdown::SetActiveLanguage("en-US");
+  CHECK(!crackdown::PortugueseBrazilSelected());
   CHECK(std::string(crackdown::Tr("Play")) == "Play");
   CHECK(std::string(crackdown::Tr("Bug Report")) == "Bug Report");
   CHECK(std::string(crackdown::Tr("Sponsor on GitHub")) == "Sponsor on GitHub");
 
-  crackdown::SetLauncherLanguage("pt-BR");
-  CHECK(crackdown::IsPortugueseBrazilActive());
+  crackdown::SetActiveLanguage("pt-BR");
+  CHECK(crackdown::PortugueseBrazilSelected());
+  CHECK(std::string(crackdown::Tr("Language")) == "Idioma");
+  CHECK(std::string(crackdown::Tr("English")) == "Ingl\xC3\xAAs");
+  CHECK(crackdown::TrFormat("Display %s (primary)", {"2"}) == "Tela 2 (principal)");
+  CHECK(crackdown::TrFormat("Configured GPU (%s) is unavailable; using %s until you select another card.", {"A", "B"}) ==
+        "A GPU configurada (A) n\xC3\xA3o est\xC3\xA1 dispon\xC3\xADvel; usando B at\xC3\xA9 voc\xC3\xAA escolher outra placa.");
+  CHECK(crackdown::TrFormat("Untranslated %s", {"x"}) == "Untranslated x");
+  {
+    const char* expected[] = {"Ingl\xC3\xAAs", "Portugu\xC3\xAAs Brasil", "Alem\xC3\xA3o", "Chin\xC3\xAAs (Tradicional)",
+                              "Coreano", "Espanhol (Am\xC3\xA9rica Latina)", "Espanhol (Espanha)", "Franc\xC3\xAAs",
+                              "H\xC3\xBAngaro", "Italiano", "Japon\xC3\xAAs", "Polon\xC3\xAAs", "Tcheco"};
+    const auto order = crackdown::LanguageMenuOrder([](const char* label) { return crackdown::Tr(label); });
+    CHECK(std::size(expected) == order.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+      CHECK(std::string(crackdown::Tr(order[i]->label)) == expected[i]);
+    }
+  }
   CHECK(std::string(crackdown::Tr("Play")) == "Jogar");
   CHECK(std::string(crackdown::Tr("Save")) == "Salvar");
   CHECK(std::string(crackdown::Tr("Quit")) == "Sair");
@@ -71,9 +83,10 @@ void TestLocalizationEnAndPtBr() {
   CHECK(std::string(crackdown::Tr("Chinese (Traditional)")) == "Chin\xC3\xAAs (Tradicional)");
   CHECK(std::string(crackdown::Tr(crackdown::kLanguageHelp)) != crackdown::kLanguageHelp);
 
-  crackdown::SetLauncherLanguage("en");
-  CHECK(!crackdown::IsPortugueseBrazilActive());
+  crackdown::SetActiveLanguage("en-US");
+  CHECK(!crackdown::PortugueseBrazilSelected());
   CHECK(std::string(crackdown::Tr("Korean")) == "Korean");
+  CHECK(crackdown::TrFormat("Display %s (primary)", {"2"}) == "Display 2 (primary)");
   CHECK(std::string(crackdown::Tr(crackdown::kLanguageHelp)) == crackdown::kLanguageHelp);
 }
 

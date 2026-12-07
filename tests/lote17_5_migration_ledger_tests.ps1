@@ -267,6 +267,16 @@ if (Test-Path -LiteralPath $v13LedgerPath -PathType Leaf) {
             Check $same "$name is unchanged in v0.13: its added and removed lines are the same"
         }
     }
+    # Patches written for v0.13.0 after the migration: one row each, not a v0.12 name, with a stated purpose.
+    foreach ($m in [regex]::Matches($v13Text, '(?m)^\| `(?<name>\d{4}-[^`]+\.patch)` \| (?<platform>shared|windows|linux) \| (?<purpose>[^|]+) \|\r?$')) {
+        $name = $m.Groups['name'].Value
+        Check (-not $named.ContainsKey($name) -and -not ($v12Names -contains $name)) "added patch $name is listed once and is not a v0.12 patch"
+        Check ($v13Names -contains $name) "added patch $name exists in the v0.13 stack"
+        $expectedPlatform = if ($name -match '\.(windows|linux)\.patch$') { $Matches[1] } else { 'shared' }
+        Check ($m.Groups['platform'].Value -eq $expectedPlatform) "added patch $name is listed with its platform"
+        Check ($m.Groups['purpose'].Value.Trim().Length -gt 40) "added patch $name states its purpose"
+        $named[$name] = $true
+    }
     foreach ($name in $v12Names) { Check ($rows.ContainsKey($name)) "v0.12 patch $name has a decision in the v0.13 ledger" }
     foreach ($name in $v13Names) { Check ($named.ContainsKey($name)) "v0.13 patch $name is named by one ledger decision" }
     foreach ($class in $classes) {

@@ -12,6 +12,7 @@
 #include "cheats.h"
 #include "controller_glyphs.h"
 #include "frame_counter.h"
+#include "launcher_l10n.h"
 #include "settings.h"
 #include "window_host.h"
 
@@ -78,7 +79,7 @@ void CheatMenuOverlay::DrawEntry(const cheats::MenuEntry& entry, int row, float 
                                  const ImVec4& focus, const ImVec4& dim) {
   if (entry.heading) {
     ImGui::Dummy(ImVec2(0.0f, 2.0f * scale));
-    ImGui::TextColored(dim, "%s", entry.label);
+    ImGui::TextColored(dim, "%s", Tr(entry.label));
     return;
   }
   const cheats::CheatInfo& info = cheats::InfoOf(entry.cheat);
@@ -103,9 +104,9 @@ void CheatMenuOverlay::DrawEntry(const cheats::MenuEntry& entry, int row, float 
   const float y = min.y + (height - ImGui::GetFontSize()) * 0.5f;
   const bool available = cheats::Available() && cheats::Supported(entry.cheat);
   const int value = cheats::Value(entry.cheat);
-  const char* state = available ? cheats::ValueLabel(info.kind, value) : cheats::kMenuUnavailable;
+  const char* state = Tr(available ? cheats::ValueLabel(info.kind, value) : cheats::kMenuUnavailable);
   const bool lit = available && value != 0;
-  draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(ImGuiCol_Text), entry.label);
+  draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(ImGuiCol_Text), Tr(entry.label));
   draw->AddText(ImVec2(max.x - pad - ImGui::CalcTextSize(state).x, y), ImGui::GetColorU32(lit ? accent : dim), state);
   ImGui::PopID();
 }
@@ -142,7 +143,7 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
                                       ImGuiWindowFlags_NoNav;
   if (ImGui::Begin("##crackdown_cheat_menu", nullptr, kFlags)) {
     ImGui::PushFont(nullptr, em);
-    ImGui::TextColored(accent, "%s", cheats::kMenuTitle);
+    ImGui::TextColored(accent, "%s", Tr(cheats::kMenuTitle));
     ImGui::Separator();
     int row = 0;
     for (const cheats::MenuEntry& entry : cheats::kMenuEntries) {
@@ -150,10 +151,10 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
       row += entry.heading ? 0 : 1;
     }
     ImGui::Separator();
-    ImGui::TextColored(dim, "%s  ·  %s Toggle  ·  %s Back", cheats::kMenuCloseHint,
-                       PromptButtonLabel(PromptButton::kA, CurrentButtonPromptStyle()),
-                       PromptButtonLabel(PromptButton::kB, CurrentButtonPromptStyle()));
-    ImGui::TextColored(dim, "%s", cheats::kMenuNote);
+    ImGui::TextColored(dim, "%s  ·  %s %s  ·  %s %s", Tr(cheats::kMenuCloseHint),
+                       PromptButtonLabel(PromptButton::kA, CurrentButtonPromptStyle()), Tr("Toggle"),
+                       PromptButtonLabel(PromptButton::kB, CurrentButtonPromptStyle()), Tr("Back"));
+    ImGui::TextColored(dim, "%s", Tr(cheats::kMenuNote));
     ImGui::PopFont();
   }
   ImGui::End();

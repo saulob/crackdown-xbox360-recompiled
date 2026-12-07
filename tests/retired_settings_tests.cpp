@@ -93,6 +93,28 @@ void TestCurrentFilesUntouched() {
   CHECK(!std::filesystem::exists(dir.path() / "settings.toml.bak"));
 }
 
+void TestLauncherLanguageLineDropped() {
+  std::printf("the old launcher language line is removed and never decides the language\n");
+  CHECK(DropRetiredLauncherLanguage("") == "");
+  CHECK(DropRetiredLauncherLanguage("crackdown_language = \"fr-FR\"\ncrackdown_launcher_language = \"pt-BR\"\n") ==
+        "crackdown_language = \"fr-FR\"\n");
+  CHECK(DropRetiredLauncherLanguage("  crackdown.launcher_language\t= 'pt-BR'\r\nx = 1") == "x = 1");
+  CHECK(DropRetiredLauncherLanguage("x = 1\n[crackdown]\nlauncher_language = \"pt-BR\"\nlanguage = \"pt-BR\"\n") ==
+        "x = 1\n[crackdown]\nlanguage = \"pt-BR\"\n");
+  const std::string kept = "# crackdown_launcher_language = \"pt-BR\"\n[gpu]\nlauncher_language = 1\n"
+                           "crackdown_launcher_language_extra = 2\n";
+  CHECK(DropRetiredLauncherLanguage(kept) == kept);
+
+  check::TempDir dir;
+  const auto file = dir.path() / "settings.toml";
+  const std::string original = "crackdown_launcher_language = \"pt-BR\"\ncrackdown_language = \"en-US\"\n";
+  check::WriteText(file, original);
+  CHECK(MigratePlayerSettings(file, DropRetiredLauncherLanguage));
+  CHECK(check::ReadText(file) == "crackdown_language = \"en-US\"\n");
+  CHECK(check::ReadText(dir.path() / "settings.toml.bak") == original);
+  CHECK(!MigratePlayerSettings(file, DropRetiredLauncherLanguage));
+}
+
 }  // namespace
 
 int main() {
@@ -102,5 +124,6 @@ int main() {
   TestNewNameWins();
   TestIdempotentFileMigration();
   TestCurrentFilesUntouched();
+  TestLauncherLanguageLineDropped();
   return check::Finish("retired_settings_tests");
 }

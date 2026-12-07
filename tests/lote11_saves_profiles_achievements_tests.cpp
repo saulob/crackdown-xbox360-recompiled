@@ -202,7 +202,7 @@ void TestLanguageMappingAndLauncherLocalization() {
   CHECK(crackdown::LanguageFor("pl-PL").xbox_language == 11);
   CHECK(crackdown::LanguageFor("unknown").xbox_language == 1);
 
-  crackdown::SetLauncherLanguage("pt-BR");
+  crackdown::SetActiveLanguage("pt-BR");
   CHECK(std::string(crackdown::Tr("unlocked")) != "unlocked");
   CHECK(std::string(crackdown::Tr("UNLOCKED")) != "UNLOCKED");
   CHECK(std::string(crackdown::Tr("LOCKED")) != "LOCKED");
@@ -214,7 +214,7 @@ void TestLanguageMappingAndLauncherLocalization() {
   CHECK(std::string(crackdown::Tr("Achievement metadata in the installed game files is invalid or unsupported.")) !=
         "Achievement metadata in the installed game files is invalid or unsupported.");
   CHECK(std::string(crackdown::Tr("No achievements unlocked yet.")) != "No achievements unlocked yet.");
-  crackdown::SetLauncherLanguage("en");
+  crackdown::SetActiveLanguage("en-US");
   CHECK(std::string(crackdown::Tr("UNLOCKED")) == "UNLOCKED");
 }
 

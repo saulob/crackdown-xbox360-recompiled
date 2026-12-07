@@ -62,7 +62,7 @@ void CheckRowInsideColumn() {
 }
 
 void RunLayout(const Layout& layout, const char* language) {
-  crackdown::SetLauncherLanguage(language);
+  crackdown::SetActiveLanguage(language);
   ImGuiContext* context = ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;

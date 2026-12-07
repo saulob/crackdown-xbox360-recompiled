@@ -229,6 +229,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         lote11_runtime_tests.cpp
         ../src/launcher_achievements.cpp
         ../src/launcher_achievements_loader.cpp
+        ../src/launcher_l10n.cpp
+        ../src/localization/text_catalog.cpp
+        "${CRACKDOWN_TEST_PTBR_CATALOG_CPP}"
         ../src/setting_access.cpp
         ../src/ui_texture.cpp
         "${CRACKDOWN_SDK_SRC_DIR}/src/xam/achievement_manager.cpp"
@@ -242,6 +245,34 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/save_compat.cpp
     )
     target_compile_definitions(crackdown_cache_device_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
+
+    crackdown_add_runtime_exe(crackdown_localization_runtime_tests
+        localization_runtime_tests.cpp
+        ../src/localization/localization_overlay.cpp
+        ../src/localization/pt_br_resources.cpp
+        ../src/localization/text_catalog.cpp
+        ../src/localization/text_formats.cpp
+        ../src/localization/xur_text.cpp
+        ../src/localization/xur_layout.cpp
+        ../src/game_files.cpp
+        ../src/install_ownership.cpp
+        ../src/content_fs.cpp
+        ../src/xdvdfs.cpp
+        ../src/glyph_overlay.cpp
+        ../src/font_atlas.cpp
+        ../src/font_rerender.cpp
+        ../src/setting_access.cpp
+        "${CRACKDOWN_TEST_PTBR_CATALOG_CPP}"
+    )
+    target_compile_definitions(crackdown_localization_runtime_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
+    add_custom_command(TARGET crackdown_localization_runtime_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:crackdown_localization_runtime_tests>/glyphs"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/../packaging/glyphs/button_glyphs.dds"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../packaging/glyphs/button_glyphs.toml"
+            "$<TARGET_FILE_DIR:crackdown_localization_runtime_tests>/glyphs"
+        VERBATIM
+    )
 
     crackdown_add_runtime_exe(crackdown_guest_stop_tests guest_stop_tests.cpp)
 

@@ -22,6 +22,35 @@ inline float FitWindowExtent(float viewport, float min_size, float max_size) {
   return std::max(0.0f, std::min(wanted, viewport - 2.0f * kOverlayViewportMargin));
 }
 
+// The overlay's 1x measures (window, icon, rows) are drawn a quarter larger than they were first, and everything,
+// font included, grows again with the viewport past 1080 points tall: ImGui points are already divided by the display's
+// content scale, so a large display at scale 1 would otherwise draw it tiny.
+inline constexpr float kAchievementsEnlargement = 1.25f;
+inline constexpr float kAchievementsReferenceHeight = 1080.0f;
+inline constexpr float kAchievementsMaxViewportGrowth = 3.0f;
+inline constexpr float kAchievementsMinWidth = 420.0f;
+inline constexpr float kAchievementsMaxWidth = 560.0f;
+inline constexpr float kAchievementsMinHeight = 320.0f;
+inline constexpr float kAchievementsMaxHeight = 460.0f;
+
+struct AchievementsLayout {
+  float scale = 1.0f;  // multiplier on every 1x measure, and on the font
+  float width = 0.0f;
+  float height = 0.0f;
+};
+
+inline AchievementsLayout MakeAchievementsLayout(float viewport_width, float viewport_height) {
+  AchievementsLayout layout;
+  const float growth = std::clamp(viewport_height / kAchievementsReferenceHeight, 1.0f, kAchievementsMaxViewportGrowth);
+  // The narrowest window still fits: a small viewport keeps the 1x measures and lets the rows wrap and scroll.
+  const float room = (viewport_width - 2.0f * kOverlayViewportMargin) / kAchievementsMinWidth;
+  layout.scale = std::max(1.0f, std::min(kAchievementsEnlargement * growth, room));
+  layout.width = FitWindowExtent(viewport_width, kAchievementsMinWidth * layout.scale, kAchievementsMaxWidth * layout.scale);
+  layout.height =
+      FitWindowExtent(viewport_height, kAchievementsMinHeight * layout.scale, kAchievementsMaxHeight * layout.scale);
+  return layout;
+}
+
 // Controller rules while the achievements overlay is up. Each guest XInputGetState read is one Poll.
 class AchievementsOverlayGate {
  public:

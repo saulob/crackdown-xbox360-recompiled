@@ -1,7 +1,7 @@
 # Linux and Steam Deck
 
 The Linux build is a native x86_64 program, not a Windows build under Proton or Wine. It uses the same code and the same
-launcher as the Windows build: ReXGlue SDK 0.10.0's Linux runtime and the Xenos GPU plugin's Vulkan backend, both built
+launcher as the Windows build: ReXGlue SDK 0.13.0's Linux runtime and the Xenos GPU plugin's Vulkan backend, both built
 with the project's patches. It ships as one AppImage, which is also the Steam Deck build.
 
 **Experimental.** The AppImage is built and checked by the project's scripts and the automated tests pass on Linux, but

@@ -8,7 +8,7 @@
   `271F501FF54B751F3CC70E2F018187B114EEB1EFCC71823F2B3C30163F0810D3`. Every runtime file hash in `baseline.env` comes from these
   two archives.
 - **Original inventory**: `143` patches (`122` Windows, `108` Linux)
-- **Final inventory**: `142` patches (`121` Windows, `107` Linux)
+- **Final inventory**: `143` patches (`122` Windows, `108` Linux), 0180 included (see Patches added after the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.13`. `patches/rexglue-sdk-v0.12` and `patches/rexglue-sdk`
   (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
 
@@ -192,6 +192,12 @@ Linux series from the same resolved commits plus the Linux-only patches. Both se
 `rex::kPadButtonCount` no longer exists in v0.13.0: the pad buttons became `rex::PadInput` with an `EnumSet`, and the
 count is `PadInput::kCount`. The keyboard layer table in `src/hid/keyboard_mouse_pad.cpp` is now sized by
 `static_cast<size_t>(rex::PadInput::kCount)`. The same fix is in both series. No other patch needed a change to compile.
+
+## Patches added after the migration
+
+| Patch | Platform | Purpose |
+| :--- | :--- | :--- |
+| `0180-ui-achievement-toast-heading.patch` | shared | Exports `rex::ui::SetAchievementToastHeading` (new header `rex/ui/achievement_toast_text.h`) so the achievement unlocked notification is not headed in English when the title runs in Brazilian Portuguese; no class layout or interface version changes |
 
 ## API and ABI
 

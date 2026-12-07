@@ -256,6 +256,38 @@ void TestAchievementManagerPersistenceAndNotifications() {
   EXPECT(iso.SafeCleanup(fs::path(CRACKDOWN_REPO_ROOT)));
 }
 
+void TestAchievementCatalogTranslatedInPlace() {
+  rex::xam::AchievementManager mgr;
+  rex::Achievement known;
+  known.id = 10;
+  known.label = "Agency Explosives Expert";
+  known.description = "Bomb your way to a 4-star Explosives rating";
+  known.unachieved_description = known.description;
+  known.gamerscore = 20;
+  rex::Achievement unknown;
+  unknown.id = 999;
+  unknown.label = "Not in the catalog";
+  EXPECT(mgr.RegisterAchievement(known));
+  EXPECT(mgr.RegisterAchievement(unknown));
+  EXPECT(mgr.UnlockAchievement(10) == rex::xam::AchievementUnlockResult::kUnlocked);
+
+  const auto first = crackdown::TranslateAchievementCatalog(mgr);
+  EXPECT(first.total == 2 && first.translated == 1 && !first.failed);
+  const auto listed = mgr.ListAchievements();
+  EXPECT(listed.size() == 2 && listed[0].id == 10 && listed[1].id == 999);
+  EXPECT(listed[0].label == "Perito em Explosivos");
+  EXPECT(listed[0].description == "Exploda tudo até alcançar 4 estrelas em Explosivos");
+  EXPECT(listed[0].unachieved_description == listed[0].description);
+  EXPECT(listed[0].gamerscore == 20);
+  EXPECT(listed[1].label == "Not in the catalog");
+  EXPECT(mgr.IsUnlocked(10) && !mgr.IsUnlocked(999));
+
+  // Translated text no longer matches an English record, so a second pass changes nothing.
+  const auto second = crackdown::TranslateAchievementCatalog(mgr);
+  EXPECT(second.translated == 0 && !second.failed);
+  EXPECT(mgr.ListAchievements()[0].label == "Perito em Explosivos");
+}
+
 void TestUserProfileLocalDisplayName() {
   rex::xam::UserProfile profile;
   EXPECT(profile.GetXUID() == 0xB13EBABEBABEBABEULL);
@@ -444,6 +476,7 @@ int main() {
   }
   TestXdbfValidAndMalformed();
   TestAchievementManagerPersistenceAndNotifications();
+  TestAchievementCatalogTranslatedInPlace();
   TestUserProfileLocalDisplayName();
   TestLauncherAchievementsLoaderLifecycleAndRealXdbf();
   app.Shutdown();

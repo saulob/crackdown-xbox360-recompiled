@@ -1,0 +1,146 @@
+# dlc_scenes: key, SHA-256 prefix of the English record, Brazilian Portuguese ("=" keeps the English)
+AgencyGarageCategory.xus|AgencyGarageCategory.Agency Button.Text	18b9f9f89b2cf968	Veículos da Agência
+AgencyGarageCategory.xus|AgencyGarageCategory.Civilian Button.Text	8c2fd82f182bcaa9	Veículos Civis
+AgencyGarageCategory.xus|AgencyGarageCategory.Los Muertos Button.Text	42042276b95d7b5f	Veículos dos Los Muertos
+AgencyGarageCategory.xus|AgencyGarageCategory.Shai Gen Button.Text	30d7e279cfbe9874	Veículos da Shai-Gen
+AgencyGarageCategory.xus|AgencyGarageCategory.Volk Button.Text	fb9ace2615847b85	Veículos dos Volk
+AgencyGarageCategory.xus|AgencyGarageCategory.pageTitle.Text	b898c70334a1ce82	Garagem da Agência
+AgencyGarageImpounded.xus|AgencyGarageImpounded.Car Name.Text	4d331bf30dd816e9	=
+AgencyGarageImpounded.xus|AgencyGarageImpounded.OK.Text	565339bc4d33d728	=
+AgencyGarageImpounded.xus|AgencyGarageImpounded.pageTitle.Text	7b250730cc3a508a	Veículo Apreendido
+agencyGarage_2.xus|AgencyGarage2.Car Name.Text	b8413ca0dcc4f251	=
+agencyGarage_2.xus|AgencyGarage2.pageTitle.Text	b898c70334a1ce82	Garagem da Agência
+agencyNode.xus|agencyNode.currentSelection.Text	7cb328692f51337f	Explosivos Equipados: XXXXXXXXXXXXXXXXXX
+agencyNode.xus|agencyNode.exit.Text	d6419cdadf145abb	Recarregar Munição e Sair
+agencyNode.xus|agencyNode.newSupplyPoint.Text	dbdeb5b6e7cec4f4	Ir para Outro Ponto de Suprimentos
+agencyNode.xus|agencyNode.pageTitle.Text	5df67d1ed4f0e43b	Ponto de Suprimentos da Agência: XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.Sniper Scope.Text	1a6c5409f91ab547	Mira Telescópica
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.Swap-Pickup.Text	4d4c7c3977a32d5f	Trocar Arma / Pegar Arma (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.XuiLabel_On Foot.Text	0ccb1207e6cff3c5	A Pé
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.aim-precision-target.Text	7132177d0627ba42	Mirar / Mira de Precisão
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.crouch-steady aim.Text	a6105e78df6087dc	Agachar\r\nMira Estável (alternar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.enter-exit-supply point.Text	6b3db8485cb01c91	Ponto de Suprimentos
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.explolsives.Text	8e3ebd47f946161d	Lançar Granada /\r\nDetonar (segurar)\r\nAproximar Zoom (Mira)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.fire.Text	7b07c7302c44b948	Atirar / Arremessar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.jump1.Text	f76d48b23366cec2	Pular (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.jump2.Text	f76d48b23366cec2	Pular (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.map.Text	f2e19f74c76effbf	Mapa da Cidade
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.melee-pickup-objects.Text	5b543265754595fd	Chutar / Pegar Objetos (segurar)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.movement.Text	49ba63e89af69e4d	Movimento
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.pause.Text	858e4ba7a29fd38b	Pausa
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.sprint.Text	eadf7f5ea6639549	Recarregar\r\nAfastar Zoom (Mira)
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab1.targetLock.Text	ac59d88c386d66a0	Travar Mira
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.Next Music Track.Text	150cc36fa664bc35	Próxima Música
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.Previous Music Track.Text	393bcd9ee0ec41c7	Música Anterior / Disparar Arma Montada
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.XuiLabel_Supply Points.Text	097270ac10cd5256	No Veículo
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.accelerate.Text	599ca636a25b4504	Acelerar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.brake-reverse.Text	2d1316988045684f	Frear / Ré
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.enter-exit-vehicle.Text	01907f77497ed3ca	Entrar / Sair
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.handbrake.Text	c31f1e1b028e1bcc	Freio de Mão
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.horn - agency tech.Text	e01645c018acf9a2	Buzina / Tecnologia
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.map1.Text	f2e19f74c76effbf	Mapa da Cidade
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.pause.Text	858e4ba7a29fd38b	Pausa
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.steering.Text	52e040775796b008	Dirigir / No Ar
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-look.Text	48548b6cd5e680a5	Olhar ao Redor
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-lookL.Text	1863d69d9664468f	Olhar Atrás
+controllerOptions.xus|controllerOptions.XuiTabScene1.Tab2.vehicle-lookR.Text	1863d69d9664468f	Olhar Atrás
+controllerOptions.xus|controllerOptions.invert.aming.Text	7686b834266d6ce1	Mira
+controllerOptions.xus|controllerOptions.invert.options.Inverted.Text	7a2f99b751adea95	Invertido
+controllerOptions.xus|controllerOptions.invert.options.Normal.Text	ef6691545d2c5523	Padrão
+controllerOptions.xus|controllerOptions.layout.layout.Text	49ba63e89af69e4d	Movimento
+controllerOptions.xus|controllerOptions.layout.options.default1.Text	654a436c945a96de	Analógico Direito
+controllerOptions.xus|controllerOptions.layout.options.southpaw1.Text	d9ae40b5fba600dc	Analógico Esquerdo
+controllerOptions.xus|controllerOptions.pageTitle.Text	5f7b4eea318d9cc3	Configurações do Controle
+controllerOptions.xus|controllerOptions.vibration.options.Off.Text	ca7981b46ecf2c17	Desligado
+controllerOptions.xus|controllerOptions.vibration.options.On.Text	130011756125313c	Ligado
+controllerOptions.xus|controllerOptions.vibration.vibration.Text	59e1fd02f6c20f7e	Vibração
+dlc.xus|dlc.Halo Download.Text	63045c98adfe8522	Halo 3 Beta
+dlc.xus|dlc.Marketplace.Text	c91a1482cafa8668	Ir para o Marketplace
+dlc.xus|dlc.New Content.Text	8ff43b7f0aec4745	Novo Conteúdo Disponível!
+dlc.xus|dlc.XuiText1.Text	c4191f7935ffa320	Conteúdo Adicional Ativo:
+dlc.xus|dlc.pageTitle.Text	d5fdc1af021e2d36	Downloads
+FanfareVideo.xus|FanfareVideo.Skip Button.Text	754204ce06b1c36d	Pressione A: Menu de Corrida
+leaderboards.xus|leaderboard.XuiNavButton1.Text	93ffb8ce98c75447	Missões
+leaderboards.xus|leaderboard.XuiNavButton2.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.XuiNavButton3.Text	9b11b7f0ac83b9a3	Coleta de Orbes
+leaderboards.xus|leaderboard.XuiNavButton4.Text	7a4253d349db6a14	Corridas de Rua
+leaderboards.xus|leaderboard.XuiNavButton5.Text	66d0f523a379b2de	Habilidades
+leaderboards.xus|leaderboard.XuiNavButton6.Text	eb78cf85c6c592a5	Mágica do Minuto
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab1.XuiNavButton1.Text	6407ca00d34a64c5	Missões\r\n
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab1.pageTitle.Text	93ffb8ce98c75447	Missões
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab2.XuiNavButton2.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab2.pageTitle.Text	4530ae80d1d9ab7b	Corridas
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab3.XuiNavButton3.Text	9b11b7f0ac83b9a3	Coleta de Orbes
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab3.pageTitle.Text	9b11b7f0ac83b9a3	Coleta de Orbes
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab4.XuiNavButton4.Text	7a4253d349db6a14	Corridas de Rua
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab4.pageTitle.Text	7a4253d349db6a14	Corridas de Rua
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab5.XuiNavButton5.Text	66d0f523a379b2de	Habilidades
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab5.pageTitle.Text	74cf400d29d939f8	Habilidades e Mortes
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab6.XuiNavButton6.Text	eb78cf85c6c592a5	Mágica do Minuto
+leaderboards.xus|leaderboard.leaderboardTabscene.Tab6.pageTitle.Text	eb78cf85c6c592a5	Mágica do Minuto
+loading.xus|Loading.DemoLoadingText.Text	fc543eb2b7b5d96d	Modo Demo: Evolução Acelerada de Habilidades
+loading.xus|Loading.Keys to the City Text 1.Text	3ba982ee98426c36	Chaves da Cidade
+loading.xus|Loading.Keys to the City Text 2.Text	b089106fe54b497f	Salvar e Carregar Desativados\r\nConquistas e Placares Desativados
+menuHud_3.xus|Menu.Menu.Tab1.audioSetup.Text	6e00805398ec156b	Configurações de Áudio
+menuHud_3.xus|Menu.Menu.Tab1.controllerSettings.Text	5f7b4eea318d9cc3	Configurações do Controle
+menuHud_3.xus|Menu.Menu.Tab1.displaySetup.Text	a1fd1a872c2b3f7d	Configurações de Vídeo
+menuHud_3.xus|Menu.Menu.Tab1.gameCredits.Text	84b5ee78b37389c7	Créditos\r\n
+menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text	ba08e06e69218da4	Configurações da Xbox Live
+menuHud_3.xus|Menu.Menu.Tab1.optionsButton.Text	d0db8b5e364b6989	Opções
+menuHud_3.xus|Menu.Menu.Tab2.CheatMode.Text	3ba982ee98426c36	Chaves da Cidade
+menuHud_3.xus|Menu.Menu.Tab2.DLC.Text	d5fdc1af021e2d36	Downloads
+menuHud_3.xus|Menu.Menu.Tab2.StreetRacing.Text	f78b99e860cf8d57	Corrida de Rua
+menuHud_3.xus|Menu.Menu.Tab2.campaign.Text	268286d2ef7573e0	Campanha
+menuHud_3.xus|Menu.Menu.Tab2.extract.Text	c15301c0e6470e21	Extrair
+menuHud_3.xus|Menu.Menu.Tab2.mainMenuButton.Text	35f9896e9461c34e	Menu Principal
+menuHud_3.xus|Menu.Menu.Tab2.quit.Text	b3eb37acb66ba4bb	Sair
+menuHud_3.xus|Menu.Menu.Tab2.timeTrials.Text	d453b760649075f6	Contra o Relógio
+menuHud_3.xus|Menu.Menu.Tab3.achievements.Text	74cf2bc63fe12220	Conquistas
+menuHud_3.xus|Menu.Menu.Tab3.agencyInfo.Text	16b446a50c5e2bd7	Info da Agência
+menuHud_3.xus|Menu.Menu.Tab3.dossier.Text	469fec9e4878c15f	Dossiê das Gangues
+menuHud_3.xus|Menu.Menu.Tab3.leaderboards.Text	f78ecb98414719d2	Placares\s
+menuHud_3.xus|Menu.Menu.Tab3.map.Text	be176b0015c424b7	Mapa
+menuHud_3.xus|Menu.Menu.agencyPlaceholder.Text	16b446a50c5e2bd7	Info da Agência
+menuHud_3.xus|Menu.Menu.gamePlaceholder.Text	d0db8b5e364b6989	Opções
+menuHud_3.xus|Menu.Menu.mainMenuPlaceholder.Text	35f9896e9461c34e	Menu Principal
+menuHud_3.xus|Menu.XuiLabel_PauseButton.Text	0355eac5cec590eb	Jogo Pausado
+skin_default.xus|menubar2.XuiGroup.a-button.XuiLabel1.Text	89713b9c9c1b8f65	Aceitar
+skin_default.xus|menubar2.XuiGroup.b-button.XuiLabel1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|menubar5.XuiGroup.b-button.XuiLabel1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|pauseFooter2.abut.XuiText1.Text	2a78025de6aae5e7	Selecionar
+skin_default.xus|pauseFooter2.bbut.XuiText1.Text	76900f1bfd16c8d4	Voltar
+skin_default.xus|pauseFooter2.ybut.XuiText2.Text	b79cac926e0b2e34	Ajuda
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab1.Text	4bffdeacd089b6e7	Dificuldade - Durão
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab2.Text	2ed1fd62591e0139	Dificuldade - Implacável
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.XuiTabScene1.Tab3.Text	7d9bc1f2c149b61d	Dificuldade - Psicótico
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.browseSkins.Text	34f9e5f1e8e9c10d	Ver Opções de Aparência do Agente
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.pageTitle.Text	268286d2ef7573e0	Campanha
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.playCoOpButton.Text	53e657f041fea812	Jogar Agora - Co-op
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.playSoloButton.Text	5b5cebf678f2e28c	Jogar Agora - Solo
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.x_friendsOnline.Text	c7bd5c5022a1b4ae	X Amigos Online
+solo-co-opPopUp.xus|solo-co-opSettingsPopUp.y_friendsOnline.Text	13c861a5000cd622	Y Amigos Disponíveis
+SRForfeitInfo.xus|SRForfeitInfo.Text.Text	09ebc40c8f3f2cd4	AVISO:\r\nNão foi possível fazer algo importante\r\nResolva isso.
+SRForfeitInfo.xus|SRForfeitInfo.pageTitle.Text	4628e64e865022db	=
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.Player1_Button.Text	3b5fc542dadb1100	=
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.Player2_Button.Text	3d00dc4052c94fbf	=
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.Race Info 2.Text	b3cd2eb4d2fb6abc	=
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.Race Info1.Text	db40e0c8f9e5d858	=
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.RaceNameButton.Text	5b5cebf678f2e28c	Jogar Agora - Solo
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.browseSkins.Text	d429dfc3896896c7	Nome do Veículo
+StreetRacer-co-opPopUp.xus|solo-co-opSettingsPopUp.pageTitle.Text	f78b99e860cf8d57	Corrida de Rua
+StreetRacer2.xus|StreetRacer.Player 1 Name - Times.Text	21c1e130d20527ee	=
+StreetRacer2.xus|StreetRacer.Player 1 Name - Wins.Text	21c1e130d20527ee	=
+StreetRacer2.xus|StreetRacer.Player 2 Name - Times.Text	21c1e130d20527ee	=
+StreetRacer2.xus|StreetRacer.Player 2 Name - Wins.Text	21c1e130d20527ee	=
+StreetRacer2.xus|StreetRacer.Times Title.Text	0439cf1b0210e231	Melhor Tempo
+StreetRacer2.xus|StreetRacer.Wins Title.Text	41da8b729fc19317	Vitórias
+StreetRacer2.xus|StreetRacer.pageTitle.Text	f78b99e860cf8d57	Corrida de Rua
+timeTrial.xus|timeTrial.PsychoLabel.Text	497ee8b6ac325ef4	'Psicopata'
+timeTrial.xus|timeTrial.PsychoValue.Text	73fa8cd5fae12f15	=
+timeTrial.xus|timeTrial.XuiLabel1.Text	45e6bc07722c15fe	=
+timeTrial.xus|timeTrial.XuiLabel8.Text	c768de1b44ebd44d	Os Volk
+timeTrial.xus|timeTrial.XuiLabel9.Text	4df7421a410d4cf1	Shai-Gen
+timeTrial.xus|timeTrial.memberName.Text	e038b348b4ac6d49	=
+timeTrial.xus|timeTrial.pageTitle.Text	d453b760649075f6	Contra o Relógio
+timeTrial.xus|timeTrial.yourBestLabel.Text	e4a2b047f57e5062	Seu Melhor:
+timeTrial.xus|timeTrial.yourBestValue.Text	cd42404d52ad55cc	valor

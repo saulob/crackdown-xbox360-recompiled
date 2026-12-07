@@ -66,7 +66,7 @@ def main():
     with open(MAP, newline='') as handle:
         for row in csv.DictReader(handle):
             kind, name = row['kind'], row['name']
-            if kind in ('fn', 'call') and row['tu6']:
+            if kind in ('fn', 'call') and row['tu0'] and row['tu6']:
                 want = re.search(r'ratio (\d\.\d\d)', row['evidence'])
                 got = similarity(base, tu6, row)
                 if want and got < float(want.group(1)) - 0.02:

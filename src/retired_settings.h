@@ -109,4 +109,41 @@ inline std::string MigrateRetiredSettingNames(const std::string& text) {
   return migrated;
 }
 
+// The launcher once had its own language; the game language setting now decides it. The old line is dropped so it can
+// never compete with that setting: crackdown_launcher_language or crackdown.launcher_language at the top level, or
+// launcher_language inside a [crackdown] table.
+inline std::string DropRetiredLauncherLanguage(const std::string& text) {
+  const auto trimmed = [](std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
+      s.remove_prefix(1);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+      s.remove_suffix(1);
+    }
+    return s;
+  };
+  std::string out;
+  out.reserve(text.size());
+  std::string_view table;
+  for (size_t start = 0; start < text.size();) {
+    const size_t end = text.find('\n', start);
+    const size_t next = end == std::string::npos ? text.size() : end + 1;
+    const std::string_view line(text.data() + start, next - start);
+    start = next;
+    const std::string_view content = trimmed(line);
+    if (content.starts_with('[')) {
+      table = trimmed(content.substr(1, content.find(']') == std::string_view::npos ? 0 : content.find(']') - 1));
+    } else if (const size_t eq = content.find('='); eq != std::string_view::npos && !content.starts_with('#')) {
+      const std::string_view key = trimmed(content.substr(0, eq));
+      const bool retired = table.empty() ? key == "crackdown_launcher_language" || key == "crackdown.launcher_language"
+                                         : table == "crackdown" && key == "launcher_language";
+      if (retired) {
+        continue;
+      }
+    }
+    out.append(line);
+  }
+  return out;
+}
+
 }  // namespace crackdown

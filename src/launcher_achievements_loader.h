@@ -15,6 +15,10 @@ namespace rex::kernel {
 class TitleRuntime;
 }  // namespace rex::kernel
 
+namespace rex::xam {
+class IAchievementManager;
+}  // namespace rex::xam
+
 namespace crackdown {
 
 struct AchievementLoadRequest {
@@ -24,6 +28,7 @@ struct AchievementLoadRequest {
   bool game_ready = false;
   bool use_tu6 = false;
   uint32_t xbox_language = 1;
+  bool portuguese = false;  // the port's translation of the English names and descriptions
 
   bool operator==(const AchievementLoadRequest&) const = default;
 };
@@ -82,6 +87,20 @@ class LauncherAchievementsLoader {
   AchievementLoadDiagnostics diag_{};
   uint64_t refresh_count_ = 0;
 };
+
+// The Brazilian Portuguese name and descriptions of an achievement read in English, where the catalog has them for
+// this exact English text.
+void TranslateAchievement(rex::Achievement& info);
+
+struct AchievementCatalogTranslation {
+  int total = 0;
+  int translated = 0;
+  bool failed = false;
+};
+
+// Translates the runtime's achievement catalog in place, the one source of the title's achievement list, the unlock
+// notification and the port's overlay. Unlock state is kept by the manager apart from the catalog.
+AchievementCatalogTranslation TranslateAchievementCatalog(rex::xam::IAchievementManager& manager);
 
 // Builds the entries of an XDBF reader in `language`, filling `icons`. `unlocked` answers per achievement id.
 std::vector<AchievementEntry> ReadAchievementEntries(const rex::filesystem::IXDBFTitleData& xdbf,

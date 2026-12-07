@@ -124,6 +124,9 @@ std::map<std::string, Accessor> Accessors() {
   a["orb_supply_points"] = [](const GuestLayout& l) { return l.orb_supply_points; };
   a["orb_unset_pan"] = [](const GuestLayout& l) { return l.orb_unset_pan; };
   a["orb_pan_factor"] = [](const GuestLayout& l) { return l.orb_pan_factor; };
+  a["options_object"] = [](const GuestLayout& l) { return l.options_object; };
+  a["options_music_volume"] = [](const GuestLayout& l) { return l.options_music_volume; };
+  a["options_voice_volume"] = [](const GuestLayout& l) { return l.options_voice_volume; };
   a["aim_action"] = [](const GuestLayout& l) { return l.aim_action; };
   a["character_targeting"] = [](const GuestLayout& l) { return l.character_targeting; };
   a["controller_zoomed"] = [](const GuestLayout& l) { return l.controller_zoomed; };
@@ -185,8 +188,10 @@ void TestBindingsMatchTheRecord() {
     if (row.kind != "fn" && row.kind != "call") {
       continue;
     }
-    CHECK(!row.tu0.empty());
-    base.insert(Upper(row.tu0));
+    CHECK(!row.tu0.empty() || !row.tu6.empty());
+    if (!row.tu0.empty()) {
+      base.insert(Upper(row.tu0));
+    }
     if (!row.tu6.empty()) {
       tu6.insert(Upper(row.tu6));
     }
@@ -291,8 +296,8 @@ void TestEveryCriticalTitleUpdate6TargetIsMapped() {
     CHECK(!row.tu6.empty());
     CHECK(Hex(row.tu6) != 0);
     CHECK(Hex(row.tu6) % 4 == 0);
-    const std::string::size_type ratio = row.evidence.find("ratio ");
-    CHECK(ratio != std::string::npos);
+    // A Title Update 6 only function has no base function to compare with.
+    CHECK(row.tu0.empty() || row.evidence.find("ratio ") != std::string::npos);
     CHECK(std::stoul(row.tu6_size) >= 8);
   }
   CHECK(functions >= 45);

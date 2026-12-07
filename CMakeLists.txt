@@ -87,6 +87,12 @@ set(CRACKDOWN_SOURCES
     src/launcher_http.cpp
     src/launcher_content_page.cpp
     src/launcher_l10n.cpp
+    src/localization/localization_overlay.cpp
+    src/localization/pt_br_resources.cpp
+    src/localization/text_catalog.cpp
+    src/localization/text_formats.cpp
+    src/localization/xur_text.cpp
+    src/localization/xur_layout.cpp
     src/launcher_pacing.cpp
     src/lifecycle.cpp
     src/log_filter.cpp
@@ -114,6 +120,7 @@ set(CRACKDOWN_SOURCES
     src/system_info.cpp
     src/title_compat.cpp
     src/title_language.cpp
+    src/audio_sliders.cpp
     src/title_update.cpp
     src/ui_texture.cpp
     src/update_config.cpp
@@ -167,6 +174,33 @@ add_custom_command(
     VERBATIM
 )
 list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PAGE_ICONS_CPP}")
+
+# The Brazilian Portuguese text catalogs (localization/pt-BR), built into the program: the translated game text is
+# generated from them and the player's own English files at launch.
+set(CRACKDOWN_PTBR_CATALOG_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/game_strings.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/game_strings_dlc.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/subtitles.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/scenes.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/dlc_scenes.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/credits.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/localization/pt-BR/achievements.tsv"
+)
+set(CRACKDOWN_PTBR_CATALOG_LIST "${CMAKE_CURRENT_BINARY_DIR}/generated/ptbr_catalogs.txt")
+set(CRACKDOWN_PTBR_CATALOG_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/ptbr_catalogs_data.cpp")
+file(CONFIGURE OUTPUT "${CRACKDOWN_PTBR_CATALOG_LIST}" CONTENT "${CRACKDOWN_PTBR_CATALOG_FILES}")
+add_custom_command(
+    OUTPUT "${CRACKDOWN_PTBR_CATALOG_CPP}"
+    COMMAND ${CMAKE_COMMAND}
+        "-DINPUT_LIST=${CRACKDOWN_PTBR_CATALOG_LIST}"
+        "-DOUTPUT=${CRACKDOWN_PTBR_CATALOG_CPP}"
+        "-DSYMBOL=kPtBrCatalogFiles"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
+    DEPENDS "${CRACKDOWN_PTBR_CATALOG_LIST}" ${CRACKDOWN_PTBR_CATALOG_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/src/embed_files.cmake"
+    COMMENT "Embedding the Brazilian Portuguese text catalogs"
+    VERBATIM
+)
+list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PTBR_CATALOG_CPP}")
 set_source_files_properties(src/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     # Keep CPUID/XGETBV capability detection executable on baseline x86-64 CPUs before AVX/FMA checks run.

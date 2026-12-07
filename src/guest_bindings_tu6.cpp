@@ -50,6 +50,10 @@ CRACKDOWN_BIND(82730A70, EngineMovie)
 CRACKDOWN_BIND(82696DA0, PlayVideo)
 CRACKDOWN_BIND(826CD158, SequenceFrame)
 CRACKDOWN_BIND(823C1188, ApplyLanguage)
+// Title Update 6 only: the base game has no Free-For-All support.
+CRACKDOWN_BIND(826FC858, DlcDigestCheck)
+CRACKDOWN_BIND(826F18D8, MusicSliderShown)
+CRACKDOWN_BIND(826F1960, VoiceSliderShown)
 CRACKDOWN_BIND(824F4600, VehicleAction)
 
 CRACKDOWN_BIND(8254EF28, OrbConstructed)

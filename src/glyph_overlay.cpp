@@ -306,14 +306,12 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
 
 }  // namespace
 
-void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, rex::hid::IInputSystem* input,
-                                    const std::filesystem::path& game_root,
-                                    const std::filesystem::path& user_data_root, std::string_view language_key) {
-  const std::string language_folder = "Local/" + std::string(language_key) + "/";
-  const auto abc_path = crackdown::FindGameFile(game_root, language_folder + std::string(kFontFiles[0]));
-  const auto dds_path = crackdown::FindGameFile(game_root, language_folder + std::string(kFontFiles[1]));
-  const std::filesystem::path source =
-      abc_path ? abc_path->parent_path() : game_root / "Local" / std::string(language_key);
+bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, rex::hid::IInputSystem* input,
+                                    const GlyphLanguageFolder& language, const std::filesystem::path& user_data_root) {
+  const std::string_view language_key = language.cache_name;
+  const auto abc_path = crackdown::FindGameFile(language.source, kFontFiles[0]);
+  const auto dds_path = crackdown::FindGameFile(language.source, kFontFiles[1]);
+  const std::filesystem::path& source = language.source;
   const std::filesystem::path sheet_folder = rex::platform::GetExecutableFolder() / "glyphs";
   const auto abc = abc_path ? ReadFile(*abc_path) : std::nullopt;
   const auto dds = dds_path ? ReadFile(*dds_path) : std::nullopt;
@@ -324,7 +322,7 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
                                                    : std::vector<uint8_t>{};
   if (!abc || !dds || !manifest || !sheet_dds) {
     REXLOG_WARN("Button glyphs: original glyphs kept (font or glyph sheet missing)");
-    return;
+    return false;
   }
 
   // The cache is valid for these exact inputs, binds and mouse mode included.
@@ -344,7 +342,8 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   const std::string stamp = HexDigest(hash.Finish());
 
   const std::filesystem::path cache_root = user_data_root / std::string(kTitleFolder) / "glyphs";
-  const std::filesystem::path folder = cache_root / std::string(language_key);
+  const std::filesystem::path language_root = cache_root / std::string(language_key);
+  const std::filesystem::path folder = language_root / language.guest_folder;
   std::optional<std::vector<ButtonSlot>> buttons;
   uint32_t glyph_count = 0;
   if (const auto cached = ReadFile(folder / "stamp"); cached && std::string(cached->begin(), cached->end()) == stamp) {
@@ -361,7 +360,7 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
     if (!buttons || !WriteFile(folder / "rects.txt", std::vector<uint8_t>(rects.begin(), rects.end())) ||
         !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
       REXLOG_WARN("Button glyphs: original glyphs kept (the new font could not be built)");
-      return;
+      return false;
     }
     REXLOG_INFO("Button glyphs: built the {} font in {}", language_key, folder.string());
   }
@@ -369,26 +368,38 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   rex::filesystem::MountEntry mount;
   mount.path = std::string(kMountPath);
   mount.type = rex::filesystem::ProviderType::kHostDirectory;
-  mount.source = cache_root;
+  mount.source = language_root;
   mount.flags = rex::filesystem::MountFlags::kNone;
   if (auto mounted = file_system.Mount(mount); !mounted) {
-    REXLOG_WARN("Button glyphs: could not mount {}: {}", cache_root.string(), mounted.error().GetDescription());
-    return;
+    REXLOG_WARN("Button glyphs: could not mount {}: {}", language_root.string(), mounted.error().GetDescription());
+    return false;
   }
-  // The VFS only follows links while resolving a file's folder (OpenFile resolves the parent, then looks the name up
-  // in it), so the whole language folder is redirected; the overlay folder holds the rest of it as copies.
-  if (!MirrorLanguageFolder(source, folder)) {
-    REXLOG_WARN("Button glyphs: original glyphs kept (cannot copy the language folder into {})", folder.string());
-    return;
-  }
-  if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + std::string(language_key),
-                                     std::string(kMountPath) + "\\" + std::string(language_key));
-      !linked) {
-    REXLOG_WARN("Button glyphs: could not link the language folder: {}", linked.error().GetDescription());
-    return;
+  if (language.files_only) {
+    for (const std::string_view font_file : kFontFiles) {
+      const std::string name(font_file);
+      if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + language.guest_folder + "\\" + name,
+                                         std::string(kMountPath) + "\\" + language.guest_folder + "\\" + name);
+          !linked) {
+        REXLOG_WARN("Button glyphs: could not link {}: {}", name, linked.error().GetDescription());
+        return false;
+      }
+    }
+  } else {
+    // The VFS follows a link while it resolves a file's folder, so the whole language folder is redirected and the
+    // overlay folder holds the rest of it as copies.
+    if (!MirrorLanguageFolder(source, folder)) {
+      REXLOG_WARN("Button glyphs: original glyphs kept (cannot copy the language folder into {})", folder.string());
+      return false;
+    }
+    if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + language.guest_folder,
+                                       std::string(kMountPath) + "\\" + language.guest_folder);
+        !linked) {
+      REXLOG_WARN("Button glyphs: could not link the language folder: {}", linked.error().GetDescription());
+      return false;
+    }
   }
   // The game opens game:\Local\<lang>\crackdown_font.dds; say where the VFS sends it.
-  const std::string probe = "game:\\Local\\" + std::string(language_key) + "\\crackdown_font.dds";
+  const std::string probe = "game:\\Local\\" + language.guest_folder + "\\crackdown_font.dds";
   if (file_system.Stat(probe)) {
     REXLOG_INFO("Button glyphs: {} resolves", probe);
   } else {
@@ -399,6 +410,7 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   g_state.glyph_count = glyph_count;
   g_state.buttons = std::move(*buttons);
   REXLOG_INFO("Button glyphs: modern glyphs for {}", language_key);
+  return true;
 }
 
 void crackdown::UpdateButtonGlyphs(uint8_t* base) {
