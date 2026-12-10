@@ -85,6 +85,17 @@ void TestDegenerateStepsPassThrough() {
   CHECK(clock.Step(1, 0.016f) == 0.0f);
 }
 
+// A co-op session starts with no time owed from play before it, the same on both machines.
+void TestResetForgetsPendingTime() {
+  VehicleActionClock clock;
+  CHECK(clock.Step(1, 0.016f) == 0.0f);
+  CHECK(clock.Step(2, 0.016f) == 0.0f);
+  clock.Reset();
+  CHECK(clock.Step(1, 0.016f) == 0.0f);
+  CHECK(std::fabs(clock.Step(1, 0.017f) - 0.033f) < 1e-6f);
+  CHECK(clock.Step(2, 0.016f) == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -94,5 +105,6 @@ int main() {
   TestLongStepKeepsPendingTime();
   TestVehiclesAreIndependent();
   TestDegenerateStepsPassThrough();
+  TestResetForgetsPendingTime();
   return check::Finish("vehicle_action_step_tests");
 }

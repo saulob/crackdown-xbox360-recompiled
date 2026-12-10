@@ -225,6 +225,14 @@ function Get-ValueChanges($Old, $New) {
     return $changes
 }
 
+$MinimumWindowsClangMajor = 22
+
+# The major version in a 'clang version X.Y.Z' banner, or 0 when there is none.
+function Get-ClangMajorVersion([string]$Banner) {
+    if ($Banner -match 'clang version (\d+)\.') { return [int]$Matches[1] }
+    return 0
+}
+
 function Get-BuildToolchain {
     if (($env:PATHEXT -split ';') -notcontains '.EXE') {
         $env:PATHEXT = ".EXE;$env:PATHEXT"
@@ -252,6 +260,10 @@ function Get-BuildToolchain {
         if (-not (Test-Path -LiteralPath $tool)) { throw "Required tool not found: $tool" }
     }
     $clangVersion = "$(& $toolchain.ClangXX --version | Select-Object -First 1)".Trim()
+    $clangMajor = Get-ClangMajorVersion $clangVersion
+    if ($clangMajor -lt $MinimumWindowsClangMajor) {
+        throw "ReXGlue needs Clang $MinimumWindowsClangMajor or newer on Windows; Visual Studio's C++ Clang tools report '$clangVersion'. Update them in the Visual Studio Installer."
+    }
     $lldVersion = "$(& $toolchain.LldLink --version | Select-Object -First 1)".Trim()
     $toolchain.Id = "Visual Studio $vsVersion; $clangVersion; $lldVersion"
     $script:BuildToolchain = $toolchain

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #include "netplay/online_game_socket.h"
 #include "online/online_service.h"

@@ -20,7 +20,7 @@ When `build.ps1` prints `Guest code: stale`, regenerate the guest code once, the
   `win-amd64-<version>` and extracts the pinned release.
 - **ReXGlue runtime and GPU plugin** (`tools\rexglue\win-amd64`) are checked by content hash on every build. The
   fingerprint covers the baseline of the active stack (`patches\rexglue-sdk-stack.env` names it, currently
-  `patches\rexglue-sdk-v0.13\baseline.env`), the build settings in
+  `patches\rexglue-sdk-v0.14\baseline.env`), the build settings in
   `tools\rexruntime-patch.ps1`, the toolchain and every `*.patch` file. When it does not match, `build.ps1` rebuilds
   the runtime itself, or restores the stock files when there are no patches. Adding, editing, renaming or removing a
   patch is enough; nothing else needs to change.

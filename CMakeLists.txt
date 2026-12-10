@@ -215,6 +215,7 @@ list(APPEND CRACKDOWN_SOURCES
     src/online_log.cpp
     src/online_net_hooks.cpp
     src/online_page.cpp
+    src/online_refusal_text.cpp
     src/online_runtime.cpp
     src/ping_overlay.cpp
     src/player_match.cpp

@@ -15,6 +15,8 @@ namespace crackdown {
 namespace {
 
 std::atomic<bool> g_pt_br{false};
+std::mutex g_language_mutex;
+std::string g_language_key = "en-US";
 
 const std::unordered_map<std::string_view, const char*>& PtBrTable() {
   static const std::unordered_map<std::string_view, const char*> kTable = {
@@ -876,6 +878,13 @@ std::string ReplacePhrases(std::string_view english) {
 
 void SetActiveLanguage(std::string_view game_language_key) {
   g_pt_br.store(game_language_key == "pt-BR", std::memory_order_relaxed);
+  const std::lock_guard<std::mutex> lock(g_language_mutex);
+  g_language_key.assign(game_language_key);
+}
+
+std::string ActiveLanguageKey() {
+  const std::lock_guard<std::mutex> lock(g_language_mutex);
+  return g_language_key;
 }
 
 bool PortugueseBrazilSelected() { return g_pt_br.load(std::memory_order_relaxed); }

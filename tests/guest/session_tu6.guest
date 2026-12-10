@@ -21,6 +21,7 @@ hook sock_ioctl sub_829B26E8
 hook sock_bind sub_829B2770
 hook sock_connect sub_829B2788
 hook sock_last_error sub_829B2878
+hook invite_send sub_829B2BB0
 host session_settings sub_824AB9B0
 host slot_count sub_82475278
 host profile_manager sub_82234B28

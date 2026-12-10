@@ -138,7 +138,7 @@ class CompletionWorker {
     uint32_t overlapped = 0;
     std::chrono::steady_clock::time_point deadline;
     std::function<bool()> ready;
-    std::function<uint32_t()> result;
+    std::function<OverlappedAnswer()> result;
   };
 
   void Add(Task task) {
@@ -183,7 +183,8 @@ class CompletionWorker {
       Task done = std::move(*due);
       tasks_.erase(due);
       lock.unlock();
-      CompleteOverlapped(done.overlapped, done.result());
+      const OverlappedAnswer answer = done.result();
+      CompleteOverlapped(done.overlapped, answer.result, answer.extended, answer.length);
       lock.lock();
     }
   }
@@ -311,7 +312,7 @@ void CompleteOverlapped(uint32_t overlapped, uint32_t result, uint32_t extended,
 }
 
 void CompleteOverlappedWhen(uint32_t overlapped, std::chrono::milliseconds limit, std::function<bool()> ready,
-                            std::function<uint32_t()> result) {
+                            std::function<OverlappedAnswer()> result) {
   if (!overlapped) return;
   MarkOverlappedPending(overlapped);
   g_completions.Add({overlapped, std::chrono::steady_clock::now() + limit, std::move(ready), std::move(result)});

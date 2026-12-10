@@ -10,6 +10,8 @@ namespace crackdown {
 // Set from the saved setting at start and by the launcher as soon as the choice changes.
 void SetActiveLanguage(std::string_view game_language_key);
 bool PortugueseBrazilSelected();
+// The game language key last set, en-US until then.
+std::string ActiveLanguageKey();
 
 // Translates an English launcher string to the active language; falls back to English.
 const char* Tr(const char* english);

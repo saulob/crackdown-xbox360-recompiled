@@ -1,0 +1,58 @@
+diff --git a/src/apu/audio_system.cpp b/src/apu/audio_system.cpp
+index c90b8cb..a3775d5 100644
+--- a/src/apu/audio_system.cpp
++++ b/src/apu/audio_system.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <rex/apu/audio_driver.h>
+ #include <rex/logging/log_category.h>
++#include <rex/platform/thread.h>
+ #include <rex/utility.h>
+ 
+ #include "apu/mix.h"
+@@ -290,6 +291,7 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+     }
+   }
+   s.thread = std::thread([this, make_fill, wanted_channels] {
++    rex::platform::SetCurrentThreadPriority(rex::platform::ThreadPriority::kHighest);
+     State& s = *state_;
+     auto next = Clock::now() + kPeriod;
+     for (;;) {
+diff --git a/src/kernel/kernel_thread.cpp b/src/kernel/kernel_thread.cpp
+index 97f9826..ecd5d72 100644
+--- a/src/kernel/kernel_thread.cpp
++++ b/src/kernel/kernel_thread.cpp
+@@ -911,6 +911,9 @@ i32 KernelThread::GetHostPriority() {
+ }
+ 
+ void KernelThread::SetPriority(i32 increment) {
++  const auto is_audio_priority = [](i32 value) { return value == 15 || value == 16; };
++  const bool raise = is_audio_priority(increment);
++  const bool was_raised = is_audio_priority(priority_);
+   priority_ = increment;
+ 
+   auto kthread = GetGuestObject<X_KTHREAD>();
+@@ -928,7 +931,10 @@ void KernelThread::SetPriority(i32 increment) {
+   } else {
+     target_priority = rex::platform::ThreadPriority::kNormal;
+   }
+-  if (!GetRuntimeSettings().ignore_thread_priorities.Get()) {
++  if (raise || was_raised) {
++    thread_->SetPriority(raise ? rex::platform::ThreadPriority::kHighest
++                               : rex::platform::ThreadPriority::kNormal);
++  } else if (!GetRuntimeSettings().ignore_thread_priorities.Get()) {
+     thread_->SetPriority(target_priority);
+   }
+ }
+diff --git a/src/kernel/xma/decoder.cpp b/src/kernel/xma/decoder.cpp
+index 9d6ae97..6e02bb7 100644
+--- a/src/kernel/xma/decoder.cpp
++++ b/src/kernel/xma/decoder.cpp
+@@ -100,6 +100,7 @@ X_STATUS XMADecoder::Setup() {
+ }
+ 
+ void XMADecoder::WorkerThreadMain(const std::stop_token& stop) {
++  rex::platform::SetCurrentThreadPriority(rex::platform::ThreadPriority::kHighest);
+   while (!stop.stop_requested()) {
+     bool did_work = false;
+     for (u32 n = 0; n < kContextCount && !stop.stop_requested(); n++) {

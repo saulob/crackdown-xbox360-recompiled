@@ -29,7 +29,7 @@ test('the online hello announces the public Lobby and public sessions, and nothi
   assert.equal(CAPABILITIES.public_sessions, true);
   assert.equal(CAPABILITIES.bug_reports, undefined);
   assert.equal(CAPABILITIES.protocol_version, PROTOCOL);
-  assert.equal(WORKER_BUILD, '2026-12-09-crackdown3');
+  assert.equal(WORKER_BUILD, '2026-12-10-crackdown1');
   const env = makeHub();
   const reply = env.connect(identity(1)).hello();
   assert.equal(reply.capabilities.public_lobby, true);

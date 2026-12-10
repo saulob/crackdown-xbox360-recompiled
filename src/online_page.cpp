@@ -435,9 +435,12 @@ void OnlinePage::DrawLobbySessions(trg::Ui& ui, const online::Snapshot& state) {
     std::string status = TrFormat("%s/%s players", {std::to_string(session.players), std::to_string(session.capacity)});
     status += " \xC2\xB7 " + online::GuestLabel(session.guest);
     if (session.friend_host) status += std::string(" \xC2\xB7 ") + Tr("Friend");
-    const char* problem = session.missing != 0 ? "Needs DLC you do not have"
-                          : !session.joinable  ? "Incompatible"
-                                               : nullptr;
+    const char* problem = session.content == "content_missing"          ? "Needs DLC you do not have"
+                          : session.content == "content_mismatch"       ? "You have DLC it does not use"
+                          : session.content == "getting_busy_mismatch"  ? "Getting Busy differs"
+                          : session.players >= session.capacity ? "Party full"
+                          : !session.joinable                   ? "Incompatible"
+                                                                : nullptr;
     ImGui::PushID(("session" + session.session).c_str());
     RowHeading(ui, session.name, status, problem);
     ImGui::AlignTextToFramePadding();

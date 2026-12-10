@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "be_bytes.h"
+#include "online/invite_refusal.h"
 
 namespace crackdown {
 namespace {
@@ -20,6 +21,8 @@ constexpr size_t kMostPages = 8;
 constexpr uint32_t kGamertagOffset = 8;
 constexpr uint32_t kGamertagBytes = 16;
 constexpr uint32_t kFriendStateOffset = 24;
+constexpr uint32_t kPresenceCountOffset = 64;
+constexpr uint32_t kPresenceTextOffset = 68;
 
 StorageTransfer Refuse(PPCContext& ctx, uint32_t error) {
   ctx.r3.u64 = error;
@@ -39,6 +42,13 @@ void WriteFriend(uint8_t* record, const LiveFriend& buddy) {
   StoreBE64(record, 0, buddy.xuid);
   std::memcpy(record + kGamertagOffset, buddy.name.data(), std::min<size_t>(buddy.name.size(), kGamertagBytes - 1));
   StoreBE32(record, kFriendStateOffset, buddy.online ? kLiveFriendOnline : 0);
+  uint32_t chars = 0;
+  for (const char c : buddy.status) {
+    if (chars + 1 >= kLiveFriendPresenceChars || static_cast<unsigned char>(c) >= 0x80) break;
+    record[kPresenceTextOffset + chars * 2 + 1] = uint8_t(c);
+    ++chars;
+  }
+  StoreBE32(record, kPresenceCountOffset, chars);
 }
 
 }  // namespace
@@ -85,7 +95,7 @@ bool InviteDispatch::Ready(std::chrono::steady_clock::time_point now) {
       failed_ |= state != online::InviteDelivery::kSent;
     }
   }
-  return !failed_ || now >= started_ + kFailureDelay;
+  return !failed_ || Permanent() || now >= started_ + kFailureDelay;
 }
 
 uint32_t InviteDispatch::Result() const {
@@ -95,6 +105,13 @@ uint32_t InviteDispatch::Result() const {
   });
   return all ? 0 : kFunctionFailed;
 }
+
+InviteAnswer InviteDispatch::Answer() const {
+  const uint32_t result = Result();
+  return {result, result && Permanent() ? 0 : result};
+}
+
+bool InviteDispatch::Permanent() const { return failed_ && online::IsPermanentInviteRefusal(FailureReason()); }
 
 std::string InviteDispatch::FailureReason() const {
   for (const std::string& player : players_) {
@@ -129,7 +146,7 @@ uint32_t FriendListWatch::Changed(const std::vector<LiveFriend>& friends) {
   };
   const bool same = friends.size() == known_->size() &&
                     std::equal(friends.begin(), friends.end(), known_->begin(), [](const LiveFriend& a, const LiveFriend& b) {
-                      return a.xuid == b.xuid && a.online == b.online && a.name == b.name;
+                      return a.xuid == b.xuid && a.online == b.online && a.name == b.name && a.status == b.status;
                     });
   if (same) return 0;
   const bool added = std::any_of(friends.begin(), friends.end(), [&](const LiveFriend& f) { return !has(*known_, f.xuid); });

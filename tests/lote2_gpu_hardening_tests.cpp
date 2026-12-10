@@ -309,10 +309,15 @@ void TestLote2PatchStackAndAbiGuards() {
   CHECK(Has(p115, "DXGI_ERROR_DEVICE_HUNG"));
   CHECK(Has(p115, "DXGI_ERROR_DRIVER_INTERNAL_ERROR"));
 
-  // 0116: D3D12 empty invalid vertex fetch backing, DXBC size-0 clamp, 3D-as-2D scaled wrapper.
+  // 0116: D3D12 empty invalid vertex fetch backing, 3D-as-2D scaled wrapper.
   CHECK(Has(p116, "vfetch_request_size = 4096;"));
   CHECK(Has(p116, "D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION"));
-  CHECK(Has(p116, "a_.OpMovC(dxbc::Dest::R(system_temp_result_, needed_words)"));
+  // The size-0 fetch clamp is upstream: both translators zero every word outside the fetch buffer.
+  const std::filesystem::path shader_dir = std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/gpu/xenos/pipeline/shader";
+  CHECK(Has(check::ReadText(shader_dir / "dxbc_translator_fetch.cpp"),
+            "a_.OpAnd(dxbc::Dest::R(system_temp_result_, needed_words), result_src, bounds_src);"));
+  CHECK(Has(check::ReadText(shader_dir / "spirv_translator_fetch.cpp"),
+            "builder_->createTriOp(spv::OpSelect, type_uint, word_in_buffer, word, const_uint_0_);"));
 
   // 0117: Vulkan VK_EXT_device_fault without altering VulkanDevice struct layout (ABI),
   // null-device fallback, bounded VRAM fallback, bounded submission tracker wait.
@@ -323,11 +328,10 @@ void TestLote2PatchStackAndAbiGuards() {
   CHECK(Has(p117, "kWaitSliceNs"));
 
   // 0118: Vulkan atomic device_lost_, dynamic vkGetDeviceFaultInfoEXT, bounded fence waits,
-  // empty invalid vertex fetch backing, SPIR-V size-0 clamp, 3D-as-2D scaled wrapper.
+  // empty invalid vertex fetch backing, 3D-as-2D scaled wrapper.
   CHECK(Has(p118, "vkGetDeviceFaultInfoEXT"));
   CHECK(Has(p118, "std::atomic<bool> device_lost_{false};"));
   CHECK(Has(p118, "vfetch_request_size = 4096;"));
-  CHECK(Has(p118, "spv::OpSelect"));
   CHECK(Has(p118, "maxImageDimension2D"));
 
   // Patch numbers are unique, and every Lote 1 and Lote 2 number is either a candidate or decided in the ledger.

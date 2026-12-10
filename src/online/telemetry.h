@@ -78,6 +78,10 @@ namespace crackdown::online {
   X(proto, service)  \
   X(other_game, service)  \
   X(content_missing, service)  \
+  X(content_mismatch, service)  \
+  X(getting_busy_mismatch, service)  \
+  X(content_unknown, service)  \
+  X(content_unverified, service)  \
   X(banned, service)  \
   X(bad_guest, service)  \
   X(bad_request, service)  \

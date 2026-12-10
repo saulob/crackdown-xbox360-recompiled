@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "online/connection_test.h"
+#include "online/content_match.h"
 #include "online/identity.h"
 #include "online/lobby_link.h"
 #include "online/match_session.h"
@@ -65,6 +66,11 @@ struct ServiceConfig {
   std::function<void(const std::string& path)> test_beacon;
   // Called once the party of an accepted invite that names a game session is joined.
   std::function<void(const AcceptedInvite&)> invite_accepted;
+  // Called with the reason code of a join or an invite accept the service or this machine refused (must not block).
+  std::function<void(const std::string& code)> refused;
+  // Called once for each invitation this machine or the service refused: the friend code and the reason code (must not
+  // block).
+  std::function<void(const std::string& player, const std::string& code)> invite_refused;
 };
 
 struct UserSettings {
@@ -151,8 +157,10 @@ class OnlineService {
 
   // The pool and downloadable content on offer. A signed-in link greets again to publish a change, once outside a lobby.
   void SetCompatibility(const std::string& guest, uint32_t content);
-  // The game's own rule refused this join before it was sent.
-  void RefuseJoin(const std::string& session, bool host_lacks_content);
+  // This machine's installed content could not be verified, so it neither hosts nor joins.
+  bool ContentUnverified() const;
+  // The game's own rule refused this join before it was sent; `code` is the reason shown.
+  void RefuseJoin(const std::string& session, const std::string& code);
   void Apply(const UserSettings& settings);
   // Every frame, from whichever thread is presenting.
   void Update(double now);
@@ -294,6 +302,10 @@ class OnlineService {
   void Send(Purpose purpose, const std::function<std::string(int)>& encode, const std::string& player = {});
   void SendLocked(const std::string& text);
   bool Connected() const { return step_ == Step::kOnline; }
+  bool ContentUnverifiedLocked() const { return (config_.content & kContentUnverified) != 0; }
+  void RefuseJoinLocked(const std::string& session, const std::string& code);
+  void NoticeRefusal(const std::string& code);
+  void RefuseInvite(const std::string& player, const std::string& code);
   void Notice(const std::string& text);
   // A successful action's feedback for the launcher's status line only, not the page.
   void NoticeStatus(const std::string& text);

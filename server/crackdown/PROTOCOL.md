@@ -28,8 +28,11 @@ One JSON object per text frame; the literal `ping` is answered `pong`. Requests 
 - `hello` is checked in this order: `game` (`other_game`), `proto` (`proto`), `guest` (`bad_guest`), then `build`,
   `content`, `token` (`bad_request`) and the player id (`unauthorized`). A banned identity is answered `banned`.
 - Two players can play together only with the same `guest` and `build` (`version_mismatch`).
-- A session declares `requires`, a subset of the content mask. A player whose `content` lacks a required bit is refused
-  `content_missing`. Content the session does not require never refuses anyone, and the host must own what it requires.
+- A session declares `requires` (required in `pm.host`, an integer 0 to 15), which must equal the host's `content`
+  from `hello`. A player whose `content` differs is refused: `content_missing` when the player lacks a pack the session
+  has, `content_mismatch` when the player has a pack the session lacks, `getting_busy_mismatch` when only Getting Busy
+  differs. A host that sends another `requires` is refused `bad_request`. The same check runs for `pm.join`,
+  `invite.send` and `invite.accept`.
 
 ## Changes from TMNT
 
@@ -64,9 +67,9 @@ One JSON object per text frame; the literal `ping` is answered `pong`. Requests 
 | `presence.game` | `open` (boolean) | `{open}`: the connection is a running game (`true`) or only a launcher (`false`, the state after `hello`); needs presence. Friends hear `friend.status` when it changes. Ending it with `open: false` ends the invitations the player holds with `game_closed` unless another game connection of the same player remains |
 | `lobby.sessions` | | `sessions[]`: up to 50 non-private, live sessions of the same `guest` and `build` the player may join, friends' first, then joinable, then newest; needs presence; limited with `pm.search` (6 burst, then 1/s) |
 
-A `lobby.sessions` row: `{session, name, mode, privacy, players, capacity, guest, build, requires, missing, joinable,
-friend, age_ms, transport}`. `missing` is the required content the viewer lacks, `joinable` is `players < capacity &&
-missing == 0`, `transport` is `relay` once the party relayed traffic, else `""`. A row never carries an account, friend
+A `lobby.sessions` row: `{session, name, mode, privacy, players, capacity, guest, build, requires, content, joinable,
+friend, age_ms, transport}`. `content` is the reason code the viewer would be refused with (`""` when compatible),
+`joinable` is `players < capacity && content == ""`, `transport` is `relay` once the party relayed traffic, else `""`. A row never carries an account, friend
 code, token, address, endpoint, match id or QoS data; join with `pm.join {session}`.
 
 Privacy: `public` is listed to every compatible player and joinable without an invite; `friends` is visible only to the

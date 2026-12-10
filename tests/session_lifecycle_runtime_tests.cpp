@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +30,8 @@
 #include "be_bytes.h"
 #include "cheats.h"
 #include "guest_hooks.h"
+#include "launcher_l10n.h"
+#include "online_refusal_text.h"
 #include "guest_image.h"
 #include "invite_ui.h"
 #include "netplay/online_game_socket.h"
@@ -137,6 +140,7 @@ struct Service {
     };
     config.test = [](const on::ConnectionTestRequest&) { return on::ConnectionReport(); };
     config.invite_accepted = [](const on::AcceptedInvite&) {};
+    config.invite_refused = [](const std::string& player, const std::string& code) { ShowInviteRefusal(player, code); };
     config.test_beacon = [](const std::string&) {};
     service = std::make_unique<on::OnlineService>(config);
     me = on::DerivePlayerId(kToken);
@@ -172,12 +176,20 @@ struct Service {
     const int seq = at == std::string::npos ? 0 : std::atoi(request.c_str() + at + 6);
     Feed("{\"re\":" + std::to_string(seq) + ",\"code\":\"" + code + "\"" + (body.empty() ? "" : "," + body) + "}");
   }
-  void SignIn() {
-    service->Apply({true, "Saulo"});
+  void Greet() {
     Tick();
     Lobby().in.push_back({on::ChannelEvent::Kind::kOpen, {}});
     Tick(0.01);
     Reply("hello", "\"player\":\"" + me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + me + "\"");
+  }
+  void SignIn() {
+    service->Apply({true, "Saulo"});
+    Greet();
+  }
+  // A changed content greets the Worker again.
+  void SetContent(uint32_t content) {
+    service->SetCompatibility(on::kGuestBase, content);
+    Greet();
   }
 };
 
@@ -215,6 +227,18 @@ struct World {
 };
 
 World g;
+
+std::mutex g_notice_mutex;
+std::vector<std::string> g_notices;
+
+std::string LastNotice() {
+  std::lock_guard<std::mutex> lock(g_notice_mutex);
+  return g_notices.empty() ? std::string() : g_notices.back();
+}
+void ClearNotices() {
+  std::lock_guard<std::mutex> lock(g_notice_mutex);
+  g_notices.clear();
+}
 
 PPCContext Registers(uint32_t r3, uint32_t r4 = 0) {
   PPCContext ctx{};
@@ -337,7 +361,16 @@ bool RoutedOnlyTo(const std::string& peer) {
 void Search(int round, const std::string& peer) {
   g_service->service->AskPlayerMatchSearch();
   g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(round) + "\",\"player\":\"" + peer +
-                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{}}]");
+                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":2,\"requires\":0,\"slots\":2,\"rules\":{}}]");
+}
+
+void SearchContent(int round, const std::string& peer, int requires_content) {
+  g_service->Tick(2.0);
+  const std::string stated = requires_content < 0 ? "" : "\"requires\":" + std::to_string(requires_content) + ",";
+  g_service->service->AskPlayerMatchSearch();
+  g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(round) + "\",\"player\":\"" + peer +
+                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":2," + stated +
+                                    "\"slots\":2,\"rules\":{}}]");
 }
 
 uint32_t NewJoin(int round) {
@@ -546,7 +579,7 @@ void TestCancelledInvitationThenHost() {
   g_service->Reply("invite.accept", Access(39, 2, kPeers[0]));
   g_service->Tick();
   g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(39) + "\",\"player\":\"" + kPeers[0] +
-                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":2,\"requires\":0,\"slots\":2,\"rules\":{},"
                                     "\"qos\":\"4352414b\"}]");
   const uint32_t joining = NewJoin(39);
   Open(joining);
@@ -593,7 +626,7 @@ void SearchDlcHost(int round, const std::string& peer, uint32_t in_use, uint32_t
       EncodeSessionValues({{kDlcFeaturesProperty, in_use}, {kDlcResourcesProperty, resources}});
   g_service->service->AskPlayerMatchSearch();
   g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(round) + "\",\"player\":\"" + peer +
-                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":2,\"requires\":0,\"slots\":2,\"rules\":{},"
                                     "\"attributes\":\"" + attributes + "\"}]");
 }
 
@@ -642,7 +675,7 @@ void TestDlcCompatibility() {
   g_service->Reply("invite.accept", Access(70, 2, kPeers[1]));
   g_service->Tick();
   g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(70) + "\",\"player\":\"" + kPeers[1] +
-                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":2,\"requires\":0,\"slots\":2,\"rules\":{},"
                                     "\"qos\":\"4352414b\",\"attributes\":\"" +
                                     EncodeSessionValues({{kDlcFeaturesProperty, kStreetRacing},
                                                          {kDlcResourcesProperty, kFreeForAllResources}}) +
@@ -655,6 +688,69 @@ void TestDlcCompatibility() {
   ExpectNothingLeft();
 }
 #endif
+
+void TestContentCompatibility() {
+  using on::kContentFourPlay;
+  using on::kContentFreeForAll;
+  using on::kContentGettingBusy;
+  using on::kContentKeysToTheCity;
+  constexpr int kFfa = kContentFreeForAll | kContentKeysToTheCity;
+  struct Case {
+    uint32_t mine;
+    int host;
+    const char* refusal;
+  };
+  const Case cases[] = {
+      {0, 0, ""},
+      {kFfa, kFfa, ""},
+      {kFfa | kContentFourPlay, kFfa | kContentFourPlay, ""},
+      {0, kFfa, "content_missing"},
+      {kContentFourPlay, kFfa, "content_missing"},
+      {kFfa, 0, "content_mismatch"},
+      {kFfa | kContentFourPlay, kFfa, "content_mismatch"},
+      {kFfa, kFfa | kContentGettingBusy, "getting_busy_mismatch"},
+      {kFfa | kContentGettingBusy, kFfa, "getting_busy_mismatch"},
+      {0, -1, "content_unknown"},
+      {kFfa, -1, "content_unknown"},
+      {on::kContentUnverified, 0, "content_unverified"},
+      {kFfa | on::kContentUnverified, kFfa, "content_unverified"},
+  };
+#ifdef dlc_covers
+  SetLocalDlc(0, 0);
+#endif
+  int round = 120;
+  for (const std::string language : {"en-US", "pt-BR", "ja-JP", "ko-KR"}) {
+    SetActiveLanguage(language);
+    for (const Case& c : cases) {
+      g_service->SetContent(c.mine);
+      ClearNotices();
+      SearchContent(++round, kPeers[0], c.host);
+      const int joins = g_service->Count("pm.join");
+      const uint32_t session = NewJoin(round);
+      Open(session);
+      if (std::string_view(c.refusal).empty()) {
+        g_service->Reply("pm.join", "\"session\":\"" + SessionId(round) + "\"," + Access(round, 2, kPeers[0]));
+        EXPECT(Await(session) == 0);
+        EXPECT(LastNotice().empty());
+      } else {
+        EXPECT(Await(session) != 0);
+        EXPECT(g_service->Count("pm.join") == joins);
+        EXPECT(!LiveSessionOpen());
+        const std::string expected = RefusalNotice(c.refusal, language, CurrentNoticeFont());
+        EXPECT(!expected.empty());
+        EXPECT(LastNotice() == expected);
+        if (language == "en-US") EXPECT(LastNotice() == RefusalText(c.refusal, "en-US"));
+        if (language == "pt-BR") EXPECT(LastNotice() == RefusalText(c.refusal, "pt-BR"));
+      }
+      Delete(session);
+      EXPECT(Await(session) == 0);
+      ExpectNothingLeft();
+    }
+  }
+  SetActiveLanguage("en-US");
+  g_service->SetContent(0);
+  ClearNotices();
+}
 
 class HostApp final : public rex::app::App {
  public:
@@ -688,6 +784,113 @@ void SetUpWorld(rex::kernel::TitleRuntime& runtime) {
 #endif
 }
 
+std::string FriendRow(const std::string& code, bool compatible) {
+  return "{\"player\":\"" + code + "\",\"name\":\"Zed\",\"online\":true,\"state\":\"online\",\"platform\":\"Windows\"," +
+         "\"version\":\"0.2.2\",\"guest\":\"base\",\"compatible\":" + (compatible ? "true" : "false") + ",\"game_open\":true}";
+}
+
+// The game's own Invite Friend call, through the production hook: one friend, one overlapped, answered by the service.
+uint32_t SendInvite(const std::string& friend_code) {
+  const uint32_t xuids = g.Allocate(16);
+  const uint32_t overlapped = g.Allocate(32);
+  StoreBE64(g.At(xuids), 0, VirtualXuid(friend_code));
+  PPCContext ctx = Registers(kOnlineUser, 1);
+  ctx.r5.u64 = xuids;
+  ctx.r6.u64 = 0;
+  ctx.r7.u64 = overlapped;
+  invite_send(ctx, g.base);
+  return overlapped;
+}
+
+bool WaitForRequest(const char* op, int count) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (g_service->Count(op) < count && std::chrono::steady_clock::now() < until) {
+    g_service->Tick(0.001);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return g_service->Count(op) >= count;
+}
+
+uint32_t AwaitOverlapped(uint32_t overlapped) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (g.Load(overlapped) == kIoPending && std::chrono::steady_clock::now() < until) {
+    g_service->Tick(0.001);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return g.Load(overlapped);
+}
+
+size_t NoticeCount() {
+  std::lock_guard<std::mutex> lock(g_notice_mutex);
+  return g_notices.size();
+}
+
+void TestRefusedInviteIsPresentedAtOnceAndTheSessionStaysUsable() {
+  constexpr const char* kFriend = "BBBB-2222";
+  SetActiveLanguage("en-US");
+  g_service->service->CreateParty();
+  g_service->Reply("party.create", "\"match\":\"" + MatchId(80) + "\",\"diag\":\"" + kDiag + "\",\"slot\":1,\"join_token\":\"" +
+                                       kJoinToken + "\",\"generation\":0,\"party\":{\"match\":\"" + MatchId(80) +
+                                       "\",\"diag\":\"" + kDiag + "\",\"host\":\"" + g_service->me +
+                                       "\",\"generation\":1,\"session\":\"\",\"members\":[" + Member(1, g_service->me) +
+                                       "],\"invited\":[]}");
+  g_service->Reply("friends.list", "\"friends\":[" + FriendRow(kFriend, true) + "]");
+  EXPECT(g_service->service->CanInvite());
+
+  ClearNotices();
+  const uint32_t refused = SendInvite(kFriend);
+  EXPECT(WaitForRequest("invite.send", 1));
+  g_service->Reply("invite.send", {}, "content_missing");
+  const std::string expected = RefusalNotice("content_missing", "en-US", CurrentNoticeFont());
+  EXPECT(!expected.empty() && LastNotice() == expected);
+  EXPECT(AwaitOverlapped(refused) == 1627);
+  EXPECT(g.Load(refused + 24) == 0);
+  EXPECT(NoticeCount() == 1);
+
+  ClearNotices();
+  const int refusals = g_service->Count("invite.send");
+  const uint32_t again = SendInvite(kFriend);
+  EXPECT(WaitForRequest("invite.send", refusals + 1));
+  g_service->Reply("invite.send", {}, "content_missing");
+  EXPECT(AwaitOverlapped(again) == 1627 && g.Load(again + 24) == 0);
+  EXPECT(NoticeCount() == 1);
+
+  ClearNotices();
+  const int before_transient = g_service->Count("invite.send");
+  const uint32_t busy = SendInvite(kFriend);
+  EXPECT(WaitForRequest("invite.send", before_transient + 1));
+  g_service->Reply("invite.send", {}, "busy");
+  for (int i = 0; i < 40; ++i) {
+    g_service->Tick(0.001);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT(g.Load(busy) == kIoPending);
+  EXPECT(AwaitOverlapped(busy) == 1627 && g.Load(busy + 24) == 1627);
+  EXPECT(NoticeCount() == 1);
+
+  ClearNotices();
+  g_service->Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendRow(kFriend, false) + "}");
+  const int sent = g_service->Count("invite.send");
+  const uint32_t mismatched = SendInvite(kFriend);
+  EXPECT(AwaitOverlapped(mismatched) == 1627);
+  EXPECT(g_service->Count("invite.send") == sent);
+  EXPECT(LastNotice() == RefusalNotice("version_mismatch", "en-US", CurrentNoticeFont()));
+  EXPECT(NoticeCount() == 1);
+
+  ClearNotices();
+  g_service->Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendRow(kFriend, true) + "}");
+  EXPECT(g_service->service->party().has_value() && g_service->service->CanInvite());
+  const uint32_t accepted = SendInvite(kFriend);
+  EXPECT(WaitForRequest("invite.send", sent + 1));
+  g_service->Reply("invite.send", "\"invite\":\"i80\"");
+  EXPECT(AwaitOverlapped(accepted) == 0);
+  EXPECT(NoticeCount() == 0);
+
+  g_service->service->LeaveParty();
+  g_service->Tick(0.1);
+  ClearNotices();
+}
+
 void RunScenarios() {
   g_service = std::make_unique<Service>();
   g_service->SignIn();
@@ -703,6 +906,8 @@ void RunScenarios() {
 #ifdef dlc_covers
   TestDlcCompatibility();
 #endif
+  TestContentCompatibility();
+  TestRefusedInviteIsPresentedAtOnceAndTheSessionStaysUsable();
   StopOnlineNetwork();
 }
 
@@ -733,12 +938,16 @@ netplay::OnlineGameSocket& GameSocket() {
   static netplay::OnlineGameSocket socket;
   return socket;
 }
+void ShowNotice(const std::string& text) {
+  std::lock_guard<std::mutex> lock(g_notice_mutex);
+  g_notices.push_back(text);
+}
 void WriteOnlineLog(LogBudget&, std::string_view prefix, std::string_view text, OnlineLogKind) {
   g.log.push_back(std::string(prefix) + " " + std::string(text));
 }
 const GuestImage& SelectedGuest() {
   static const hooks::GuestCalls calls{nullptr,           nullptr,     SessionOptionsStandIn,
-                                       OptionValueStandIn, kDlcFeatures, kDlcCovers};
+                                       OptionValueStandIn, kDlcFeatures, kDlcCovers, nullptr, 0};
   static const GuestImage image{content::GuestBuild::kBase, "test", nullptr, &calls};
   return image;
 }
@@ -781,6 +990,7 @@ CRACKDOWN_TEST_HOOK(sock_close, SockClose)
 CRACKDOWN_TEST_HOOK(sock_ioctl, SockIoctl)
 CRACKDOWN_TEST_HOOK(sock_bind, SockBind)
 CRACKDOWN_TEST_HOOK(sock_connect, SockConnect)
+CRACKDOWN_TEST_HOOK(invite_send, LiveInviteSend)
 
 REX_EXTERN(sock_last_error) {
   crackdown::hooks::SockLastError(ctx, base, sock_last_error_original);

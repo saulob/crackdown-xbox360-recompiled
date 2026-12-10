@@ -1,0 +1,22 @@
+Adapted from patches/sdk/0006-codegen-fused-vmaddfp-vnmsubfp-and-double-precision-vmsum.patch in Unowa001/crackdown-recomp.
+Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
+
+diff --git a/src/codegen/config.h b/src/codegen/config.h
+index b29ef4c..85f2956 100644
+--- a/src/codegen/config.h
++++ b/src/codegen/config.h
+@@ -99,10 +99,10 @@ enum class VectorMath : u8 {
+  * scalar estimates.
+  */
+ struct VectorMathConfig {
+-  VectorMath vmaddfp = VectorMath::kFast; /**< vmaddfp, vmaddfp128 and vmaddcfp128. */
+-  VectorMath vnmsubfp = VectorMath::kFast;
+-  VectorMath vmsum3fp128 = VectorMath::kFast;
+-  VectorMath vmsum4fp128 = VectorMath::kFast;
++  VectorMath vmaddfp = VectorMath::kExact; /**< vmaddfp, vmaddfp128 and vmaddcfp128. */
++  VectorMath vnmsubfp = VectorMath::kExact;
++  VectorMath vmsum3fp128 = VectorMath::kExact;
++  VectorMath vmsum4fp128 = VectorMath::kExact;
+   VectorMath vrefp = VectorMath::kFast;
+   VectorMath vrsqrtefp = VectorMath::kExact;
+   VectorMath vexptefp = VectorMath::kFast;

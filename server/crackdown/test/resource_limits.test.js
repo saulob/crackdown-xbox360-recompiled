@@ -25,11 +25,11 @@ test('the dashboard lists of live sessions and signed-in players are bounded', (
 test('a live session row for the dashboard carries names but no account, friend code, token or address', () => {
   const env = makeHub();
   const host = greeted(env, 1, { content: 15 });
-  host.call('pm.host', { slots: 2, privacy: 'friends', mode: 'getting_busy', requires: 4 });
+  host.call('pm.host', { slots: 2, privacy: 'friends', mode: 'getting_busy', requires: 15 });
   const [row] = env.hub.metricsSummary().live_sessions;
   assert.deepEqual(Object.keys(row).sort(), ['age_ms', 'build', 'capacity', 'guest', 'guest_name', 'host_name', 'id', 'mode',
     'platforms', 'players', 'privacy', 'relayed', 'requires', 'states', 'transport']);
-  assert.deepEqual([row.mode, row.privacy, row.requires, row.players, row.capacity], ['getting_busy', 'friends', 4, 1, 2]);
+  assert.deepEqual([row.mode, row.privacy, row.requires, row.players, row.capacity], ['getting_busy', 'friends', 15, 1, 2]);
   const text = JSON.stringify(row);
   assert.ok(!text.includes(host.who.player) && !text.includes(host.who.token));
   assert.doesNotMatch(text, /[A-Z0-9]{4}-[A-Z0-9]{4}|\d+\.\d+\.\d+\.\d+/);

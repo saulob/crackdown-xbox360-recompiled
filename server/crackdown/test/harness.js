@@ -100,8 +100,10 @@ export class Client extends Wire {
     return response;
   }
 
+  // The game always states the content its session runs with: the host's own.
   call(op, body = {}) {
-    return this.raw(JSON.stringify({ op, seq: ++this.seq, ...body }));
+    const stated = op === 'pm.host' && body.requires === undefined ? { requires: this.fields.content & 0xf } : {};
+    return this.raw(JSON.stringify({ op, seq: ++this.seq, ...stated, ...body }));
   }
 
   // A client is a running game unless it was made with `game: false`, which is a launcher that only has the player online.

@@ -606,7 +606,8 @@ const CORE = String.raw`(function () {
     lobby_list_limited: 'Lobby reads refused'
   };
   var REJECTS = { lobby_protocol: 'Sign-in refused: different lobby protocol', other_game: 'Sign-in refused: another game',
-    online_protocol: 'Join refused: different game build or network version', content_missing: 'Join refused: required downloadable content missing' };
+    online_protocol: 'Join refused: different game build or network version', content_missing: 'Join refused: required downloadable content missing',
+    content_mismatch: 'Join refused: the session lacks content the player has', getting_busy_mismatch: 'Join refused: Getting Busy differs' };
   var GUESTS = { base: 'Base game', tu6: 'Title Update 6', Other: 'Other' };
   var PRIVACY = { public: 'Public', friends: 'Friends only', 'private': 'Invite only' };
   var CONTENT = [[1, 'Free-For-All'], [2, 'Four-Play'], [4, 'Getting Busy'], [8, 'Keys to the City']];

@@ -54,7 +54,7 @@ test('session settings survive the directory hibernating, and a dropped guest re
   env.rooms.hub = woke;
   for (const c of [host, guest]) c.hub = woke;
   const [row] = guest.call('lobby.sessions').sessions;
-  assert.deepEqual([row.session, row.privacy, row.mode, row.requires, row.missing], [session, 'public', 'free_for_all', 1, 1]);
+  assert.deepEqual([row.session, row.privacy, row.mode, row.requires, row.content], [session, 'public', 'free_for_all', 1, 'content_missing']);
   assert.equal(guest.call('pm.join', { session }).code, 'content_missing');
   const owner = env.connect(guest.who, { content: 1 });
   guest.drop();
@@ -103,7 +103,7 @@ test('the development service enforces two players over real WebSockets', async 
     };
     const host = await open(61);
     assert.equal(host.hello.capabilities.max_party, 2);
-    const session = (await host.call('pm.host', { privacy: 'public', mode: 'campaign' })).session;
+    const session = (await host.call('pm.host', { privacy: 'public', mode: 'campaign', requires: 15 })).session;
     const first = await open(62);
     assert.equal((await first.call('pm.join', { session })).code, 'ok');
     const second = await open(63);

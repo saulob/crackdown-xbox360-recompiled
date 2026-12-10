@@ -621,9 +621,14 @@ void TestAbsorbedKernelBehaviorIsInSdkSource() {
   const std::string memory = ReadSdkSource(sdk, "src/kernel/memory.cpp");
   const size_t protect = memory.find("bool PhysicalHeap::Protect(");
   CHECK(protect != std::string::npos);
-  const size_t checks = memory.find("parent_heap_->CheckProtectRangeLocked(", protect);
+  // Since v0.14 (971e765) the callbacks run before the heap locks are taken; the range is still checked before
+  // either heap changes.
   const size_t invalidate = memory.find("TriggerCallbacksLocked(address, size, true, true, false);", protect);
-  CHECK(checks != std::string::npos && checks < invalidate);
+  const size_t heap_lock = memory.find("std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);", protect);
+  const size_t checks = memory.find("parent_heap_->CheckProtectRangeLocked(", protect);
+  const size_t change = memory.find("parent_heap_->ProtectLocked(", protect);
+  CHECK(invalidate != std::string::npos && invalidate < heap_lock);
+  CHECK(checks != std::string::npos && checks < change);
 
   const std::string ob = ReadSdkSource(sdk, "src/kernel/xboxkrnl/xboxkrnl_ob.cpp");
   CHECK(ob.find("REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)") !=
@@ -685,9 +690,21 @@ void TestWsaWaitAllIsNotTheKernelWaitType() {
   CHECK(ChangedLinesContain(patch, "-        handles, wait_all, 6, 1, alertable"));
 }
 
+// 0185: a file reached through a link is checked against the parent of its own node.
+void TestOpenChecksTheNodesOwnParent() {
+  const std::string patch = ReadPatch("0185-");
+  CHECK(ChangedLinesContain(patch, "+    Node* owner = parent ? node->GetParent() : nullptr;"));
+  CHECK(ChangedLinesContain(patch, "+    if (owner && owner->HasChildVanished(*node)) {"));
+  CHECK(ChangedLinesContain(patch, "+      owner->RemoveChild(*node);"));
+  CHECK(ChangedLinesContain(patch, "-    if (parent && parent->HasChildVanished(*node)) {"));
+  CHECK(ChangedLinesContain(patch, "-      parent->RemoveChild(*node);"));
+  CHECK(patch.find("src/filesystem/file_system.cpp") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestOpenChecksTheNodesOwnParent();
   TestWsaWaitAllIsNotTheKernelWaitType();
   TestNativeUiHdTelemetryIsBoundedAndShared();
   TestOverlayFontIsVectorAtFramebufferDensity();

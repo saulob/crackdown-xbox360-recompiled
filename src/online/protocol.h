@@ -15,7 +15,7 @@ inline constexpr char kGameId[] = "crackdown-recompiled-pc";
 inline constexpr char kGuestBase[] = "base";
 inline constexpr char kGuestTu6[] = "tu6";
 // Raised whenever a change stops this build from playing with the previous one.
-inline constexpr int kOnlineBuild = 1;
+inline constexpr int kOnlineBuild = 2;
 
 // Installed downloadable content, as hello `content` and a session's `requires` carry it.
 inline constexpr uint32_t kContentFreeForAll = 0x1;
@@ -101,6 +101,7 @@ struct PlayerMatchAd {
   std::string privacy;
   std::string mode;
   uint32_t required = 0;
+  bool content_stated = false;  // the advertisement says what content the session runs with
 };
 
 // A joinable session in the launcher's Lobby: never a friend code, address or match id.
@@ -114,7 +115,7 @@ struct LobbySession {
   std::string guest;
   int build = 0;
   uint32_t required = 0;
-  uint32_t missing = 0;  // required content this player lacks
+  std::string content;  // why this player's content cannot join the session (a reason code), empty when it can
   bool joinable = false;
   bool friend_host = false;
   int64_t age_ms = 0;
@@ -145,6 +146,8 @@ struct AcceptedInvite {
   // without the data, and its search-by-ID join then never starts.
   std::string qos;
   std::string attributes;
+  uint32_t required = 0;
+  bool content_stated = false;
 };
 
 // The accepted invite's session as the game's search-by-ID and QoS probe see it.

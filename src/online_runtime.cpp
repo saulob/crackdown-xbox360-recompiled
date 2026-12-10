@@ -22,7 +22,10 @@
 #include "online/identity.h"
 #include "online/instance.h"
 #include "online/local_addresses.h"
+#include "launcher_l10n.h"
+#include "notice_overlay.h"
 #include "online_log.h"
+#include "online_refusal_text.h"
 #include "online_setting.h"
 #include "player_match.h"
 #include "service_endpoints.h"
@@ -123,6 +126,8 @@ online::ServiceConfig MakeConfig() {
     WriteOnlineLog(budget, "[ONLINE]", line, OnlineLogKind::kDetail);
   };
   config.invite_accepted = DeliverAcceptedInvite;
+  config.refused = [](const std::string& code) { ShowOnlineRefusal(code); };
+  config.invite_refused = [](const std::string& player, const std::string& code) { ShowInviteRefusal(player, code); };
   return config;
 }
 
@@ -145,7 +150,7 @@ void ConfigureOnline(const std::filesystem::path& user_dir, const std::string& g
   if (g_configured) return;
   g_user_dir = user_dir;
   g_guest = guest;
-  g_content = content & online::kContentMask;
+  g_content = content & (online::kContentMask | online::kContentUnverified);
   g_configured = true;
 }
 
@@ -155,11 +160,11 @@ void RefreshOnlineContent(const std::string& guest, uint32_t content) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_configured) return;
     g_guest = guest;
-    g_content = content & online::kContentMask;
+    g_content = content & (online::kContentMask | online::kContentUnverified);
     service = g_service.get();
   }
   // Unlocked: the service may call back into Online() as it releases its own lock.
-  if (service) service->SetCompatibility(guest, content & online::kContentMask);
+  if (service) service->SetCompatibility(guest, content & (online::kContentMask | online::kContentUnverified));
 }
 
 online::OnlineService& Online() {

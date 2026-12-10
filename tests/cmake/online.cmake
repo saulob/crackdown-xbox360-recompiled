@@ -53,6 +53,10 @@ crackdown_add_test(online_player_match_tests SOURCES online_player_match_tests.c
     ../src/player_match_net.cpp ../src/launcher_l10n.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
 target_link_libraries(online_player_match_tests PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
 
+crackdown_add_test(online_content_match_tests SOURCES online_content_match_tests.cpp ../src/online_refusal_text.cpp
+    ../src/launcher_l10n.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
+target_link_libraries(online_content_match_tests PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
+
 crackdown_add_test(online_log_tests SOURCES online_log_tests.cpp ../src/online_log.cpp)
 crackdown_add_test(online_title_storage_tests SOURCES online_title_storage_tests.cpp ../src/title_storage.cpp SDK_HEADERS)
 

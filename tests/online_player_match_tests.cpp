@@ -298,7 +298,7 @@ void TestContentMask() {
   using content::DlcPack;
   using content::GuestBuild;
   CHECK(OnlineContentMask({}, GuestBuild::kBase, true) == 0);
-  CHECK(OnlineContentMask({Pack(DlcPack::kFourPlay, false)}, GuestBuild::kBase, true) == 0);
+  CHECK(OnlineContentMask({Pack(DlcPack::kFourPlay, false)}, GuestBuild::kBase, true) == online::kContentUnverified);
   CHECK(OnlineContentMask({Pack(DlcPack::kFourPlay, true)}, GuestBuild::kBase, true) == online::kContentFourPlay);
   const uint32_t ffa = online::kContentFreeForAll | online::kContentKeysToTheCity;
   const DlcInfo free_for_all = Pack(DlcPack::kFreeForAll, true, content::kGettingBusyCapability);

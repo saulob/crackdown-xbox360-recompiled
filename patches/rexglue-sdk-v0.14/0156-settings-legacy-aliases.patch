@@ -1,0 +1,39 @@
+Keeps the v0.10 flat setting names that crackdown.toml, the launcher and the command line still carry working
+on the v0.12 setting keys: the settings the series adds or changes (kept at their original names and defaults) and
+the upstream settings the title configures by their old names.
+
+diff --git a/src/base/settings/aliases.cpp b/src/base/settings/aliases.cpp
+index 9d02e80..0362184 100644
+--- a/src/base/settings/aliases.cpp
++++ b/src/base/settings/aliases.cpp
+@@ -245,6 +245,30 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
+     {"cache_root", ""},
+     {"metadata_root", ""},
+     {"video_driver", ""},
++    {"clear_memory_page_state", "gpu.xenos.clear_memory_page_state"},
++    {"execute_unclipped_draw_vs_on_cpu", "gpu.xenos.execute_unclipped_draw_vs_on_cpu"},
++    {"primitive_processor_cache_min_indices", "gpu.xenos.primitive_processor_cache_min_indices"},
++    {"gpu_draw_state_memo", "gpu.xenos.gpu_draw_state_memo"},
++    {"gpu_skip_unchanged_constant_writes", "gpu.xenos.gpu_skip_unchanged_constant_writes"},
++    {"gpu_stream_dynamic_pages", "gpu.xenos.gpu_stream_dynamic_pages"},
++    {"gpu_stream_skip_unchanged", "gpu.xenos.gpu_stream_skip_unchanged"},
++    {"gpu_invalidation_expand_pages", "gpu.xenos.gpu_invalidation_expand_pages"},
++    {"resolve_copy_into_textures", "gpu.xenos.resolve_copy_into_textures"},
++    {"resolve_defer_writeback", "gpu.xenos.resolve_defer_writeback"},
++    {"internal_render_scale", "gpu.xenos.internal_render_scale"},
++    {"readback_resolve_max_bytes", "gpu.xenos.readback_resolve_max_bytes"},
++    {"mnk_mouse_stick", "hid.mnk_mouse_stick"},
++    {"mnk_mouse_deadzone", "hid.mnk_mouse_deadzone"},
++    {"mnk_mouse_scale", "hid.mnk_mouse_scale"},
++    {"xex_patch", "runtime.xex_patch"},
++    {"audio_sdl_device_sample_frames", "apu.sdl3.audio_sdl_device_sample_frames"},
++    {"native_2x_msaa", "gpu.xenos.native_2x_msaa"},
++    {"present_letterbox", "gpu.xenos.present_letterbox"},
++    {"apu_max_queued_frames", "apu.max_queued_frames"},
++    {"d3d12_adapter", "gpu.d3d12.adapter"},
++    {"vulkan_device", "gpu.vulkan.device"},
++    {"render_target_path_d3d12", "gpu.d3d12.render_target_path"},
++    {"render_target_path_vulkan", "gpu.vulkan.render_target_path"},
+ };
+ 
+ }  // namespace

@@ -41,16 +41,25 @@ struct InviteRoutes {
   std::function<std::string(const std::string& player)> reason;
 };
 
+// How the title's overlapped is completed. The title's queue reads only `extended`: non-zero puts the invitation back in
+// the queue (Base) or pauses the queue (TU6); zero finishes the entry. `result` always says what happened.
+struct InviteAnswer {
+  uint32_t result = 0;
+  uint32_t extended = 0;
+};
+
 // One XInviteSend: waits for the hosted session, sends, and succeeds only once the service accepted every invitation.
 class InviteDispatch {
  public:
-  // The Base title resends a failed invitation on its next frame, so a failure is not reported sooner than this.
+  // The Base title resends an invitation completed with an error on its next frame, so a transient failure is not
+  // reported sooner than this. A permanent refusal is completed at once, without an error the title would retry.
   static constexpr std::chrono::seconds kFailureDelay{5};
 
   // An empty player is a recipient that is not a friend on the service.
   InviteDispatch(std::vector<std::string> players, InviteRoutes routes, std::chrono::steady_clock::time_point now);
   bool Ready(std::chrono::steady_clock::time_point now);
   uint32_t Result() const;
+  InviteAnswer Answer() const;
   // The code for the first recipient that was not invited; empty when none failed.
   std::string FailureReason() const;
 
@@ -58,6 +67,8 @@ class InviteDispatch {
   std::vector<std::string> players_;
   InviteRoutes routes_;
   std::chrono::steady_clock::time_point started_;
+  bool Permanent() const;
+
   bool sent_ = false;
   bool failed_ = false;
 };
@@ -66,11 +77,14 @@ class InviteDispatch {
 inline constexpr uint32_t kLiveFriendBytes = 196;
 inline constexpr uint32_t kLiveFriendsPerPage = 100;
 inline constexpr uint32_t kLiveFriendOnline = 1;
+inline constexpr uint32_t kLiveFriendPresenceChars = 64;
 
 struct LiveFriend {
   uint64_t xuid = 0;
   std::string name;
   bool online = false;
+  // Why the friend cannot be invited, written as the record's presence text; empty when they can.
+  std::string status = {};
 };
 
 // What the title hears when its friend list changes. The title reads the list again on any of these and otherwise only

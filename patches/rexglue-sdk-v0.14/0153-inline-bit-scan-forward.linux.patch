@@ -1,0 +1,34 @@
+Defines rex::bit_scan_forward inline in math.h on Linux, matching 0097 on Windows (Marvel b4b8a01c).
+
+diff --git a/include/rex/bit.h b/include/rex/bit.h
+index c1f0cfc..2006267 100644
+--- a/include/rex/bit.h
++++ b/include/rex/bit.h
+@@ -203,11 +203,8 @@ inline u8 tzcnt(i64 v) {
+  * @return False when v is 0, leaving out_first_set_index invalid.
+  */
+ inline bool bit_scan_forward(u32 v, u32* out_first_set_index) {
+-  if (v == 0) {
+-    return false;
+-  }
+-  *out_first_set_index = static_cast<u32>(std::countr_zero(v));
+-  return true;
++  *out_first_set_index = v ? static_cast<u32>(std::countr_zero(v)) : UINT32_MAX;
++  return v != 0;
+ }
+ 
+ /**
+@@ -217,11 +214,8 @@ inline bool bit_scan_forward(u32 v, u32* out_first_set_index) {
+  * @return False when v is 0, leaving out_first_set_index invalid.
+  */
+ inline bool bit_scan_forward(u64 v, u32* out_first_set_index) {
+-  if (v == 0) {
+-    return false;
+-  }
+-  *out_first_set_index = static_cast<u32>(std::countr_zero(v));
+-  return true;
++  *out_first_set_index = v ? static_cast<u32>(std::countr_zero(v)) : UINT32_MAX;
++  return v != 0;
+ }
+ 
+ /**

@@ -1,0 +1,105 @@
+diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+index aa0d6c2..a2275e4 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.cpp
++++ b/src/apu/sdl3/sdl3_audio_driver.cpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <format>
++#include <string>
+ 
+ #include <SDL3/SDL.h>
+ 
+@@ -12,6 +13,7 @@
+ #include <rex/driver.h>
+ #include <rex/driver_context.h>
+ #include <rex/driver_registration.h>
++#include <rex/settings_registry.h>
+ 
+ namespace rex::apu::sdl3 {
+ 
+@@ -35,7 +37,10 @@ std::string_view SDL3AudioDriver::GetName() const {
+ }
+ 
+ Result<void> SDL3AudioDriver::Initialize(IDriverContext& context) {
+-  context_ = &context;
++  auto& registry = context.GetSettingsRegistry();
++  if (auto registered = registry.Register(settings_); !registered) {
++    return registered;
++  }
+   Result<void> result = Ok();
+   const Result<void> ran = context.RunOnUIThread([&result] {
+     SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
+@@ -44,9 +49,11 @@ Result<void> SDL3AudioDriver::Initialize(IDriverContext& context) {
+                    std::format("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError()));
+     }
+   });
+-  if (!ran) {
+-    return ran;
++  if (!ran || !result) {
++    registry.Unregister(settings_);
++    return !ran ? ran : result;
+   }
++  context_ = &context;
+   return result;
+ }
+ 
+@@ -57,12 +64,16 @@ void SDL3AudioDriver::Shutdown() {
+         !quit) {
+       REXAPU_WARN("SDL audio was not stopped, {}", quit.error().message);
+     }
++    context_->GetSettingsRegistry().Unregister(settings_);
+     context_ = nullptr;
+   }
+ }
+ 
+ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+   CloseDevice();
++  if (const u32 frames = settings_.audio_sdl_device_sample_frames.Get()) {
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(frames).c_str());
++  }
+   fill_ = std::move(fill);
+   SDL_AudioSpec spec = {};
+   spec.freq = static_cast<int>(kAudioSampleRate);
+@@ -88,6 +99,14 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+                       std::format("SDL_OpenAudioDeviceStream() stereo failed: {}", SDL_GetError()));
+     }
+   }
++  const auto device_id = SDL_GetAudioStreamDevice(stream_);
++  int device_frames = 0;
++  if (SDL_GetAudioDeviceFormat(device_id, &device, &device_frames)) {
++    const char* name = SDL_GetAudioDeviceName(device_id);
++    REXAPU_INFO("Audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}, period {} frames; submitting {} ch",
++                name ? name : "?", device.channels, device.freq, static_cast<u32>(device.format),
++                device_frames, channels_);
++  }
+   if (!SDL_ResumeAudioStreamDevice(stream_)) {
+     const std::string why = SDL_GetError();
+     CloseDevice();
+diff --git a/src/apu/sdl3/sdl3_audio_driver.h b/src/apu/sdl3/sdl3_audio_driver.h
+index c81a1bf..8eb76a0 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.h
++++ b/src/apu/sdl3/sdl3_audio_driver.h
+@@ -18,6 +18,7 @@
+ #include <rex/driver_context.h>
+ #include <rex/driver_registration.h>
+ #include <rex/driver_module.h>
++#include <rex/setting.h>
+ 
+ struct SDL_AudioStream;
+ 
+@@ -38,6 +39,14 @@ class SDL3AudioDriver final : public IAudioDriver {
+   void Pull(SDL_AudioStream* stream, int additional_amount);
+ 
+  private:
++  struct Settings : SettingOwner {
++    Settings() : SettingOwner("apu.sdl3") {}
++    REX_SETTING(u32, audio_sdl_device_sample_frames, 0,
++                "Sample frames per device buffer, 0 for the system default",
++                Range{0, 8192}, kRequiresRestart);
++  };
++
++  Settings settings_;
+   IDriverContext* context_ = nullptr;
+   SDL_AudioStream* stream_ = nullptr;
+   u32 channels_ = 0;

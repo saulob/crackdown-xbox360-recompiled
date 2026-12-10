@@ -34,8 +34,23 @@ Read from the Base (TU0) and Title Update 6 code and XUI scenes.
 ### Compatibility
 
 The service keeps Base and TU6 apart: it compares the game id (`crackdown-recompiled-pc`), the protocol (1), the pool
-(`base` or `tu6`) and the online build (`kOnlineBuild`, 1). It can also refuse a session that lists required content,
-but the client lists none (`requires` is 0): the DLC rule is the game's own and is decided on the PC.
+(`base` or `tu6`) and the online build (`kOnlineBuild`, 2; a client of another build never meets this one). The
+operating system, graphics API, resolution, language and presentation settings are not compared.
+
+Content is compared by exact equality. The host publishes the content of its own machine as the session's `requires`
+(the Worker accepts it only when it equals the content the host announced in `hello`), and a joiner is refused unless
+its own content is the same. A side that lacks content or has extra content is refused in both directions, because
+the game does not exchange licenses and a pack that one PC has and the other lacks changes what each PC simulates.
+The refusal is named: `content_missing` (the session needs content you lack), `content_mismatch` (you have content the
+session does not), `getting_busy_mismatch`, `content_unknown` (a session that states no content is never joinable) and
+`content_unverified` (a pack folder on this PC could not be verified, so neither hosting nor joining is allowed until it
+is fixed). The same codes apply to searches, public lobbies, invitations and an invitation accepted later. A player
+whose content differs stays visible in the friend list and the lobby, marked with the reason, and cannot be invited
+or joined. Different content never changes the player's saved settings.
+
+The notice is shown in game through the existing notice overlay, in the game language (13 languages). The overlay font
+draws Latin-1, and Japanese when MS Gothic is installed; a text it cannot draw (Czech, Polish, Hungarian, Korean,
+Traditional Chinese, and Japanese without that font) is shown in English.
 
 Title Update 6 tracks two masks for each player: the DLC features in use (for example a pack's agent, or Street Racing)
 and the capabilities of the installed packs (Four-Play 1, Free-For-All 3). Its rule is that each side has the
@@ -45,8 +60,11 @@ running game, so the port runs the game's own function (`82409930`) on every joi
 anything reaches the service.
 
 - **Getting Busy** is a license, not a resource: it does not change the capabilities, and the game offers a feature
-  when either player has it. A different setting on each side is not refused.
-- **Base** has no such rule and publishes neither mask, so nothing is refused there.
+  when either player has it. The licenses are never exchanged, so each PC enables features 5, 8, 9 and 10 from its
+  own license and the two simulations can diverge. A different setting on each side is therefore refused
+  (`getting_busy_mismatch`) on TU6 until a deterministic negotiation is proven; Base has no Getting Busy code, so the
+  setting is not part of its content.
+- **Base** has no DLC rule of its own, so the content comparison above is the only check there.
 
 ## How it works
 
@@ -70,8 +88,14 @@ anything reaches the service.
   The title reads the list once and again only on an `XN_FRIENDS_*` notification or a timer, so the port broadcasts
   `XN_FRIENDS_PRESENCE_CHANGED`, `FRIEND_ADDED` or `FRIEND_REMOVED` (`FriendListWatch`) when the list it last read
   differs from the service's. A friend on another build stays online in every list and is flagged
-  "Game versions do not match"; an invite the service refuses shows its reason on screen (and in the log as
-  `invite send result=1627 reason=...`) instead of only the title's generic failure.
+  "Game versions do not match"; an invite to a friend on another game version or still in the launcher is refused here without a request, and an invite
+  the service refuses (content, Getting Busy, version) shows its reason on screen for five seconds the moment it is known, and
+  in the log as `invite send result=1627 reason=...`. Base puts an invitation whose overlapped ends with a non-zero extended
+  error back in its queue and resends it (TU6 drops it and pauses); only the extended error decides this. A permanent refusal
+  (version, content, Getting Busy, not in game, not a friend) therefore completes at once with the failure in the result and a
+  zero extended error, so neither title resends it; a transient failure keeps the extended error and the five-second delay,
+  and its notice shows once per friend and reason. The friend records also carry the reason as presence text, in English; the
+  title copies the records whole and no guest code was found that displays that text.
 - **Sessions:** XSessionCreate, Delete, Leave, Start, End, SearchEx and SearchByID are answered by the online service
   through `src/player_match*.cpp`. The service fills real session info, search results and the accepted invite. A
   call the service refuses fails as the game expects; nothing reports a success that did not happen. Only a session the
@@ -174,7 +198,11 @@ read`, `invite delivered`, `invite info`, `search by id`, `qos lookup ... with_h
 `join session=`, `secure link requested`/`up`, `connect handle=` (guest) and `accepted handle=` (host). The Guide logs
 when it takes and releases the controller. In co-op, `co-op lockstep started|running|stalled|resumed|ended` lines give
 the frame number and the traffic of the open game sockets (progress every 10 s at first, then every minute; one line when
-the frame stops for 2 s), and `game network error type=2` marks the game's timeout. A party member shows "Connected" only once the game's own traffic from that
+the frame stops for 2 s), and `game network error type=2` marks the game's timeout. `type=8` is the game's sync check:
+the two players' world checksums differ for the same frame, and the game ends the session with its "connection lost"
+message; `type=3` then repeats every frame until the session is torn down. The first `type=8` of a run is followed by
+`sync checksum` lines (the sum, then each object class and object with the exact bits of its value); comparing them
+between the two players' logs names the classes that diverged. A party member shows "Connected" only once the game's own traffic from that
 player arrives; before that it reads "Connecting", with the transport and ping. Before writing, public IPv4 addresses and friend codes become tags that
 only match within one run (`src/online_log.cpp`). Session and connection state changes also go to the diagnostic
 history that crash reports include (category `online`). The token is never logged.

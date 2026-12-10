@@ -196,7 +196,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             target_sources(${_target} PRIVATE ../src/online_live_hooks.cpp ../src/online_net_hooks.cpp
                 ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
                 ../src/player_match_net.cpp ../src/online_log.cpp ../src/setting_access.cpp
-                ${CRACKDOWN_ONLINE_TEST_SOURCES})
+                ../src/online_refusal_text.cpp ../src/launcher_l10n.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
             target_link_libraries(${_target} PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
             crackdown_use_guest(${_target} session_${_guest} "${_generated}")
         endif()
@@ -270,6 +270,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_runtime_exe(crackdown_localization_runtime_tests
         localization_runtime_tests.cpp
         ../src/localization/localization_overlay.cpp
+        ../src/localization/online_names.cpp
         ../src/localization/pt_br_resources.cpp
         ../src/localization/text_catalog.cpp
         ../src/localization/text_formats.cpp
@@ -295,6 +296,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             "$<TARGET_FILE_DIR:crackdown_localization_runtime_tests>/glyphs"
         VERBATIM
     )
+
+    crackdown_add_headless_runtime_test(crackdown_filesystem_link_tests filesystem_link_tests.cpp)
+    target_compile_definitions(crackdown_filesystem_link_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")
 
     crackdown_add_runtime_exe(crackdown_guest_stop_tests guest_stop_tests.cpp)
 

@@ -187,11 +187,20 @@ void TestCacheRejectsAMissingFolder(const fs::path& root) {
   EXPECT(FailedWith(files->Stat("\\Device\\cache0"), rfs::FileSystemError::kNoMount));
 }
 
+rfs::MountEntry HostMount(std::string path, const fs::path& source, rfs::MountFlags flags) {
+  rfs::MountEntry entry;
+  entry.path = std::move(path);
+  entry.type = rfs::ProviderType::kHostDirectory;
+  entry.source = source;
+  entry.flags = flags;
+  return entry;
+}
+
 void TestGameDataStaysReadOnly(const fs::path& root) {
   const fs::path game = root / "game";
   WriteHost(game / "default.xex", {1, 2, 3});
   auto files = g_factory->Create();
-  EXPECT(files->Mount({"\\Device\\Harddisk0\\Partition1", rfs::ProviderType::kHostDirectory, game, rfs::MountFlags::kNone, {}}));
+  EXPECT(files->Mount(HostMount("\\Device\\Harddisk0\\Partition1", game, rfs::MountFlags::kNone)));
   EXPECT(files->Link("game:", "\\Device\\Harddisk0\\Partition1"));
   EXPECT(ReadGuest(*files, "game:\\default.xex") == std::vector<uint8_t>({1, 2, 3}));
   EXPECT(!files->Open("game:\\new.bin", {rfs::Disposition::kCreate, kWrite}));
@@ -227,7 +236,7 @@ LegacySave MakeLegacySave(const fs::path& base) {
 }
 
 void MountSave(rfs::IFileSystem& files, const fs::path& container, rfs::MountFlags flags) {
-  EXPECT(files.Mount({"\\Device\\Content\\1\\", rfs::ProviderType::kHostDirectory, container, flags, {}}));
+  EXPECT(files.Mount(HostMount("\\Device\\Content\\1\\", container, flags)));
   EXPECT(files.Link("save:", "\\Device\\Content\\1\\"));
 }
 

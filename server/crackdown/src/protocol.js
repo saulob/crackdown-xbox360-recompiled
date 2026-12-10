@@ -60,7 +60,7 @@ export const BUCKETS = {
   beaconAll: { burst: 60, perSecond: 5 },
 };
 
-export const WORKER_BUILD = '2026-12-09-crackdown3';
+export const WORKER_BUILD = '2026-12-10-crackdown1';
 
 // Binary relay frames: magic "SR", version, type, src slot, dst slot, token (u32), sequence (u32), payload length (u16),
 // payload.
@@ -280,20 +280,34 @@ export function compatibleGuests(a, b) {
   return Boolean(a && b) && a.guest === b.guest && a.build === b.build;
 }
 
-// The content bits a session requires that this player lacks; optional content the session does not require never counts.
+// The content bits a session runs with that this player lacks.
 export const missingContent = (player, requires) => (requires & CONTENT_MASK) & ~((player?.content ?? 0) & CONTENT_MASK);
 
-// A player may join a session only from the same build and with every content pack its mode requires.
-export function canJoinSession(player, session) {
-  return compatibleGuests(player, session) && missingContent(player, session.requires ?? 0) === 0;
+// The content bits this player has that the session does not run with.
+export const extraContent = (player, requires) => ((player?.content ?? 0) & CONTENT_MASK) & ~(requires & CONTENT_MASK);
+
+// Both machines simulate both players, so a session and everyone in it must run with the same content. The reason code of
+// the difference, or '' when there is none; Getting Busy alone has its own code because the player can switch it.
+export function contentRefusal(player, requires) {
+  const missing = missingContent(player, requires);
+  const extra = extraContent(player, requires);
+  const rest = (missing | extra) & ~CONTENT.getting_busy;
+  if (rest) return missing & ~CONTENT.getting_busy ? 'content_missing' : 'content_mismatch';
+  return missing | extra ? 'getting_busy_mismatch' : '';
 }
 
+// A player may join a session only from the same build and with exactly the content the session runs with.
+export function canJoinSession(player, session) {
+  return compatibleGuests(player, session) && contentRefusal(player, session.requires ?? 0) === '';
+}
+
+// `requires` is the content the host runs with and must always be stated: a missing advertisement is not "no content".
 export function parseSessionSettings(message) {
   const privacy = message.privacy ?? 'friends';
   if (!PRIVACY.includes(privacy)) fail('bad_request', 'privacy expected');
   const mode = message.mode ?? DEFAULT_MODE;
   if (typeof mode !== 'string' || !new RegExp(`^[a-z0-9_]{1,${LIMITS.modeChars}}$`).test(mode)) fail('bad_request', 'mode expected');
-  const requires = message.requires ?? 0;
+  const requires = message.requires;
   if (!Number.isInteger(requires) || requires < 0 || requires > CONTENT_MASK) fail('bad_request', 'requires expected');
   return { privacy, mode, requires };
 }

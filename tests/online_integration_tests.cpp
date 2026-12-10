@@ -89,6 +89,7 @@ struct Client {
       : service(Config(url, id, options)), name(display_name) {
     socket.Open({port}, true);
     service.Apply({true, display_name});
+    service.SetGameOpen(true);
   }
 
   ServiceConfig Config(const std::string& url, int id, const ClientOptions& options) {
@@ -540,7 +541,7 @@ void TestIncompatibleClientsNeverMeet(const std::string& url) {
     return ListedSession(bare, session) != nullptr;
   }, clients, 40.0));
   const LobbySession* row = ListedSession(bare, session);
-  CHECK(row && !row->joinable && row->missing == kContentFreeForAll && row->mode == "street_race");
+  CHECK(row && !row->joinable && row->content == "content_missing" && row->required == kContentFreeForAll && row->mode == "street_race");
   CHECK(!bare.service.JoinLobbySession(session));
 
   // Another guest or another build never sees it.
@@ -554,7 +555,9 @@ void TestIncompatibleClientsNeverMeet(const std::string& url) {
 
   // Friends across guests stay friends, but an invite across them is refused.
   CHECK(BecomeFriends(host, base, clients));
-  CHECK(host.service.InviteToParty(base.code()));
+  CHECK(WaitFor([&] { return !host.service.snapshot().friends.empty() && !host.service.snapshot().friends[0].compatible; }, clients));
+  CHECK(!host.service.InviteToParty(base.code()));
+  CHECK(host.service.InviteFailureReason(base.code()) == "version_mismatch");
   CHECK(WaitFor([&] { return host.service.snapshot().notice == "Game versions do not match."; }, clients, 5.0));
   CHECK(base.service.Invites().empty());
   Leave(clients);

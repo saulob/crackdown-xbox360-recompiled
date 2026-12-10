@@ -1,6 +1,7 @@
 // The title's XNet and socket imports while a LIVE session is open: peers are synthetic XNet addresses, and the session's
 // stream and VDP sockets are GuestSockets handles whose traffic goes through online_bridge.cpp.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <format>
@@ -17,6 +18,7 @@
 #include <rex/kernel/title_runtime.h>
 
 #include "be_bytes.h"
+#include "guest_checked_memory.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "lockstep_monitor.h"
@@ -28,6 +30,7 @@
 #include "player_match_net.h"
 #include "socket_select.h"
 #include "socket_trace.h"
+#include "sync_checksum_dump.h"
 
 namespace crackdown {
 namespace {
@@ -544,6 +547,21 @@ void NoteLockstepFrame(bool active, uint32_t frame) {
 void hooks::NetworkErrorRaised(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   CRACKDOWN_ONLINE_EVENT("[XSESSION]", "game network error type={} frame={} {}", ctx.r4.u32,
                          lockstep::LogicalTick(base, Layout()), TrafficText());
+  // Type 8 is the sync check: the players' checksums differ. The first one of a run is dumped so the two players'
+  // logs can be compared object by object.
+  static std::atomic<bool> dumped{false};
+  if (ctx.r4.u32 == 8 && !dumped.exchange(true)) {
+    const guest::CheckedMemory memory = guest::CheckedMemory::ForGuestThread();
+    const GuestBytes read = [&](uint32_t address, uint32_t length, uint8_t* out) {
+      const uint8_t* view = memory ? memory.View(address, length, false) : nullptr;
+      if (view) std::memcpy(out, view, length);
+      return view != nullptr;
+    };
+    static LogBudget dump_budget(1024, 1000);
+    for (const std::string& line : FormatSyncChecksum(ReadSyncChecksum(Layout().sync_checksum_manager, read, 256), 8)) {
+      WriteOnlineLog(dump_budget, "[XSESSION]", line, OnlineLogKind::kEvent);
+    }
+  }
   original(ctx, base);
 }
 

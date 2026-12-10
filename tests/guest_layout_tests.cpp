@@ -87,6 +87,7 @@ std::map<std::string, Accessor> Accessors() {
   a["measured_frame_ms"] = [](const GuestLayout& l) { return l.measured_frame_ms; };
   a["player_controller"] = [](const GuestLayout& l) { return l.player_controller; };
   a["coop_session"] = [](const GuestLayout& l) { return l.coop_session; };
+  a["sync_checksum_manager"] = [](const GuestLayout& l) { return l.sync_checksum_manager; };
   a["entity_manager"] = [](const GuestLayout& l) { return l.entity_manager; };
   a["font_object"] = [](const GuestLayout& l) { return l.font_object; };
   a["camera_tuning"] = [](const GuestLayout& l) { return l.camera_tuning; };

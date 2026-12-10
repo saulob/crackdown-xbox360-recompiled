@@ -1,0 +1,57 @@
+Direct3D 12 half of 0135: uploads through CopyPagesForUpload, advances streamed page tracking on swap and
+streams vertex buffer fetches.
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 4db468e..71f4c43 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -1876,6 +1876,10 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+     REXGPU_ERROR("IssueSwap: presenter is null");
+     return;
+   }
++  if (shared_memory_) {
++    shared_memory_->OnGuestFrameEnd(GetXenosSettings().gpu_stream_dynamic_pages.Get(),
++                                    GetXenosSettings().gpu_stream_skip_unchanged.Get());
++  }
+ 
+   if (!BeginSubmission(true)) {
+     REXGPU_ERROR("IssueSwap: BeginSubmission failed");
+@@ -2486,7 +2490,8 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+       if (!vfetch_request_size && vfetch_constant.type == xenos::FetchConstantType::kInvalidVertex) {
+         vfetch_request_size = 4096;
+       }
+-      if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size)) {
++      if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size,
++                                        true)) {
+         REXGPU_FAIL(false,
+                     "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
+                     "shared memory",
+diff --git a/src/gpu/xenos/d3d12/shared_memory.cpp b/src/gpu/xenos/d3d12/shared_memory.cpp
+index 3b42510..76d7ce3 100644
+--- a/src/gpu/xenos/d3d12/shared_memory.cpp
++++ b/src/gpu/xenos/d3d12/shared_memory.cpp
+@@ -317,19 +317,20 @@ bool D3D12SharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& upl
+       if (upload_buffer_mapping == nullptr) {
+         REXGPU_FAIL(false, "Failed to get a shared memory upload buffer");
+       }
+-      MarkRangeValid(upload_range_start << GetPageSizeLog2(), static_cast<u32>(upload_buffer_size),
+-                     false);
+       const u8* upload_source =
+           GetPhysicalForRead(GetMemory(), upload_range_start << GetPageSizeLog2(),
+                              static_cast<u32>(upload_buffer_size));
+       if (!upload_source) {
+         return false;
+       }
+-      std::memcpy(upload_buffer_mapping, upload_source, upload_buffer_size);
++      MarkRangeValid(upload_range_start << GetPageSizeLog2(), static_cast<u32>(upload_buffer_size),
++                     false);
++      u32 upload_buffer_pages = static_cast<u32>(upload_buffer_size >> GetPageSizeLog2());
++      CopyPagesForUpload(upload_range_start, upload_buffer_pages, upload_source,
++                         upload_buffer_mapping);
+       command_list.D3DCopyBufferRegion(buffer_, upload_range_start << GetPageSizeLog2(),
+                                        upload_buffer, static_cast<UINT64>(upload_buffer_offset),
+                                        static_cast<UINT64>(upload_buffer_size));
+-      u32 upload_buffer_pages = static_cast<u32>(upload_buffer_size >> GetPageSizeLog2());
+       upload_range_start += upload_buffer_pages;
+       upload_range_length -= upload_buffer_pages;
+     }

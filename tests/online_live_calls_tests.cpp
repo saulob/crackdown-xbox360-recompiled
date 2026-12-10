@@ -8,6 +8,7 @@
 #include "be_bytes.h"
 #include "check.h"
 #include "live_calls.h"
+#include "online/invite_refusal.h"
 
 using namespace crackdown;
 
@@ -249,8 +250,7 @@ void TestInviteFailuresAreDelayed() {
 
   Service stranger;
   InviteDispatch not_a_friend({""}, stranger.Routes(), start);
-  CHECK(!not_a_friend.Ready(soon));
-  CHECK(not_a_friend.Ready(later) && not_a_friend.Result() == 1627);
+  CHECK(not_a_friend.Ready(start) && not_a_friend.Result() == 1627);
   CHECK(stranger.sent.empty());
 
   Service mismatch;
@@ -259,7 +259,7 @@ void TestInviteFailuresAreDelayed() {
   mismatch.delivery["A"] = online::InviteDelivery::kSent;
   mismatch.delivery["B"] = online::InviteDelivery::kFailed;
   mismatch.reasons["B"] = "version_mismatch";
-  CHECK(refused_for_build.Ready(later) && refused_for_build.Result() == 1627);
+  CHECK(refused_for_build.Ready(start) && refused_for_build.Result() == 1627);
   CHECK(refused_for_build.FailureReason() == "version_mismatch");
   CHECK(not_a_friend.FailureReason() == "not_friends");
 
@@ -301,6 +301,76 @@ void TestFriendListWatch() {
 
 }  // namespace
 
+void TestPermanentRefusalsCompleteAtOnceWithoutAnErrorTheTitleRetries() {
+  const std::chrono::steady_clock::time_point start{};
+  const auto later = start + InviteDispatch::kFailureDelay;
+  for (const char* reason : {"version_mismatch", "content_missing", "content_mismatch", "getting_busy_mismatch",
+                             "content_unknown", "content_unverified", "not_in_game", "not_friends"}) {
+    CHECK(online::IsPermanentInviteRefusal(reason));
+    Service service;
+    InviteDispatch dispatch({"A"}, service.Routes(), start);
+    CHECK(!dispatch.Ready(start));
+    service.delivery["A"] = online::InviteDelivery::kFailed;
+    service.reasons["A"] = reason;
+    CHECK(dispatch.Ready(start));
+    const InviteAnswer answer = dispatch.Answer();
+    CHECK(answer.result == 1627 && answer.extended == 0);
+    CHECK(service.sent.size() == 1);
+  }
+  for (const char* reason : {"unreachable", "busy", "party_full", "timeout", "rate_limited", "relay_unavailable", ""}) {
+    CHECK(!online::IsPermanentInviteRefusal(reason));
+    Service service;
+    InviteDispatch dispatch({"A"}, service.Routes(), start);
+    CHECK(!dispatch.Ready(start));
+    service.delivery["A"] = online::InviteDelivery::kFailed;
+    service.reasons["A"] = reason;
+    CHECK(!dispatch.Ready(start) && dispatch.Ready(later));
+    const InviteAnswer answer = dispatch.Answer();
+    CHECK(answer.result == 1627 && answer.extended == 1627);
+  }
+  Service sent;
+  InviteDispatch accepted({"A"}, sent.Routes(), start);
+  CHECK(!accepted.Ready(start));
+  sent.delivery["A"] = online::InviteDelivery::kSent;
+  CHECK(accepted.Ready(start));
+  const InviteAnswer ok = accepted.Answer();
+  CHECK(ok.result == 0 && ok.extended == 0);
+}
+
+void TestFriendRecordsCarryWhyTheyCannotBeInvited() {
+  Guest guest;
+  CHECK(guest.Create({{0x0009000000000007, "Ana", true, "Game versions do not match"}, {0x0009000000000008, "Bo", true}}, 0, 100) == 0);
+  PPCContext ctx = guest.Registers(guest.Handle(), kBuffer, 100 * kLiveFriendBytes, 0, kOverlapped);
+  CHECK(guest.enumerators.Read(ctx, guest.View(), guest.Complete()).has_value());
+  const uint8_t* first = guest.At(kBuffer);
+  const std::string expected = "Game versions do not match";
+  CHECK(LoadBE32(first, 64) == expected.size());
+  std::string text;
+  for (size_t i = 0; i < expected.size(); ++i) {
+    CHECK(first[68 + i * 2] == 0);
+    text += char(first[68 + i * 2 + 1]);
+  }
+  CHECK(text == expected && first[68 + expected.size() * 2] == 0 && first[68 + expected.size() * 2 + 1] == 0);
+  CHECK(LoadBE32(first + kLiveFriendBytes, 64) == 0);
+
+  guest.completed.clear();
+  CHECK(guest.Create({{0x0009000000000007, std::string("Ana"), true, std::string(200, 'x')}}, 0, 100) == 0);
+  ctx = guest.Registers(guest.Handle(), kBuffer, 100 * kLiveFriendBytes, 0, kOverlapped);
+  CHECK(guest.enumerators.Read(ctx, guest.View(), guest.Complete()).has_value());
+  CHECK(LoadBE32(guest.At(kBuffer), 64) == kLiveFriendPresenceChars - 1);
+}
+
+void TestFriendListWatchSeesAChangedStatus() {
+  const auto list = [](const char* status) {
+    return std::vector<LiveFriend>{{0x0009000000000001ull, "Ana", true, status}};
+  };
+  FriendListWatch watch;
+  watch.Handed(list(""));
+  CHECK(watch.Changed(list("")) == 0);
+  CHECK(watch.Changed(list("In the launcher")) == kFriendsPresenceNotification);
+  CHECK(watch.Changed(list("In the launcher")) == 0);
+}
+
 int main() {
   TestMarketplaceCounts();
   TestMuteListQueryMutesNobody();
@@ -313,5 +383,8 @@ int main() {
   TestInviteWaitsForSessionAndService();
   TestInviteFailuresAreDelayed();
   TestFriendListWatch();
+  TestPermanentRefusalsCompleteAtOnceWithoutAnErrorTheTitleRetries();
+  TestFriendRecordsCarryWhyTheyCannotBeInvited();
+  TestFriendListWatchSeesAChangedStatus();
   return check::Finish("online_live_calls_tests");
 }

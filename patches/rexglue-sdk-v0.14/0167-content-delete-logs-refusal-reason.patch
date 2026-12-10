@@ -1,0 +1,37 @@
+ContentManager::DeleteContent logs why content is not deleted.
+
+A failed delete returned X_ERROR_ACCESS_DENIED for three different reasons with no trace of which one applied, so a
+save that XamContentCreate then opened instead of replacing could not be explained from the log. Each refusal now logs
+a warning with the package name and the reason: the content is still open, the host refused the removal and its error
+message, or the folder survived the removal. Only names, counts and host error text are logged, never file contents.
+Shared.
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index b0bd525..d5eb492 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -515,13 +515,23 @@ Result<void> ContentManager::DeleteContent(u64 xuid, const kernel::XCONTENT_AGGR
+     install_done_.wait(lock, [&] { return !IsInstalling(package_path); });
+ 
+     if (IsContentOpen(data)) {
++      REXSYS_WARN("content '{}' is not deleted, it is still open ({} open packages)",
++                  data.GetFileName(), open_packages_.size());
+       return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
+     }
+ 
+     std::error_code ec;
+     auto dir_removed = std::filesystem::remove_all(package_path, ec);
+-    if (ec ||
+-        std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
++    if (ec) {
++      REXSYS_WARN("content '{}' is not deleted, the host refused it, {}", data.GetFileName(),
++                  ec.message());
++      return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
++    }
++    std::error_code status_ec;
++    if (std::filesystem::status(package_path, status_ec).type() !=
++        std::filesystem::file_type::not_found) {
++      REXSYS_WARN("content '{}' is not deleted, the host left its folder behind ({} entries removed)",
++                  data.GetFileName(), dir_removed);
+       return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
+     }
+ 

@@ -87,6 +87,8 @@ inline constexpr char kOnlinePtBrText[] =
     "Lobby\tLobby\n"
     "May be blocked by your network or firewall\tPode estar bloqueado pela sua rede ou firewall\n"
     "Needs DLC you do not have\tRequer DLC que você não tem\n"
+    "You have DLC it does not use\tVocê tem DLC que ele não usa\n"
+    "Getting Busy differs\tGetting Busy é diferente\n"
     "New friend request\tNovo pedido de amizade\n"
     "No friends yet. Add one with their friend code, or from the Lobby.\tNenhum amigo ainda. Adicione um pelo código de amigo ou pelo Lobby.\n"
     "No friends yet. Add them on the launcher's Online page.\tNenhum amigo ainda. Adicione amigos na página Online do launcher.\n"

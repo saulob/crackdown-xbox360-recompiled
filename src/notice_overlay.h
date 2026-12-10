@@ -9,7 +9,7 @@ class IUISystem;
 
 namespace crackdown {
 
-inline constexpr std::chrono::milliseconds kNoticeDuration{2500};
+inline constexpr std::chrono::milliseconds kNoticeDuration{5000};
 
 // A notice is drawn until its deadline passes.
 constexpr bool NoticeVisible(std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point until) {

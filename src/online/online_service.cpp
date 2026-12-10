@@ -318,7 +318,7 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
       }
       if (!ok) {
         join_refused_ = message.code;
-        Notice(DescribeJoinError(message.code));
+        NoticeRefusal(message.code);
         Log("player_match join failed code=" + message.code);
         Emit({"join_failed", 0, {{"reason", message.code}}});
       } else if (abandoned) {
@@ -337,12 +337,17 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
       AdoptAccess(*message.access);
       break;
     case Purpose::kInviteSend:
+      if (!ok && message.code != "already_invited") invite_reason_[pending.player] = message.code;
       invite_delivery_[pending.player] =
           ok || message.code == "already_invited" ? InviteDelivery::kSent : InviteDelivery::kFailed;
       if (!ok) {
-        invite_reason_[pending.player] = message.code;
         Log("online invite refused reason=" + message.code);
-        Notice(DescribeServiceError(message.code));
+        if (message.code == "already_invited") {
+          invite_reason_[pending.player] = message.code;
+          Notice(DescribeServiceError(message.code));
+        } else {
+          RefuseInvite(pending.player, message.code);
+        }
         if (message.code != "party_full") Emit({"invite_failed", 0, {{"reason", message.code}}});
       } else {
         Notice("Invite sent to " + NameOf(pending.player) + ".");
@@ -353,7 +358,7 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
                                     [&](const Invite& i) { return i.id == pending.player; }),
                      invites_.end());
       if (!ok || !message.access) {
-        Notice(DescribeJoinError(ok ? "bad_request" : message.code));
+        NoticeRefusal(ok ? "bad_request" : message.code);
         if (accepted_invite_ && accepted_invite_->invite == pending.player) DropAcceptedInviteLocked("accept_rejected_" + message.code);
         if (message.code != "party_full") Emit({"join_failed", 0, {{"reason", message.code}}});
         break;
@@ -437,7 +442,7 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
     case Purpose::kLobbyJoin:
       joining_ = false;
       if (!ok || !message.access) {
-        Notice(DescribeJoinError(ok ? "bad_request" : message.code));
+        NoticeRefusal(ok ? "bad_request" : message.code);
         Log("online lobby join failed code=" + (ok ? std::string("malformed") : message.code));
         if (accepted_invite_ && accepted_invite_->session == pending.player) DropAcceptedInviteLocked("lobby_join_" + message.code);
         Emit({"join_failed", 0, {{"reason", ok ? std::string("bad_request") : message.code}}});
@@ -609,10 +614,15 @@ void OnlineService::HostPlayerMatch(const PlayerMatchRules& rules, int slots, co
     Log("player_match host session kept local: member of another party");
     return;
   }
+  if (ContentUnverifiedLocked()) {
+    Log("player_match host refused code=content_unverified");
+    Notice(DescribeServiceError("content_unverified"));
+    return;
+  }
   hosting_ = rules;
   hosting_slots_ = std::clamp(slots, 2, kMaxParty);
   hosting_options_ = options;
-  hosting_options_.required &= kContentMask;
+  hosting_options_.required = config_.content & kContentMask;
   if (Connected()) SendPlayerMatchHost();
 }
 
@@ -644,6 +654,16 @@ bool OnlineService::JoinPlayerMatch(const std::string& session) {
     Log("player_match join refused");
     return false;
   }
+  std::optional<PlayerMatchAd> host;
+  for (const PlayerMatchAd& ad : results_) {
+    if (ad.session == session) host = ad;
+  }
+  if (!host) host = InviteAd(*accepted_invite_);
+  const std::string_view refusal = ContentReasonCode(CompareContent(config_.content, host->content_stated, host->required));
+  if (!refusal.empty()) {
+    RefuseJoinLocked(session, std::string(refusal));
+    return false;
+  }
   joining_ = true;
   abandon_join_ = false;
   join_refused_.clear();
@@ -653,14 +673,18 @@ bool OnlineService::JoinPlayerMatch(const std::string& session) {
   return true;
 }
 
-void OnlineService::RefuseJoin(const std::string& session, bool host_lacks_content) {
+void OnlineService::RefuseJoin(const std::string& session, const std::string& code) {
   Locked lock(*this);
-  if (accepted_invite_ && accepted_invite_->session == session) DropAcceptedInviteLocked("content_missing");
+  RefuseJoinLocked(session, code);
+}
+
+void OnlineService::RefuseJoinLocked(const std::string& session, const std::string& code) {
+  join_refused_ = code;
+  if (accepted_invite_ && accepted_invite_->session == session) DropAcceptedInviteLocked(code);
   StopPlayerMatchSearch();
-  Notice(host_lacks_content ? std::string("The host does not have downloadable content you are using.")
-                            : DescribeJoinError("content_missing"));
-  Log("player_match join refused code=content_missing");
-  Emit({"join_failed", 0, {{"reason", "content_missing"}}});
+  NoticeRefusal(code);
+  Log("player_match join refused code=" + code);
+  Emit({"join_failed", 0, {{"reason", code}}});
 }
 
 OnlineService::PlayerMatchJoinAnswer OnlineService::JoinAnswer() const {
@@ -683,16 +707,22 @@ bool OnlineService::InviteToParty(const std::string& player) {
     Notice("Start a party first.");
     return false;
   }
+  if (ContentUnverifiedLocked()) {
+    RefuseInvite(player, "content_unverified");
+    return false;
+  }
   if (hosting_ && hosting_session_.empty()) {
     invite_reason_[player] = "not_ready";
     Notice("The match is not ready yet.");
     return false;
   }
   const auto friend_row = std::find_if(friends_.begin(), friends_.end(), [&](const Friend& f) { return f.player == player; });
+  if (friend_row != friends_.end() && friend_row->online && !friend_row->compatible) {
+    RefuseInvite(player, "version_mismatch");
+    return false;
+  }
   if (friend_row != friends_.end() && friend_row->online && !friend_row->game_open) {
-    invite_reason_[player] = "not_in_game";
-    Notice(DescribeServiceError("not_in_game"));
-    invite_delivery_[player] = InviteDelivery::kFailed;
+    RefuseInvite(player, "not_in_game");
     return false;
   }
   invite_delivery_[player] = InviteDelivery::kPending;
@@ -721,6 +751,10 @@ bool OnlineService::AcceptPartyInvite(const std::string& invite) {
   Locked lock(*this);
   const bool known = std::any_of(invites_.begin(), invites_.end(), [&](const Invite& i) { return i.id == invite; });
   if (!Connected() || !known) return false;
+  if (ContentUnverifiedLocked()) {
+    Notice(DescribeServiceError("content_unverified"));
+    return false;
+  }
   if (party_) {
     Notice("Leave your party before joining another.");
     return false;
@@ -841,6 +875,8 @@ void OnlineService::OnAcceptedAd(const std::vector<PlayerMatchAd>& sessions, dou
   if (ad == sessions.end() || ad->qos.empty()) return;
   accepted_invite_->qos = ad->qos;
   accepted_invite_->attributes = ad->attributes;
+  accepted_invite_->required = ad->required;
+  accepted_invite_->content_stated = ad->content_stated;
   accepted_invite_->slots = ad->slots;
   accepted_invite_->ready = true;
   accepted_deadline_ = now + kAcceptedInviteSeconds;
@@ -1489,6 +1525,11 @@ void OnlineService::Apply(const UserSettings& settings) {
   if (was_enabled && !settings.enabled) Disable();
 }
 
+bool OnlineService::ContentUnverified() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return ContentUnverifiedLocked();
+}
+
 void OnlineService::SetCompatibility(const std::string& guest, uint32_t content) {
   Locked lock(*this);
   config_.guest = guest;
@@ -1718,6 +1759,18 @@ void OnlineService::Notice(const std::string& text) {
   notices_.push_back(text);
   notice_ = text;
   notice_at_ = now_;
+}
+
+void OnlineService::NoticeRefusal(const std::string& code) {
+  Notice(DescribeJoinError(code));
+  if (config_.refused) config_.refused(code);
+}
+
+void OnlineService::RefuseInvite(const std::string& player, const std::string& code) {
+  invite_reason_[player] = code;
+  invite_delivery_[player] = InviteDelivery::kFailed;
+  Notice(DescribeServiceError(code));
+  if (config_.invite_refused) config_.invite_refused(player, code);
 }
 
 void OnlineService::NoticeStatus(const std::string& text) {

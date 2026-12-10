@@ -1,0 +1,158 @@
+Refuses Windows device names and dots-only names in the host layer.
+
+On Windows a host path whose name is CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9 (also with an extension, with
+trailing spaces before it, in any case, and the superscript digit and CONIN$ and CONOUT$ forms) names a device, not a
+file, so a guest path could open the console or a port. IsHostName now refuses them for lookups and for creating
+children, next to the existing checks, and refuses names made only of dots on every platform, and on Windows names
+ending in a dot or a space. IsReservedDeviceName classifies by name only; other platforms keep every other name.
+diff --git a/src/filesystem/host_layer.cpp b/src/filesystem/host_layer.cpp
+index 46f3d3b..17303cb 100644
+--- a/src/filesystem/host_layer.cpp
++++ b/src/filesystem/host_layer.cpp
+@@ -24,12 +24,47 @@ constexpr u32 kAllocationUnits = 128 * 1024;
+ constexpr std::string_view kWhiteoutFile = ".rexwhiteouts";
+ constexpr std::string_view kPartialSuffix = ".rexpart";
+ 
++}  // namespace
++
+ bool IsHostName(std::string_view name) {
+-  return !name.empty() && name != "." && name != ".." &&
+-         name.find_first_of(":<>\"|?*\\/") == std::string_view::npos &&
+-         std::ranges::none_of(name, [](char c) { return static_cast<u8>(c) < 0x20; });
++  if (name.empty() || name.find_first_not_of('.') == std::string_view::npos ||
++      name.find_first_of(":<>\"|?*\\/") != std::string_view::npos ||
++      std::ranges::any_of(name, [](char c) { return static_cast<u8>(c) < 0x20; })) {
++    return false;
++  }
++#if REX_PLATFORM_WIN32
++  return !IsReservedDeviceName(name) && name.back() != '.' && name.back() != ' ';
++#else
++  return true;
++#endif
+ }
+ 
++bool IsReservedDeviceName(std::string_view name) {
++  std::string stem(name.substr(0, name.find('.')));
++  while (!stem.empty() && stem.back() == ' ') {
++    stem.pop_back();
++  }
++  for (char& c : stem) {
++    if (c >= 'a' && c <= 'z') {
++      c = static_cast<char>(c - 'a' + 'A');
++    }
++  }
++  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" ||
++      stem == "CONOUT$") {
++    return true;
++  }
++  if (stem.size() < 4 || (!stem.starts_with("COM") && !stem.starts_with("LPT"))) {
++    return false;
++  }
++  const std::string_view suffix = std::string_view(stem).substr(3);
++  if (suffix.size() == 1) {
++    return suffix[0] >= '1' && suffix[0] <= '9';
++  }
++  return suffix == "\xC2\xB9" || suffix == "\xC2\xB2" || suffix == "\xC2\xB3";
++}
++
++namespace {
++
+ class HostStream final : public NodeStream {
+  public:
+   HostStream(Access access, std::unique_ptr<HostFile> file)
+diff --git a/src/filesystem/host_layer.h b/src/filesystem/host_layer.h
+index f6b56df..829dee9 100644
+--- a/src/filesystem/host_layer.h
++++ b/src/filesystem/host_layer.h
+@@ -24,6 +24,19 @@
+ 
+ namespace rex::filesystem {
+ 
++/**
++ * Reports whether a name is one Windows treats as a device whatever its extension, such as NUL,
++ * con.txt or COM1. Compares by name only and never touches the host.
++ */
++bool IsReservedDeviceName(std::string_view name);
++
++/**
++ * Reports whether a name is one path component the layer serves: not empty, not made only of dots,
++ * without separators, wildcard or stream characters or control characters, and on Windows not a device
++ * name and not ending in a dot or a space.
++ */
++bool IsHostName(std::string_view name);
++
+ /** Serves a host folder. A path is looked up on the host at each call. */
+ class HostLayer final : public Layer {
+  public:
+diff --git a/tests/unit/filesystem/providers_test.cpp b/tests/unit/filesystem/providers_test.cpp
+index 2a251e2..a31a62c 100644
+--- a/tests/unit/filesystem/providers_test.cpp
++++ b/tests/unit/filesystem/providers_test.cpp
+@@ -17,6 +17,7 @@
+ #include "rex_test.h"
+ 
+ #include "filesystem/fixture.h"
++#include "filesystem/host_layer.h"
+ #include "fixture_dir.h"
+ 
+ namespace {
+@@ -214,6 +215,59 @@ REX_TEST_CASE_METHOD(Fixture, "Host provider refuses names that leave the mounte
+   CHECK_FALSE(std::filesystem::exists(GetTemp() / "mount" / "a.txt:hidden"));
+ }
+ 
++REX_TEST_CASE("Reserved device names are classified by name", "[filesystem][providers]") {
++  using rex::filesystem::IsReservedDeviceName;
++  for (const char* name : {"CON", "con", "Prn", "AUX", "nul", "NUL.txt", "con.dat", "aux.tar.gz", "NUL ", "con .txt",
++                           "COM1", "com9", "LPT1.log", "lpt9", "CONIN$", "conout$", "COM\xC2\xB9", "LPT\xC2\xB3.txt"}) {
++    CHECK(IsReservedDeviceName(name));
++  }
++  for (const char* name : {"", ".", "..", "CONSOLE", "CO", "NULL", "AUXILIARY", "COM0", "COM10", "COM", "LPT", "LPT0",
++                           "COM1x", "xCON", "a.con", "cache.bin", "COM\xC2\xB4"}) {
++    CHECK_FALSE(IsReservedDeviceName(name));
++  }
++}
++
++#if REX_PLATFORM_WIN32
++REX_TEST_CASE("Host names made only of dots are refused", "[filesystem][providers]") {
++  using rex::filesystem::IsHostName;
++  for (const char* name : {"", ".", "..", "...", "....", "........"}) {
++    CHECK_FALSE(IsHostName(name));
++  }
++  for (const char* name : {"a..b", "a.b", ".hidden", "..a", "a...b", "cache.bin"}) {
++    CHECK(IsHostName(name));
++  }
++  CHECK_FALSE(IsHostName("a:b"));
++  CHECK_FALSE(IsHostName("a/b"));
++#if REX_PLATFORM_WIN32
++  for (const char* name : {"foo.", "foo ", "foo..", "NUL", "nul.txt"}) {
++    CHECK_FALSE(IsHostName(name));
++  }
++#else
++  for (const char* name : {"foo.", "foo ", "NUL"}) {
++    CHECK(IsHostName(name));
++  }
++#endif
++}
++
++REX_TEST_CASE_METHOD(Fixture, "Host provider refuses Windows device names", "[filesystem][providers]") {
++  WriteHost(GetTemp() / "mount" / "a.txt", "alpha");
++  REQUIRE(GetFileSystem().Mount({std::string(kRoot),
++                                 ProviderType::kHostDirectory,
++                                 GetTemp() / "mount",
++                                 MountFlags::kWritable,
++                                 {},
++                                 {},
++                                 {},
++                                 {}}));
++  for (const char* name : {"NUL", "nul.txt", "CON", "aux.dat", "COM1", "LPT9.log"}) {
++    const std::string path = std::string(kRoot) + "\\" + name;
++    CHECK_FALSE(GetFileSystem().Stat(path));
++    CHECK_FALSE(GetFileSystem().Open(path, {.disposition = Disposition::kCreate, .access = Access::kWriteAccess}));
++  }
++  CHECK(GetFileSystem().Stat(std::string(kRoot) + "\\a.txt"));
++}
++#endif
++
+ REX_TEST_CASE_METHOD(Fixture, "Null provider answers only its paths", "[filesystem][providers]") {
+   REQUIRE(GetFileSystem().Mount({"\\Device\\Null",
+                                  ProviderType::kNull,

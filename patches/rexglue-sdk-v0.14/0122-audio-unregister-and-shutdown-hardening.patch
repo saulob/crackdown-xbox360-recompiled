@@ -1,0 +1,166 @@
+diff --git a/src/kernel/apu.cpp b/src/kernel/apu.cpp
+index 254d3c1..6ebcf7d 100644
+--- a/src/kernel/apu.cpp
++++ b/src/kernel/apu.cpp
+@@ -27,6 +27,7 @@ namespace rex::kernel {
+ namespace {
+ 
+ constexpr std::chrono::milliseconds kWorkerShutdownTimeout{500};
++constexpr std::chrono::milliseconds kCallbackExitTimeout{500};
+ constexpr u32 kDefaultQueuedFrames = 8;
+ 
+ void FadeOut(std::array<f32, rex::apu::kAudioFrameSamples>& frame) {
+@@ -39,6 +40,11 @@ void FadeOut(std::array<f32, rex::apu::kAudioFrameSamples>& frame) {
+   }
+ }
+ 
++void DrainSemaphore(platform::Semaphore* semaphore) {
++  while (platform::Wait(semaphore, false, std::chrono::milliseconds(0)) ==
++         platform::WaitResult::kSuccess) {}
++}
++
+ }  // namespace
+ 
+ APU::APU(TitleRuntime& runtime, rex::apu::IAudioSystem* audio)
+@@ -78,7 +84,23 @@ Result<void> APU::Setup() {
+   return Ok();
+ }
+ 
++// False on timeout. The worker never waits on itself, so a callback may unregister its own client.
++bool APU::WaitForCallbackExit(u32 index) {
++  if (std::this_thread::get_id() == worker_id_.load(std::memory_order_acquire)) {
++    return true;
++  }
++  const auto deadline = std::chrono::steady_clock::now() + kCallbackExitTimeout;
++  while (running_client_.load(std::memory_order_acquire) == static_cast<i32>(index)) {
++    if (std::chrono::steady_clock::now() >= deadline) {
++      return false;
++    }
++    platform::SleepFor(std::chrono::milliseconds(1));
++  }
++  return true;
++}
++
+ void APU::WorkerMain() {
++  worker_id_.store(std::this_thread::get_id(), std::memory_order_release);
+   // The device frees queue slots in bursts. Spacing callbacks just under the 5.33 ms frame duration
+   // keeps the queue full without calling the title's mixer back to back, which returns silence.
+   constexpr auto kCallbackInterval = std::chrono::microseconds(5333 * 39 / 40);
+@@ -122,6 +144,21 @@ void APU::WorkerMain() {
+           next_callback[index] =
+               std::max(next_callback[index] + kCallbackInterval, now + kCallbackInterval / 2);
+         }
++        {
++          // The client may have been unregistered or the worker stopped during the pacing delay.
++          std::lock_guard lock(mutex_);
++          if (!worker_running_ || !clients_[index].in_use ||
++              clients_[index].callback != client_callback ||
++              clients_[index].wrapped_callback_arg != client_callback_arg) {
++            next_callback[index] = {};
++            continue;
++          }
++          running_client_.store(static_cast<i32>(index), std::memory_order_release);
++        }
++        struct RunningClientGuard {
++          std::atomic<i32>& running;
++          ~RunningClientGuard() { running.store(-1, std::memory_order_release); }
++        } running_guard{running_client_};
+         REX_PROFILE_SCOPE_TEXT("apu", "rex::kernel::APU->client_callback");
+         u64 args[] = {client_callback_arg};
+         StateOf(runtime_).GetFunctionDispatcher()->Execute(
+@@ -174,8 +211,20 @@ void APU::StopWorker() {
+ 
+ void APU::Shutdown() {
+   StopWorker();
+-  std::lock_guard lock(mutex_);
+-  for (Client& client : clients_) {
++  // Streams close outside the lock, so closing one cannot wait on a thread that needs the lock.
++  std::array<Client, kMaxClients> detached{};
++  {
++    std::lock_guard lock(mutex_);
++    for (u32 i = 0; i < kMaxClients; ++i) {
++      if (!clients_[i].in_use) {
++        continue;
++      }
++      detached[i] = clients_[i];
++      clients_[i] = {};
++      DrainSemaphore(semaphores_[i].get());
++    }
++  }
++  for (const Client& client : detached) {
+     if (!client.in_use) {
+       continue;
+     }
+@@ -183,7 +232,6 @@ void APU::Shutdown() {
+     if (client.wrapped_callback_arg) {
+       StateOf(runtime_).GetAddressSpace()->SystemHeapFree(client.wrapped_callback_arg);
+     }
+-    client = {};
+   }
+ }
+ 
+@@ -213,16 +261,29 @@ Result<u32> APU::RegisterClient(u32 callback, u32 callback_arg) {
+ 
+ void APU::UnregisterClient(u32 index) {
+   REX_PROFILE_SCOPE("apu");
+-  std::lock_guard lock(mutex_);
++  std::unique_lock lock(mutex_);
+   if (index >= kMaxClients || !clients_[index].in_use) {
+     return;
+   }
+-  audio_->CloseStream(clients_[index].stream);
+-  StateOf(runtime_).GetAddressSpace()->SystemHeapFree(clients_[index].wrapped_callback_arg);
++  // No new dispatch starts, then a running callback must return before its argument is freed.
++  clients_[index].callback = 0;
++  lock.unlock();
++  if (!WaitForCallbackExit(index)) {
++    REXAPU_WARN("Audio client {} callback did not return within {} ms", index,
++                kCallbackExitTimeout.count());
++  }
++  lock.lock();
++  if (!clients_[index].in_use) {
++    return;
++  }
++  const Client detached = clients_[index];
+   clients_[index] = {};
+-  platform::Semaphore* semaphore = semaphores_[index].get();
+-  while (platform::Wait(semaphore, false, std::chrono::milliseconds(0)) ==
+-         platform::WaitResult::kSuccess) {}
++  DrainSemaphore(semaphores_[index].get());
++  lock.unlock();
++  audio_->CloseStream(detached.stream);
++  if (detached.wrapped_callback_arg) {
++    StateOf(runtime_).GetAddressSpace()->SystemHeapFree(detached.wrapped_callback_arg);
++  }
+ }
+ 
+ void APU::SubmitFrame(u32 index, u32 samples_ptr) {
+diff --git a/src/kernel/apu.h b/src/kernel/apu.h
+index 92ff5ec..655a3f2 100644
+--- a/src/kernel/apu.h
++++ b/src/kernel/apu.h
+@@ -14,6 +14,7 @@
+ #include <atomic>
+ #include <memory>
+ #include <mutex>
++#include <thread>
+ 
+ #include <rex/platform.h>
+ #include <rex/apu/audio_system.h>
+@@ -131,6 +132,7 @@ class APU : public NonCopyable {
+   };
+ 
+   void WorkerMain();
++  bool WaitForCallbackExit(u32 index);
+ 
+   TitleRuntime& runtime_;
+   rex::apu::IAudioSystem* audio_;
+@@ -138,6 +140,8 @@ class APU : public NonCopyable {
+   std::unique_ptr<XMADecoder> xma_decoder_;
+   std::atomic<bool> worker_running_{false};
+   X_HANDLE worker_thread_ = 0;
++  std::atomic<std::thread::id> worker_id_{};
++  std::atomic<i32> running_client_{-1};
+   platform::RankedMutex mutex_{rex::platform::lock_rank::kObjectState};
+   std::array<Client, kMaxClients> clients_{};
+   std::array<std::unique_ptr<platform::Semaphore>, kMaxClients> semaphores_;

@@ -34,9 +34,11 @@ void TestMouseLockSuspended(const std::string& patches) {
   CHECK(Has(look, "SuspendPointerLock(false);"));
 }
 
+// Upstream gates pads by focus unless hid.background_input is on; the title layer pins it off.
 void TestPadFocusGate(const std::string& patches) {
-  CHECK(Has(patches, "pad_focus_gate"));
-  CHECK(Has(Src("crackdown_app.h"), "GetInput().GetSettings().pad_focus_gate.SetText(rex::SettingLayer::kTitle, \"true\")"));
+  CHECK(!Has(patches, "pad_focus_gate"));
+  CHECK(Has(Src("crackdown_app.h"),
+            "GetInput().GetSettings().background_input.SetText(rex::SettingLayer::kTitle, \"false\")"));
 }
 
 void TestDecodeImageRgba(const std::string& patches) {

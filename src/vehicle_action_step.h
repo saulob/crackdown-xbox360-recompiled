@@ -33,6 +33,12 @@ class VehicleActionClock {
     return step;
   }
 
+  // Forgets every vehicle's pending time: a co-op session runs the title's own steps on both machines.
+  void Reset() {
+    std::lock_guard lock(mutex_);
+    pending_.clear();
+  }
+
  private:
   std::mutex mutex_;
   std::unordered_map<uint32_t, float> pending_;

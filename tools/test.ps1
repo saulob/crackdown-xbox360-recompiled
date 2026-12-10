@@ -111,6 +111,7 @@ $pureGroupMap = @{
     online_protocol_tests            = @('pure', 'online')
     online_identity_tests            = @('pure', 'online', 'save')
     online_service_tests             = @('pure', 'online')
+    sync_checksum_dump_tests         = @('pure', 'online')
     online_rendezvous_tests          = @('pure', 'online')
     online_connection_tests          = @('pure', 'online')
     online_peer_ping_tests           = @('pure', 'online')
@@ -118,6 +119,7 @@ $pureGroupMap = @{
     online_match_session_tests       = @('pure', 'online')
     online_wire_parity_tests         = @('pure', 'online', 'worker')
     online_player_match_tests        = @('pure', 'online', 'localization')
+    online_content_match_tests       = @('pure', 'online', 'localization')
     online_log_tests                 = @('pure', 'online', 'diagnostics')
     online_title_storage_tests       = @('pure', 'online')
     online_live_calls_tests          = @('pure', 'online')
@@ -393,6 +395,9 @@ function Build-TestCatalog {
     $catalog.Add((Test-Step 'Brazilian Portuguese folders and Free-For-All routing on the SDK file system (headless runtime)' `
         -Exe 'crackdown_localization_runtime_tests' -Target 'crackdown_localization_runtime_tests' -Kind 'runtime' `
         -Groups @('runtime', 'content', 'localization') -Quiet -Nominal 30))
+    $catalog.Add((Test-Step 'file links across mounts, overlays and unmounts on the SDK file system (headless runtime)' `
+        -Exe 'crackdown_filesystem_link_tests' -Target 'crackdown_filesystem_link_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'content', 'localization', 'save') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'guest stop request reaches a thread waiting in a hook (headless runtime)' -Exe 'crackdown_guest_stop_tests' `
         -Target 'crackdown_guest_stop_tests' -Kind 'runtime' -Groups @('runtime', 'shutdown', 'lote17_5') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `

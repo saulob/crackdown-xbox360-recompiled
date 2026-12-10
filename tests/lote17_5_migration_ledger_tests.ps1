@@ -6,8 +6,9 @@
 #   v0.12.0 (candidate series, patches/rexglue-sdk-v0.12): every original patch is accounted for exactly once,
 #     the candidate files, platform filters, numbering, paths, API surface and evidence text agree with the ledger,
 #     and its baseline.env pins the release and the stock files of the modular runtime.
-#   v0.13.0 (patches/rexglue-sdk-v0.13): every v0.12.0 patch has one decision in docs/rexglue-v0.13-migration-ledger.md,
-#     an unchanged patch keeps its added and removed lines, and the ledger counts match the patch directories.
+#   v0.13.0 and v0.14.0 (patches/rexglue-sdk-v0.13, -v0.14): every patch of the previous stack has one decision in
+#     docs/rexglue-v0.1x-migration-ledger.md, an unchanged patch keeps its added and removed lines, and the ledger counts
+#     match the patch directories.
 #   patches/rexglue-sdk-stack.env selects the one active stack and its baseline.
 # Nothing here needs the SDK sources. The replay of the candidate on the pinned tree and the checks of the final
 # trees are in the `rexglue-v012-candidate` step (Test-RexglueV012Candidate in tools/_test_runner.ps1).
@@ -201,11 +202,11 @@ foreach ($alias in $ledger.Aliases) {
 
 # 7. One selector names the active stack; the v0.10.0 rollback stack stays intact and the v0.12.0 baseline is pinned.
 $activeStack = Get-RexglueStackName $repoRoot
-Check (@('rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13') -contains $activeStack) "the selector names a known stack ($activeStack)"
+Check (@('rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13', 'rexglue-sdk-v0.14') -contains $activeStack) "the selector names a known stack ($activeStack)"
 $rollback = Get-RexglueLayout $repoRoot 'Release' 'rexglue-sdk'
 Check ($rollback.Baseline['SDK_VERSION'] -eq '0.10.0' -and $rollback.Baseline['SDK_COMMIT'] -eq 'f5337cdc947ff6d4c4196737e2c807a48f2a1fc2' -and -not $rollback.Modular) 'the v0.10.0 rollback baseline stays pinned and keeps the two-library layout'
-$stackTools = @('rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13' | ForEach-Object { Get-CodegenToolIdentity $repoRoot $_ })
-Check (@($stackTools | Where-Object { $_ -match '^patched-[0-9a-f]{12}$' }).Count -eq 3 -and @($stackTools | Sort-Object -Unique).Count -eq 3) "each stack builds its own codegen tool ($($stackTools -join ', '))"
+$stackTools = @('rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13', 'rexglue-sdk-v0.14' | ForEach-Object { Get-CodegenToolIdentity $repoRoot $_ })
+Check (@($stackTools | Where-Object { $_ -match '^patched-[0-9a-f]{12}$' }).Count -eq 4 -and @($stackTools | Sort-Object -Unique).Count -eq 4) "each stack builds its own codegen tool ($($stackTools -join ', '))"
 $candidate = Get-RexglueLayout $repoRoot 'Release' 'rexglue-sdk-v0.12'
 $pins = [ordered]@{
     SDK_VERSION = '0.12.0'; SDK_TAG = 'v0.12.0'; SDK_COMMIT = '80d48f47ea2e68a5edcc8aec8ba758d8de07fefe'
@@ -224,31 +225,37 @@ foreach ($config in 'Debug', 'RelWithDebInfo', 'Release') {
 foreach ($leaf in 'bin/rexglue.exe', 'bin/rexglue') { Check ($candidate.Baseline["SHA256_$leaf"] -match '^[0-9A-F]{64}$') "the v0.12.0 baseline holds the stock hash of $leaf" }
 Check (-not (@($candidate.Baseline.Keys) -match '^SHA256_.*rexruntime')) 'the v0.12.0 baseline has no v0.10.0 runtime entry'
 
-# 8. The v0.13.0 stack: every v0.12.0 patch has one decision in docs/rexglue-v0.13-migration-ledger.md, and the
-#    ledger, its counts and the v0.13 patch directory agree.
-$v13Dir = Join-Path $repoRoot 'patches\rexglue-sdk-v0.13'
-$v13LedgerPath = Join-Path $repoRoot 'docs\rexglue-v0.13-migration-ledger.md'
-$v13Layout = Get-RexglueLayout $repoRoot 'Release' 'rexglue-sdk-v0.13'
-Check ($v13Layout.Baseline['SDK_VERSION'] -eq '0.13.0' -and $v13Layout.Baseline['SDK_TAG'] -eq 'v0.13.0' -and
-    $v13Layout.Baseline['SDK_COMMIT'] -eq 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e' -and $v13Layout.Modular) 'the v0.13.0 baseline pins the release commit and the modular runtime'
-Check (Test-Path -LiteralPath $v13LedgerPath -PathType Leaf) 'migration ledger docs/rexglue-v0.13-migration-ledger.md exists'
-if (Test-Path -LiteralPath $v13LedgerPath -PathType Leaf) {
-    $v13Text = [IO.File]::ReadAllText($v13LedgerPath)
-    Check ($v13Text.Contains($v13Layout.Baseline['SDK_COMMIT'])) 'the v0.13 ledger names the pinned commit'
-    $classes = @('Fully absorbed', 'Partially absorbed', 'Still required without changes', 'Still required with adaptation', 'Obsolete with evidence')
-    $v12Names = @(Get-ChildItem -LiteralPath $candidateDir -Filter '*.patch' -File | ForEach-Object { $_.Name })
-    $v13Names = @(Get-ChildItem -LiteralPath $v13Dir -Filter '*.patch' -File | ForEach-Object { $_.Name })
-    # The added and removed lines of a patch; hunk positions and context are not part of its change.
-    $changeLines = { param($Path) @([IO.File]::ReadAllLines($Path) | Where-Object { $_ -match '^[+-]' -and $_ -notmatch '^(\+\+\+|---) ' }) -join "`n" }
+# 8. Each migrated stack: every patch of the stack before it has one decision in its ledger, and the ledger, its counts
+#    and the two patch directories agree.
+$classes = @('Fully absorbed', 'Partially absorbed', 'Still required without changes', 'Still required with adaptation', 'Obsolete with evidence')
+# The added and removed lines of a patch; hunk positions and context are not part of its change.
+$changeLines = { param($Path) @([IO.File]::ReadAllLines($Path) | Where-Object { $_ -match '^[+-]' -and $_ -notmatch '^(\+\+\+|---) ' }) -join "`n" }
+
+function Test-StackLedger([string]$OldStack, [string]$NewStack, [string]$Version, [string]$Commit) {
+    $old = $OldStack -replace '^rexglue-sdk-', ''
+    $new = $NewStack -replace '^rexglue-sdk-', ''
+    $oldDir = Join-Path $repoRoot "patches\$OldStack"
+    $newDir = Join-Path $repoRoot "patches\$NewStack"
+    $ledgerName = "rexglue-$new-migration-ledger.md"
+    $ledgerFile = Join-Path $repoRoot "docs\$ledgerName"
+    $layout = Get-RexglueLayout $repoRoot 'Release' $NewStack
+    Check ($layout.Baseline['SDK_VERSION'] -eq $Version -and $layout.Baseline['SDK_TAG'] -eq "v$Version" -and
+        $layout.Baseline['SDK_COMMIT'] -eq $Commit -and $layout.Modular) "the v$Version baseline pins the release commit and the modular runtime"
+    Check (Test-Path -LiteralPath $ledgerFile -PathType Leaf) "migration ledger docs/$ledgerName exists"
+    if (-not (Test-Path -LiteralPath $ledgerFile -PathType Leaf)) { return }
+    $text = [IO.File]::ReadAllText($ledgerFile)
+    Check ($text.Contains($Commit)) "the $new ledger names the pinned commit"
+    $oldNames = @(Get-ChildItem -LiteralPath $oldDir -Filter '*.patch' -File | ForEach-Object { $_.Name })
+    $newNames = @(Get-ChildItem -LiteralPath $newDir -Filter '*.patch' -File | ForEach-Object { $_.Name })
     $rows = @{}
     $classCounts = @{}
     $named = @{}
-    foreach ($m in [regex]::Matches($v13Text, '(?m)^\| `(?<name>\d{4}-[^`]+\.patch)` \| (?<platform>shared|windows|linux) \| (?<class>[^|]+?) \| (?<replacement>[^|]+?) \| (?<evidence>.+) \|\r?$')) {
+    foreach ($m in [regex]::Matches($text, '(?m)^\| `(?<name>\d{4}-[^`]+\.patch)` \| (?<platform>shared|windows|linux) \| (?<class>[^|]+?) \| (?<replacement>[^|]+?) \| (?<evidence>.+) \|\r?$')) {
         $name = $m.Groups['name'].Value
         $class = $m.Groups['class'].Value
-        Check (-not $rows.ContainsKey($name)) "$name has one decision in the v0.13 ledger"
+        Check (-not $rows.ContainsKey($name)) "$name has one decision in the $new ledger"
         $rows[$name] = $true
-        Check ($v12Names -contains $name) "the v0.13 ledger row $name names a v0.12 patch"
+        Check ($oldNames -contains $name) "the $new ledger row $name names a $old patch"
         Check ($classes -contains $class) "$name has a known classification ($class)"
         $classCounts[$class] = 1 + $(if ($classCounts.ContainsKey($class)) { $classCounts[$class] } else { 0 })
         $expectedPlatform = if ($name -match '\.(windows|linux)\.patch$') { $Matches[1] } else { 'shared' }
@@ -256,42 +263,49 @@ if (Test-Path -LiteralPath $v13LedgerPath -PathType Leaf) {
         Check ($m.Groups['evidence'].Value.Trim().Length -gt 0) "$name cites its evidence"
         $replacement = [regex]::Match($m.Groups['replacement'].Value, '`([^`]+\.patch)`')
         if ($class -in 'Fully absorbed', 'Obsolete with evidence') {
-            Check (-not $replacement.Success -and -not ($v13Names -contains $name)) "$name ($class) has no v0.13 patch"
+            Check (-not $replacement.Success -and -not ($newNames -contains $name)) "$name ($class) has no $new patch"
             continue
         }
-        Check ($replacement.Success -and ($v13Names -contains $replacement.Groups[1].Value)) "$name names a v0.13 patch that exists"
+        Check ($replacement.Success -and ($newNames -contains $replacement.Groups[1].Value)) "$name names a $new patch that exists"
         if (-not $replacement.Success) { continue }
         $named[$replacement.Groups[1].Value] = $true
-        if ($class -eq 'Still required without changes' -and ($v13Names -contains $replacement.Groups[1].Value)) {
-            $same = (& $changeLines (Join-Path $candidateDir $name)) -eq (& $changeLines (Join-Path $v13Dir $replacement.Groups[1].Value))
-            Check $same "$name is unchanged in v0.13: its added and removed lines are the same"
+        if ($class -eq 'Still required without changes' -and ($newNames -contains $replacement.Groups[1].Value)) {
+            $same = (& $changeLines (Join-Path $oldDir $name)) -eq (& $changeLines (Join-Path $newDir $replacement.Groups[1].Value))
+            Check $same "$name is unchanged in ${new}: its added and removed lines are the same"
         }
     }
-    # Patches written for v0.13.0 after the migration: one row each, not a v0.12 name, with a stated purpose.
-    foreach ($m in [regex]::Matches($v13Text, '(?m)^\| `(?<name>\d{4}-[^`]+\.patch)` \| (?<platform>shared|windows|linux) \| (?<purpose>[^|]+) \|\r?$')) {
+    # Patches written during or after the migration: one row each, not an old name, with a stated purpose.
+    foreach ($m in [regex]::Matches($text, '(?m)^\| `(?<name>\d{4}-[^`]+\.patch)` \| (?<platform>shared|windows|linux) \| (?<purpose>[^|]+) \|\r?$')) {
         $name = $m.Groups['name'].Value
-        Check (-not $named.ContainsKey($name) -and -not ($v12Names -contains $name)) "added patch $name is listed once and is not a v0.12 patch"
-        Check ($v13Names -contains $name) "added patch $name exists in the v0.13 stack"
+        Check (-not $named.ContainsKey($name) -and -not ($oldNames -contains $name)) "added patch $name is listed once and is not a $old patch"
+        Check ($newNames -contains $name) "added patch $name exists in the $new stack"
         $expectedPlatform = if ($name -match '\.(windows|linux)\.patch$') { $Matches[1] } else { 'shared' }
         Check ($m.Groups['platform'].Value -eq $expectedPlatform) "added patch $name is listed with its platform"
         Check ($m.Groups['purpose'].Value.Trim().Length -gt 40) "added patch $name states its purpose"
         $named[$name] = $true
     }
-    foreach ($name in $v12Names) { Check ($rows.ContainsKey($name)) "v0.12 patch $name has a decision in the v0.13 ledger" }
-    foreach ($name in $v13Names) { Check ($named.ContainsKey($name)) "v0.13 patch $name is named by one ledger decision" }
+    foreach ($name in $oldNames) { Check ($rows.ContainsKey($name)) "$old patch $name has a decision in the $new ledger" }
+    foreach ($name in $newNames) { Check ($named.ContainsKey($name)) "$new patch $name is named by one ledger decision" }
     foreach ($class in $classes) {
-        $summary = [regex]::Match($v13Text, '(?m)^\| ' + [regex]::Escape($class) + ' \| (\d+) \|\r?$')
+        $summary = [regex]::Match($text, '(?m)^\| ' + [regex]::Escape($class) + ' \| (\d+) \|\r?$')
         $rowCount = if ($classCounts.ContainsKey($class)) { $classCounts[$class] } else { 0 }
-        Check ($summary.Success -and [int]$summary.Groups[1].Value -eq $rowCount) "the v0.13 ledger summary counts $rowCount '$class' rows"
+        Check ($summary.Success -and [int]$summary.Groups[1].Value -eq $rowCount) "the $new ledger summary counts $rowCount '$class' rows"
     }
     $inventory = '\*\*{0}\*\*: `(\d+)` patches \(`(\d+)` Windows, `(\d+)` Linux\)'
-    foreach ($entry in @(@('Original inventory', $candidateDir), @('Final inventory', $v13Dir))) {
-        $header = [regex]::Match($v13Text, ($inventory -f $entry[0]))
+    foreach ($entry in @(@('Original inventory', $oldDir), @('Final inventory', $newDir))) {
+        $header = [regex]::Match($text, ($inventory -f $entry[0]))
         $counts = @(@(Get-ChildItem -LiteralPath $entry[1] -Filter '*.patch' -File).Count,
             @(Get-PlatformPatches $entry[1] 'windows').Count, @(Get-PlatformPatches $entry[1] 'linux').Count)
         Check ($header.Success -and [int]$header.Groups[1].Value -eq $counts[0] -and [int]$header.Groups[2].Value -eq $counts[1] -and
-            [int]$header.Groups[3].Value -eq $counts[2]) "the v0.13 ledger states the $($entry[0].ToLowerInvariant()) ($($counts -join '/'))"
+            [int]$header.Groups[3].Value -eq $counts[2]) "the $new ledger states the $($entry[0].ToLowerInvariant()) ($($counts -join '/'))"
     }
+}
+
+Test-StackLedger 'rexglue-sdk-v0.12' 'rexglue-sdk-v0.13' '0.13.0' 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
+Test-StackLedger 'rexglue-sdk-v0.13' 'rexglue-sdk-v0.14' '0.14.0' '54dc932a01b044847f022810a6abbb9d4f8ca4d4'
+$v14 = Get-RexglueLayout $repoRoot 'Release' 'rexglue-sdk-v0.14'
+foreach ($key in 'SDK_ZIP_SHA256', 'SDK_LINUX_ZIP_SHA256') {
+    Check ($v14.Baseline[$key] -match '^[0-9A-F]{64}$' -and [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\rexglue-v0.14-migration-ledger.md')).Contains($v14.Baseline[$key])) "the v0.14 ledger states the pinned $key"
 }
 
 # A runtime of another SDK version, or a stack without a build, is never reported as current.

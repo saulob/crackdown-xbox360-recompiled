@@ -125,6 +125,7 @@ void TestAnswersDecode() {
       "\"guest\":\"other\",\"build\":1,\"slots\":4,\"rules\":{\"rounds\":2,\"timer\":1},\"platform\":\"Windows\","
       "\"version\":\"0.2.2\"}]}");
   CHECK(search && search->sessions && search->sessions->size() == 1);
+  CHECK(search && !(*search->sessions)[0].content_stated);
   CHECK(search && (*search->sessions)[0].guest == "other" && (*search->sessions)[0].slots == 4 &&
         (*search->sessions)[0].rules == (PlayerMatchRules{{"rounds", 2}, {"timer", 1}}));
   CHECK(!DecodeServerMessage("{\"re\":4,\"code\":\"ok\",\"sessions\":[{\"player\":\"A\"}]}")->sessions);
@@ -286,7 +287,8 @@ void TestCrackdownDirectoryAnswersDecode() {
       "\"requires\":1}]}");
   CHECK(search && search->sessions && search->sessions->size() == 1);
   CHECK(search->sessions->at(0).player.empty() && search->sessions->at(0).privacy == "public" &&
-        search->sessions->at(0).mode == "street_race" && search->sessions->at(0).required == kContentFreeForAll);
+        search->sessions->at(0).mode == "street_race" && search->sessions->at(0).required == kContentFreeForAll &&
+        search->sessions->at(0).content_stated);
   CHECK(search && !search->lobby_sessions);  // the search row shape is not a Lobby row
   const auto anonymous_friend_row = DecodeServerMessage(
       "{\"re\":2,\"code\":\"ok\",\"sessions\":[{\"session\":\"0011223344556677\",\"player\":\"\",\"guest\":\"tu6\","
@@ -295,12 +297,18 @@ void TestCrackdownDirectoryAnswersDecode() {
 
   const auto listed = DecodeServerMessage(
       "{\"re\":3,\"code\":\"ok\",\"sessions\":[{\"session\":\"0011223344556677\",\"name\":\"Zed\",\"mode\":\"campaign\","
-      "\"privacy\":\"public\",\"players\":1,\"capacity\":2,\"guest\":\"base\",\"build\":1,\"requires\":0,\"missing\":0,"
+      "\"privacy\":\"public\",\"players\":1,\"capacity\":2,\"guest\":\"base\",\"build\":1,\"requires\":0,\"content\":\"\","
       "\"joinable\":true,\"friend\":true,\"age_ms\":5000,\"transport\":\"relay\"}]}");
   CHECK(listed && listed->lobby_sessions && listed->lobby_sessions->size() == 1);
   const LobbySession& row = listed->lobby_sessions->at(0);
   CHECK(row.joinable && row.friend_host && row.players == 1 && row.capacity == 2 && row.age_ms == 5000 &&
-        row.transport == "relay" && row.guest == "base");
+        row.transport == "relay" && row.guest == "base" && row.content.empty());
+  const auto refused_row = DecodeServerMessage(
+      "{\"re\":3,\"code\":\"ok\",\"sessions\":[{\"session\":\"0011223344556677\",\"name\":\"Zed\",\"mode\":\"campaign\","
+      "\"privacy\":\"public\",\"players\":1,\"capacity\":2,\"guest\":\"tu6\",\"build\":2,\"requires\":9,"
+      "\"content\":\"content_missing\",\"joinable\":false,\"friend\":false,\"age_ms\":1,\"transport\":\"\"}]}");
+  CHECK(refused_row && refused_row->lobby_sessions && refused_row->lobby_sessions->at(0).content == "content_missing" &&
+        !refused_row->lobby_sessions->at(0).joinable && refused_row->lobby_sessions->at(0).required == 9);
   CHECK(listed && !listed->sessions);  // a Lobby row has no host friend code, so it is no search result
   const auto oversized = DecodeServerMessage(
       "{\"re\":3,\"code\":\"ok\",\"sessions\":[{\"session\":\"x\",\"capacity\":16,\"joinable\":true}]}");
@@ -308,6 +316,10 @@ void TestCrackdownDirectoryAnswersDecode() {
 
   CHECK(DescribeServiceError("other_game") == "The online service did not accept this game.");
   CHECK(DescribeServiceError("content_missing") == "That session needs downloadable content you do not have.");
+  CHECK(DescribeServiceError("content_mismatch") == "You have downloadable content that session does not have.");
+  CHECK(DescribeServiceError("getting_busy_mismatch") == "Getting Busy is on for only one of you.");
+  CHECK(DescribeServiceError("content_unknown") == "That session does not say which downloadable content it uses.");
+  CHECK(DescribeServiceError("content_unverified") == "Your downloadable content could not be verified.");
   CHECK(DescribeServiceError("banned") == "This player is banned from online play.");
 }
 

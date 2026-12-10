@@ -22,8 +22,11 @@ bool MountCacheDevice(rex::filesystem::IFileSystem& file_system, const std::file
     return false;
   }
 
-  const rex::filesystem::MountEntry entry{std::string(kCacheMountPath), rex::filesystem::ProviderType::kHostDirectory,
-                                          host_path, rex::filesystem::MountFlags::kWritable, {}};
+  rex::filesystem::MountEntry entry;
+  entry.path = std::string(kCacheMountPath);
+  entry.type = rex::filesystem::ProviderType::kHostDirectory;
+  entry.source = host_path;
+  entry.flags = rex::filesystem::MountFlags::kWritable;
   if (auto mounted = file_system.Mount(entry); !mounted) {
     REXLOG_ERROR("Cache device: failed to mount {} at {}: {}", kCacheMountPath, host_path.string(),
                  mounted.error().message);

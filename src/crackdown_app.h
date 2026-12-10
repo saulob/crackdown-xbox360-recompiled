@@ -197,7 +197,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     REX_TRY_VOID(GetTitleRuntime().GetTitlePaths().game_root.SetText(rex::SettingLayer::kTitle,
                                                                        crackdown::Utf8(port_folder / "game")));
     REX_TRY_VOID(GetInput().GetSettings().shared_pads.SetText(rex::SettingLayer::kTitle, "true"));
-    REX_TRY_VOID(GetInput().GetSettings().pad_focus_gate.SetText(rex::SettingLayer::kTitle, "true"));
+    REX_TRY_VOID(GetInput().GetSettings().background_input.SetText(rex::SettingLayer::kTitle, "false"));
     REX_TRY_VOID(GetUI().GetSettings().title.SetText(rex::SettingLayer::kTitle, kWindowTitle));
     if (crackdown::RunningBuild() == crackdown::content::GuestBuild::kTitleUpdate6) {
       REX_TRY_VOID(GetTitleRuntime().GetTitlePaths().update_root.SetText(

@@ -145,6 +145,7 @@ std::optional<PlayerMatchAd> ReadPlayerMatch(const json::Value& row) {
   ad.privacy = StringOf(row.Find("privacy"));
   ad.mode = StringOf(row.Find("mode"));
   ad.required = uint32_t(IntOf(row.Find("requires"))) & kContentMask;
+  ad.content_stated = row.Find("requires") && row.Find("requires")->IsNumber();
   if (const json::Value* rules = row.Find("rules"); rules && rules->IsObject()) {
     for (const auto& [key, value] : rules->AsObject()) {
       if (value.IsNumber()) ad.rules.emplace_back(key, IntOf(&value));
@@ -171,7 +172,7 @@ std::optional<std::vector<LobbySession>> ReadLobbySessions(const json::Value* v)
     s.guest = StringOf(row.Find("guest"));
     s.build = IntOf(row.Find("build"));
     s.required = uint32_t(IntOf(row.Find("requires"))) & kContentMask;
-    s.missing = uint32_t(IntOf(row.Find("missing"))) & kContentMask;
+    s.content = StringOf(row.Find("content"));
     s.joinable = BoolOf(row.Find("joinable"), false);
     s.friend_host = BoolOf(row.Find("friend"), false);
     if (const json::Value* age = row.Find("age_ms"); age && age->IsNumber()) s.age_ms = age->AsInt64().value_or(0);
@@ -502,6 +503,8 @@ PlayerMatchAd InviteAd(const AcceptedInvite& invite) {
   ad.slots = invite.slots;
   ad.qos = invite.qos;
   ad.attributes = invite.attributes;
+  ad.required = invite.required;
+  ad.content_stated = invite.content_stated;
   return ad;
 }
 std::string EncodePlayerMatchJoin(int seq, const std::string& session) {
@@ -641,6 +644,10 @@ std::string DescribeServiceError(const std::string& code) {
   if (code == "unauthorized" || code == "other_game" || code == "bad_guest") return "The online service did not accept this game.";
   if (code == "banned") return "This player is banned from online play.";
   if (code == "content_missing") return "That session needs downloadable content you do not have.";
+  if (code == "content_mismatch") return "You have downloadable content that session does not have.";
+  if (code == "getting_busy_mismatch") return "Getting Busy is on for only one of you.";
+  if (code == "content_unknown") return "That session does not say which downloadable content it uses.";
+  if (code == "content_unverified") return "Your downloadable content could not be verified.";
   if (code == "not_visible") return "That player is no longer listed.";
   if (code == "unreachable" || code == "link_lost" || code == "timeout") return "Unable to reach online service.";
   if (code == "relay_unavailable") return "The connection through the online service is not available.";

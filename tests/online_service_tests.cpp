@@ -120,6 +120,8 @@ struct Rig {
   bool beacon_throws = false;
   std::vector<std::string> beacons;
   std::vector<AcceptedInvite> delivered;
+  std::vector<std::string> refused;
+  std::vector<std::pair<std::string, std::string>> invite_refusals;
   ConnectionReport test_result;
   ConnectionTestRequest test_request;
   std::unique_ptr<OnlineService> service;
@@ -172,6 +174,10 @@ struct Rig {
     config.invite_accepted = [this](const AcceptedInvite& invite) {
       delivered.push_back(invite);
       if (delivered_probe) probe_saw_party = service->party().has_value();
+    };
+    config.refused = [this](const std::string& code) { refused.push_back(code); };
+    config.invite_refused = [this](const std::string& player, const std::string& code) {
+      invite_refusals.emplace_back(player, code);
     };
     config.test_beacon = [this](const std::string& path) {
       beacons.push_back(path);
@@ -281,7 +287,7 @@ struct Rig {
 std::string SearchAnswerFor(int slots) {
   return std::string("\"sessions\":[{\"session\":\"") + kSession + "\",\"player\":\"" + kFriendA +
          "\",\"name\":\"SauloB\",\"guest\":\"base\",\"build\":1,\"slots\":" + std::to_string(slots) +
-         ",\"rules\":{},\"platform\":\"Windows\",\"version\":\"0.2.2\"}]";
+         ",\"rules\":{},\"platform\":\"Windows\",\"version\":\"0.2.2\",\"requires\":0}]";
 }
 
 
@@ -880,7 +886,7 @@ std::string InviteWithSession(const char* id, const char* session) {
 // The party's own advertisement as a member's search reads it, with the host's QoS listen data.
 std::string PartyAdAnswer(const std::string& session, const char* qos) {
   return std::string("\"sessions\":[{\"session\":\"") + session + "\",\"player\":\"" + kFriendA +
-         "\",\"name\":\"SauloB\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{},\"qos\":\"" + qos + "\"}]";
+         "\",\"name\":\"SauloB\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{},\"qos\":\"" + qos + "\",\"requires\":0}]";
 }
 
 void ReadHostAd(Rig& rig, const std::string& session = kSession, const char* qos = "4352414b") {
@@ -1920,6 +1926,48 @@ void TestRefusedInviteKeepsTheServicesReason() {
   CHECK(rig.service->InviteFailureReason(kFriendB) == "not_in_game");
 }
 
+void TestARefusedInviteIsPresentedOnceAndLeavesTheSessionUsable() {
+  Rig rig;
+  InPartyAsHost(rig);
+  const auto reasons = [&rig] {
+    std::vector<std::string> codes;
+    for (const auto& refusal : rig.invite_refusals) codes.push_back(refusal.second);
+    return codes;
+  };
+
+  rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendB, "Zed", true, "online", "tu6", false) + "}");
+  const int before = rig.Count("invite.send");
+  CHECK(!rig.service->InviteToParty(kFriendB));
+  CHECK(rig.Count("invite.send") == before);
+  CHECK(rig.service->InviteFailureReason(kFriendB) == "version_mismatch");
+  CHECK(rig.service->InviteStatus(kFriendB) == InviteDelivery::kFailed);
+  CHECK(reasons() == std::vector<std::string>{"version_mismatch"});
+  CHECK(rig.invite_refusals[0].first == kFriendB);
+
+  rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendB, "Zed", true, "online", "base", true, false) + "}");
+  CHECK(!rig.service->InviteToParty(kFriendB));
+  CHECK(reasons().back() == "not_in_game" && reasons().size() == 2);
+
+  rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendB, "Zed", true) + "}");
+  for (const char* code : {"content_missing", "content_mismatch", "getting_busy_mismatch", "content_unknown"}) {
+    CHECK(rig.service->InviteToParty(kFriendB));
+    rig.Reply("invite.send", {}, code);
+    CHECK(reasons().back() == code && rig.service->InviteFailureReason(kFriendB) == code);
+    CHECK(rig.service->InviteStatus(kFriendB) == InviteDelivery::kFailed);
+  }
+  CHECK(reasons().size() == 6);
+
+  CHECK(rig.service->party().has_value() && rig.service->CanInvite());
+  CHECK(rig.service->InviteToParty(kFriendB));
+  rig.Reply("invite.send", "\"invite\":\"i2\"");
+  CHECK(rig.service->InviteStatus(kFriendB) == InviteDelivery::kSent);
+  CHECK(rig.service->InviteFailureReason(kFriendB).empty() && reasons().size() == 6);
+
+  CHECK(rig.service->InviteToParty(kFriendB));
+  rig.Reply("invite.send", {}, "already_invited");
+  CHECK(rig.service->InviteStatus(kFriendB) == InviteDelivery::kSent && reasons().size() == 6);
+}
+
 void TestGameClosedEndsASentInviteWithAnExplanation() {
   Rig rig;
   InPartyAsHost(rig);
@@ -2467,14 +2515,15 @@ void TestOnlineOffCreatesNoPartyOrRoom() {
 void TestHelloCarriesContentAndHostCarriesSessionOptions() {
   Rig rig;
   rig.Enable();
+  rig.service->SetCompatibility(kGuestBase, kContentFreeForAll);
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  CHECK(Contains(rig.LastRequest("hello"), "\"content\":0"));
+  CHECK(Contains(rig.LastRequest("hello"), "\"content\":1"));
   rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me + "\"");
   SessionOptions options;
   options.privacy = kPrivacyPublic;
   options.mode = "street_race";
-  options.required = kContentFreeForAll | 0x30;
+  options.required = 0x30;
   rig.service->HostPlayerMatch({}, 2, options);
   const std::string host = rig.LastRequest("pm.host");
   CHECK(Contains(host, "\"privacy\":\"public\"") && Contains(host, "\"mode\":\"street_race\"") &&
@@ -2482,7 +2531,10 @@ void TestHelloCarriesContentAndHostCarriesSessionOptions() {
   rig.service->CancelPlayerMatch();
   rig.service->HostPlayerMatch({});
   CHECK(Contains(rig.LastRequest("pm.host"), "\"privacy\":\"friends\"") &&
-        Contains(rig.LastRequest("pm.host"), "\"mode\":\"campaign\"") && Contains(rig.LastRequest("pm.host"), "\"requires\":0"));
+        Contains(rig.LastRequest("pm.host"), "\"mode\":\"campaign\"") && Contains(rig.LastRequest("pm.host"), "\"requires\":1"));
+  rig.service->CancelPlayerMatch();
+  rig.service->HostPlayerMatch({}, 2, SessionOptions{kPrivacyFriends, "campaign", kContentFourPlay});
+  CHECK(Contains(rig.LastRequest("pm.host"), "\"requires\":1"));
 }
 
 void TestChangedContentGreetsAgainOutsideALobby() {
@@ -2510,10 +2562,10 @@ void TestChangedContentGreetsAgainOutsideALobby() {
   CHECK(link->closed);
 }
 
-std::string SessionRow(const char* session, bool joinable, int missing = 0) {
+std::string SessionRow(const char* session, bool joinable, const char* content = "") {
   return std::string("{\"session\":\"") + session + "\",\"name\":\"Zed\",\"mode\":\"campaign\",\"privacy\":\"public\"," +
-         "\"players\":1,\"capacity\":2,\"guest\":\"base\",\"build\":1,\"requires\":0,\"missing\":" +
-         std::to_string(missing) + ",\"joinable\":" + (joinable ? "true" : "false") +
+         "\"players\":1,\"capacity\":2,\"guest\":\"base\",\"build\":1,\"requires\":0,\"content\":\"" +
+         content + "\",\"joinable\":" + (joinable ? "true" : "false") +
          ",\"friend\":false,\"age_ms\":1200,\"transport\":\"\"}";
 }
 
@@ -2528,11 +2580,11 @@ void TestPublicSessionsAreReadWhileTheLobbyIsShownAndJoinedFromIt() {
   rig.Tick(1);
   CHECK(rig.Count("lobby.sessions") == 1);  // one read at a time
   rig.Reply("lobby.sessions", "\"sessions\":[" + SessionRow("1111222233334444", true) + "," +
-                                  SessionRow("5555666677778888", false, 1) + "]");
+                                  SessionRow("5555666677778888", false, "content_missing") + "]");
   Snapshot shown = rig.service->snapshot();
   CHECK(shown.lobby.sessions_supported && shown.lobby.sessions_fetched && shown.lobby.sessions.size() == 2);
   CHECK(shown.lobby.sessions[0].joinable && shown.lobby.sessions[0].capacity == 2 && shown.lobby.sessions[0].age_ms == 1200);
-  CHECK(!shown.lobby.sessions[1].joinable && shown.lobby.sessions[1].missing == kContentFreeForAll);
+  CHECK(!shown.lobby.sessions[1].joinable && shown.lobby.sessions[1].content == "content_missing");
   CHECK(!rig.service->JoinLobbySession("5555666677778888"));  // not joinable
   CHECK(!rig.service->JoinLobbySession("9999999999999999"));  // not listed
   CHECK(rig.service->JoinLobbySession("1111222233334444"));
@@ -2565,6 +2617,123 @@ void TestARefusedLobbyJoinIsExplainedAndRereadsTheList() {
   rig.Reply("lobby.sessions", "\"sessions\":[{\"session\":\"x\"}]");
   CHECK(rig.service->snapshot().lobby.sessions_failed);
   CHECK(rig.service->snapshot().lobby.sessions.size() == 1);
+}
+
+std::string AdWithContent(const std::string& requires_field) {
+  return std::string("\"sessions\":[{\"session\":\"") + kSession + "\",\"player\":\"" + kFriendA +
+         "\",\"name\":\"SauloB\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{},\"qos\":\"4352414b\"" +
+         requires_field + "}]";
+}
+
+void TestJoinComparesTheHostsContentBeforeAnythingIsSent() {
+  constexpr uint32_t kFfa = kContentFreeForAll | kContentKeysToTheCity;
+  struct Case {
+    uint32_t local;
+    const char* requires_field;
+    const char* refusal;  // empty: the join is sent
+  };
+  const Case cases[] = {
+      {0, ",\"requires\":0", ""},
+      {kFfa, ",\"requires\":9", ""},
+      {kFfa | kContentGettingBusy, ",\"requires\":13", ""},
+      {0, ",\"requires\":9", "content_missing"},
+      {0, ",\"requires\":2", "content_missing"},
+      {kContentFourPlay, ",\"requires\":9", "content_missing"},
+      {kFfa, ",\"requires\":0", "content_mismatch"},
+      {kContentFourPlay, ",\"requires\":0", "content_mismatch"},
+      {kFfa | kContentFourPlay, ",\"requires\":9", "content_mismatch"},
+      {kFfa | kContentGettingBusy, ",\"requires\":9", "getting_busy_mismatch"},
+      {kFfa, ",\"requires\":13", "getting_busy_mismatch"},
+      {0, "", "content_unknown"},
+      {kFfa, "", "content_unknown"},
+      {kContentUnverified, ",\"requires\":0", "content_unverified"},
+      {kContentUnverified | kFfa, ",\"requires\":9", "content_unverified"},
+  };
+  for (const Case& test : cases) {
+    Rig rig;
+    rig.service->SetCompatibility(kGuestBase, test.local);
+    rig.SignInWithFriends();
+    rig.service->SetPlayerMatchSearch(true);
+    rig.Tick(3.5);
+    rig.Reply("pm.search", AdWithContent(test.requires_field));
+    CHECK(rig.service->PlayerMatchResults().size() == 1);
+    const std::string refusal = test.refusal;
+    CHECK(rig.service->JoinPlayerMatch(kSession) == refusal.empty());
+    CHECK(rig.Count("pm.join") == (refusal.empty() ? 1 : 0));
+    if (refusal.empty()) continue;
+    CHECK(!rig.service->JoinAnswer().pending && rig.service->JoinAnswer().refused == refusal);
+    CHECK(rig.service->snapshot().notice == DescribeJoinError(refusal));
+    CHECK(rig.CountLogs("player_match join refused code=" + refusal) == 1);
+  }
+}
+
+void TestHostsAdvertiseTheirOwnContentAndUnverifiedContentNeverHostsOrInvites() {
+  Rig rig;
+  rig.service->SetCompatibility(kGuestBase, kContentFreeForAll | kContentKeysToTheCity | kContentGettingBusy);
+  rig.SignInWithFriends();
+  SessionOptions options;
+  options.required = 0;
+  rig.service->HostPlayerMatch({}, 2, options);
+  CHECK(Contains(rig.LastRequest("pm.host"), "\"requires\":13"));
+
+  Rig unverified;
+  unverified.service->SetCompatibility(kGuestBase, kContentUnverified | kContentFourPlay);
+  unverified.SignInWithFriends();
+  CHECK(unverified.service->ContentUnverified());
+  unverified.service->HostPlayerMatch({}, 2, {});
+  CHECK(unverified.Count("pm.host") == 0);
+  CHECK(unverified.service->snapshot().notice == DescribeServiceError("content_unverified"));
+  CHECK(unverified.CountLogs("player_match host refused code=content_unverified") == 1);
+  CHECK(Contains(unverified.LastRequest("hello"), "\"content\":2"));
+  unverified.service->CreateParty();
+  unverified.Reply("party.create", AccessBody(1, PartyJson({MemberJson(1, unverified.me.c_str(), "Saulo")})));
+  CHECK(!unverified.service->InviteToParty(kFriendA));
+  CHECK(unverified.service->InviteFailureReason(kFriendA) == "content_unverified" && unverified.Count("invite.send") == 0);
+
+  Rig invited;
+  invited.service->SetCompatibility(kGuestBase, kContentUnverified);
+  invited.SignInWithFriends();
+  invited.Feed(InviteWithSession("i1", kSession));
+  CHECK(!invited.service->AcceptPartyInvite("i1") && invited.Count("invite.accept") == 0);
+  CHECK(invited.service->snapshot().notice == DescribeServiceError("content_unverified"));
+}
+
+void TestAnAcceptedInviteIsJoinedOnlyWithTheContentItAdvertised() {
+  Rig matching;
+  matching.service->SetCompatibility(kGuestBase, kContentFreeForAll | kContentKeysToTheCity);
+  matching.SignInWithFriends();
+  matching.Feed(InviteWithSession("i1", kSession));
+  CHECK(matching.service->AcceptPartyInvite("i1"));
+  matching.Reply("invite.accept", AccessBody(2, PartyJson({MemberJson(1, kFriendA, "SauloB", "connected"), MemberJson(2, matching.me.c_str(), "Saulo")})));
+  matching.Reply("pm.search", AdWithContent(",\"requires\":9"));
+  CHECK(matching.service->AcceptedInviteInfo() && matching.service->AcceptedInviteInfo()->content_stated &&
+        matching.service->AcceptedInviteInfo()->required == 9);
+  CHECK(matching.service->JoinPlayerMatch(kSession));
+
+  Rig lacking;
+  lacking.SignInWithFriends();
+  lacking.Feed(InviteWithSession("i1", kSession));
+  CHECK(lacking.service->AcceptPartyInvite("i1"));
+  lacking.Reply("invite.accept", AccessBody(2, PartyJson({MemberJson(1, kFriendA, "SauloB", "connected"), MemberJson(2, lacking.me.c_str(), "Saulo")})));
+  lacking.Reply("pm.search", AdWithContent(",\"requires\":9"));
+  CHECK(!lacking.service->JoinPlayerMatch(kSession));
+  CHECK(lacking.service->JoinAnswer().refused == "content_missing" && lacking.Count("pm.join") == 0);
+  CHECK(!lacking.service->AcceptedInviteInfo());
+}
+
+void TestRefusalsReachTheGameThroughTheRefusedCallback() {
+  Rig rig;
+  rig.service->SetCompatibility(kGuestBase, 0);
+  rig.SignInWithFriends();
+  rig.service->SetPlayerMatchSearch(true);
+  rig.Tick(3.5);
+  rig.Reply("pm.search", AdWithContent(",\"requires\":9"));
+  CHECK(!rig.service->JoinPlayerMatch(kSession));
+  CHECK(rig.refused == std::vector<std::string>({"content_missing"}));
+  CHECK(rig.service->PlayerMatchResults().size() == 1);
+  rig.service->RefuseJoin(kSession, "content_mismatch");
+  CHECK(rig.refused.back() == "content_mismatch");
+  CHECK(rig.service->JoinAnswer().refused == "content_mismatch");
 }
 
 }  // namespace
@@ -2603,6 +2772,7 @@ int main() {
   TestLauncherOnlyFriendIsOnlineButNotOffered();
   TestInviteToAFriendWhoseGameIsNotOpenIsRefusedHere();
   TestRefusedInviteKeepsTheServicesReason();
+  TestARefusedInviteIsPresentedOnceAndLeavesTheSessionUsable();
   TestGameClosedEndsASentInviteWithAnExplanation();
   TestGamePresenceFollowsTheGameAndResetsWithTheConnection();
   TestABuildChangeGreetsAgainAndKeepsTheGamePresence();
@@ -2640,6 +2810,10 @@ int main() {
   TestAKickEndsEvenALiveDirectGame();
   TestLinkStatesReachANewRoomConnection();
   TestJoinAnswerTellsTheGame();
+  TestJoinComparesTheHostsContentBeforeAnythingIsSent();
+  TestHostsAdvertiseTheirOwnContentAndUnverifiedContentNeverHostsOrInvites();
+  TestAnAcceptedInviteIsJoinedOnlyWithTheContentItAdvertised();
+  TestRefusalsReachTheGameThroughTheRefusedCallback();
   TestARefusedAdvertisementIsRetriedSoon();
   TestARelayedPairFollowsTheRoomBack();
   TestARelayedPairThatNeverGetsItsRoomBackFails();

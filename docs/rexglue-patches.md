@@ -1,12 +1,12 @@
 # ReXGlue patches
 
-Baseline: ReXGlue v0.10.0 (`patches/rexglue-sdk/baseline.env`). Only `rexruntime` and `rexgpu-xenos` are rebuilt, and the
+Baseline: ReXGlue v0.14.0 (`patches/rexglue-sdk-v0.14/baseline.env`, selected by `patches/rexglue-sdk-stack.env`). Only `rexruntime` and `rexgpu-xenos` are rebuilt, and the
 result is installed over the stock files in `tools/rexglue`. The game compiles against the stock SDK headers, so a patch
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 88 patches are common, 34 are Windows only and
-24 are Linux only, so 122 apply on Windows and 112 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 91 patches are common, 35 are Windows only and
+21 are Linux only, so 126 apply on Windows and 112 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
 
@@ -108,9 +108,9 @@ and the GPU plugin.
 | 0113 | all | `include/rex/graphics/device_loss.h` atomic first-fault GPU device-loss monitor, D3D12/Vulkan error classification, recursion-guarded diagnostics, bounded Vulkan VRAM fallback helper, idempotent `CommandProcessor::Shutdown`, and preserved fatal diagnostic in `GraphicsSystem::OnHostGpuLossFromAnyThread` |
 | 0114 | all | `PipelineCache::StorageWriteThread` (D3D12 and Vulkan) no longer waits on the request condition while a shader or pipeline flush is pending |
 | 0115 | windows | D3D12 `d3d12_crash_tracking` (DRED before device creation), bounded DRED breadcrumbs and page-fault allocation logging, HRESULT checks on command allocator/list Reset, Close, and fence Signal, bounded fence waits and `UINT64_MAX` detection, safe async submission teardown on device loss, and presenter `DEVICE_HUNG`/`DRIVER_INTERNAL_ERROR` handling |
-| 0116 | windows | D3D12 backs size-0 `kInvalidVertex` fetches with 4 KiB in tiled shared memory, clamps size-0 DXBC vertex fetches to zero, and sizes 3D-as-2D scaled resolve wrappers to the scaled slice |
+| 0116 | windows | D3D12 backs size-0 `kInvalidVertex` fetches with 4 KiB in tiled shared memory, and sizes 3D-as-2D scaled resolve wrappers to the scaled slice |
 | 0117 | all | Vulkan optional `VK_EXT_device_fault` enablement (ABI-preserving), null-device memory fallback, bounded VRAM allocation fallback on `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and bounded submission tracker fence waits |
-| 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing, SPIR-V size-0 vertex fetch zero-clamp, and scaled 3D-as-2D wrapper dimensions |
+| 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing, and scaled 3D-as-2D wrapper dimensions (since v0.14 both translators read 0 for fetch words outside the buffer upstream, c7a1a0a and 5888ccf) |
 | 0119 | all | SDL audio callback restores the queue semaphore credit when `SDL_PutAudioStreamData` fails, preventing permanent queue shrinkage |
 | 0120 | all | `audio_sdl_device_sample_frames` (default 0, 0-8192, restart) configures `SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES` and logs the negotiated device period in frames |
 | 0121 | all | `RaiseAudioThreadPriority` raises the audio callback worker and XMA decoder threads to time-critical priority on Windows, and `XThread::SetPriority` raises guest audio mix threads (priority 15/16) to `kHighest` |
@@ -151,6 +151,8 @@ and the GPU plugin.
 | 0181 | all | in-game ImGui loads a system vector font (Segoe UI or Arial; Noto Sans, DejaVu Sans or Liberation Sans on Linux) and sets `io.DisplayFramebufferScale` to the content scale so glyphs bake at the framebuffer density; the logical size is 14 px (it was 12); the bitmap font stays as the fallback |
 | 0182 | all | `NATIVE_UI_HD` session log lines from shared GPU code: each distinct resolve (guest region, surface pitch, samples, draw resolution scale, host copy size, destination) up to 48, and each distinct 2D texture the draws bind (size, format, filters, tiling) up to 96 |
 | 0183 | all | `WSAWaitForMultipleEvents` waits for any event when the guest does not ask for all of them (the flag was passed as the kernel wait type, which inverts it); the native co-op connection thread waits on the stream and VDP events this way |
+| 0184 | all | `StfsCreateDevice` uses the host folder Crackdown mounts at `\Device\cache0` as the title's cache device and keeps its files when the title formats it; upstream (dd8edce) refused the call because the name was already mounted |
+| 0185 | all | `FileSystem::OpenFrom` checks that a file is still on disk against the parent that holds its node, not the folder of the requested path; a link to a file of another mount no longer loses the target's backings and opens like it stats |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

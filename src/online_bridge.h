@@ -44,9 +44,19 @@ void SetGuestEvent(uint32_t handle, bool signaled);
 void MarkOverlappedPending(uint32_t overlapped);
 void CompleteOverlapped(uint32_t overlapped, uint32_t result);
 void CompleteOverlapped(uint32_t overlapped, uint32_t result, uint32_t extended, uint32_t length);
+// What a waiting completion finishes with; a bare result is an error that is also the extended error.
+struct OverlappedAnswer {
+  uint32_t result = 0;
+  uint32_t extended = 0;
+  uint32_t length = 0;
+  OverlappedAnswer(uint32_t result_code) : OverlappedAnswer(result_code, result_code) {}
+  OverlappedAnswer(uint32_t result_code, uint32_t extended_error)
+      : result(result_code), extended(extended_error), length(result_code ? 0xFFFFFFFFu : 0) {}
+};
+
 // On the completion worker: waits (bounded by `limit`) until `ready` is true, then completes with `result()`.
 void CompleteOverlappedWhen(uint32_t overlapped, std::chrono::milliseconds limit, std::function<bool()> ready,
-                            std::function<uint32_t()> result);
+                            std::function<OverlappedAnswer()> result);
 // Drops a wait whose block the title has taken back.
 void ForgetOverlappedWait(uint32_t overlapped);
 

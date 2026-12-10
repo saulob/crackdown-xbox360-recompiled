@@ -1,0 +1,52 @@
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 2b38f2a..5fe4ffd 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -13,6 +13,7 @@
+ #include <array>
+ #include <atomic>
+ #include <bit>
++#include <chrono>
+ #include <cstring>
+ #include <optional>
+ #include <span>
+@@ -21,6 +22,10 @@
+ #include <utility>
+ #include <vector>
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#endif
++
+ #include <format>
+ 
+ #include <rex/assert.h>
+@@ -770,7 +775,27 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+       reinterpret_cast<size_t>(host_address) >= reinterpret_cast<size_t>(physical_membase_)) {
+     return false;
+   }
+-  std::unique_lock lock(watch_mutex_);
++  std::unique_lock lock(watch_mutex_, std::defer_lock);
++#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)
++  if (is_write && !lock.try_lock()) {
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(20);
++    do {
++      for (int i = 0; i < 4; ++i) {
++#if defined(__x86_64__) || defined(_M_X64)
++        _mm_pause();
++#else
++        __builtin_arm_yield();
++#endif
++      }
++      if (lock.try_lock()) {
++        break;
++      }
++    } while (std::chrono::steady_clock::now() < deadline);
++  }
++#endif
++  if (!lock.owns_lock()) {
++    lock.lock();
++  }
+   u32 virtual_address = HostToGuestVirtual(host_address);
+   BaseHeap* heap = LookupHeap(virtual_address);
+   if (!heap) {

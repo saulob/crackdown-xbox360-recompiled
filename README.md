@@ -300,9 +300,9 @@ git clone --recurse-submodules https://github.com/saulob/crackdown-xbox360-recom
 
 In an existing clone, run `git submodule update --init --recursive`.
 
-1. Install Visual Studio with the C++ and LLVM/Clang components.
+1. Install Visual Studio with the C++ and LLVM/Clang components (Clang 22 or newer).
 2. Extract the files of your disc into `game\assets`, so that `game\assets\Default.xex` exists.
-3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.13.0, checks `Default.xex` and generates the base game's C++ into `generated\default`. For Title Update 6, run `.\tools\codegen-tu6.ps1` (it takes your Title Update 6 package with `-UpdatePackage`) to generate `generated\tu6`; without it the build carries the base game only.
+3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.14.0, checks `Default.xex` and generates the base game's C++ into `generated\default`. For Title Update 6, run `.\tools\codegen-tu6.ps1` (it takes your Title Update 6 package with `-UpdatePackage`) to generate `generated\tu6`; without it the build carries the base game only.
 4. `.\tools\build.ps1` builds `build\crackdown.exe`, one executable with both guests. It first checks, by content hash, that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk-v0.13`, selected by `patches\rexglue-sdk-stack.env`) and rebuilds them from the SDK source when they were not (network access the first time). It rebuilds incrementally, does not regenerate the C++, and says when that is stale.
 5. `.\tools\package-release.ps1` makes the release ZIP in `dist\`. It builds the same way, builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`), refuses to package a runtime that does not match the patches, and publishes nothing.
 6. `.\tools\test.ps1` builds and runs the tests that need no game files.

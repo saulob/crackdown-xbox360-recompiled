@@ -1,0 +1,80 @@
+Lets the application set the heading of the achievement unlocked notification, so a title shown in another
+language does not announce its achievements in English.
+
+rex::ui::SetAchievementToastHeading is exported from rexui through the new public header
+rex/ui/achievement_toast_text.h; without a call the heading stays "Achievement Unlocked".
+
+diff --git a/include/rex/ui/achievement_toast_text.h b/include/rex/ui/achievement_toast_text.h
+new file mode 100644
+index 0000000..6592fdb
+--- /dev/null
++++ b/include/rex/ui/achievement_toast_text.h
+@@ -0,0 +1,21 @@
++/**
++ * @file        ui/achievement_toast_text.h
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++#pragma once
++#include <string_view>
++
++#include <rex/platform.h>
++
++namespace rex::ui {
++
++/**
++ * Sets the heading of the achievement unlocked notification, for a title that is not in English.
++ *
++ * @param heading UTF-8 text; empty restores "Achievement Unlocked".
++ */
++REX_UI_API void SetAchievementToastHeading(std::string_view heading);
++
++}  // namespace rex::ui
+diff --git a/src/ui/overlay/achievement_toast.cpp b/src/ui/overlay/achievement_toast.cpp
+index f2923be..685314f 100644
+--- a/src/ui/overlay/achievement_toast.cpp
++++ b/src/ui/overlay/achievement_toast.cpp
+@@ -2,11 +2,33 @@
+ #include <imgui.h>
+ 
+ #include <algorithm>
++#include <mutex>
++#include <string>
+ 
++#include <rex/ui/achievement_toast_text.h>
+ #include <rex/ui/style.h>
+ 
+ namespace rex::ui {
+ 
++namespace {
++
++constexpr char kDefaultHeading[] = "Achievement Unlocked";
++
++std::mutex g_heading_mutex;
++std::string g_heading = kDefaultHeading;
++
++std::string Heading() {
++  std::lock_guard<std::mutex> lock(g_heading_mutex);
++  return g_heading;
++}
++
++}  // namespace
++
++void SetAchievementToastHeading(std::string_view heading) {
++  std::lock_guard<std::mutex> lock(g_heading_mutex);
++  g_heading = heading.empty() ? std::string(kDefaultHeading) : std::string(heading);
++}
++
+ AchievementToastDialog::AchievementToastDialog(const ModuleOverlayContext& context)
+     : AchievementNotificationDialog(context), icon_cache_(context.achievements) {}
+ 
+@@ -81,7 +103,7 @@ bool AchievementToastDialog::Draw(ImGuiIO& io) {
+ 
+     ImGui::BeginGroup();
+     ImGui::PushStyleColor(ImGuiCol_Text, faded(s.title));
+-    ImGui::TextUnformatted("Achievement Unlocked");
++    ImGui::TextUnformatted(Heading().c_str());
+     ImGui::PopStyleColor();
+     ImGui::TextUnformatted(toast.achievement.label.c_str());
+     ImGui::SameLine();

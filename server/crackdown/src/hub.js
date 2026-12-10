@@ -9,8 +9,8 @@ import { PROTECTION, RateLimiter, checkedCounts } from './abuse.js';
 import { Metrics, SAMPLE_MS, countryCode, platformCategory, sampleBucket, versionCategory } from './metrics.js';
 import { hmacSha256Hex, sha256Hex, toHex } from './sha256.js';
 import {
-  BUCKETS, CAPABILITIES, GAME_ID, LIMITS, MAX_PARTY, PROTOCOL, ProtocolError, canJoinSession, compatibleGuests, fail, ipGroup,
-  isInt, isLocalAddress, isObject, joinTokenHash, missingContent, normalizeFriendCode, parseHello, parseLobbyPublish,
+  BUCKETS, CAPABILITIES, CONTENT_MASK, GAME_ID, LIMITS, MAX_PARTY, PROTOCOL, ProtocolError, canJoinSession, compatibleGuests, fail, ipGroup,
+  contentRefusal, isInt, isLocalAddress, isObject, joinTokenHash, normalizeFriendCode, parseHello, parseLobbyPublish,
   parseGamePresence, parseLobbyRevision, parseSessionSettings, takeToken,
 } from './protocol.js';
 import { TelemetryStore, isDiag, parseBatch } from './telemetry.js';
@@ -1172,9 +1172,10 @@ export class Hub {
       this.countReject('online_protocol', att.player);
       fail('version_mismatch');
     }
-    if (missingContent(att, ad.requires)) {
-      this.countReject('content_missing', att.player);
-      fail('content_missing');
+    const refusal = contentRefusal(att, ad.requires);
+    if (refusal) {
+      this.countReject(refusal, att.player);
+      fail(refusal);
     }
     const party = this.partyRow(ad.party);
     if (!party) fail('not_found');
@@ -1219,11 +1220,11 @@ export class Hub {
     const owner = this.playerRow(ad.owner);
     const members = this.membersOf(ad.party).length;
     const capacity = Math.min(ad.slots, this.maxParty);
-    const missing = missingContent(viewer, ad.requires);
+    const content = contentRefusal(viewer, ad.requires);
     return {
       session: ad.id, name: this.displayName(ad.owner, owner?.name ?? DEFAULT_NAME), mode: ad.mode, privacy: ad.privacy,
-      players: members, capacity, guest: ad.guest, build: ad.build, requires: ad.requires, missing,
-      joinable: members < capacity && missing === 0, friend: friends.has(ad.owner),
+      players: members, capacity, guest: ad.guest, build: ad.build, requires: ad.requires, content,
+      joinable: members < capacity && content === '', friend: friends.has(ad.owner),
       age_ms: this.host.now() - ad.created, transport: party?.relayed ? 'relay' : '',
     };
   }
@@ -1560,7 +1561,8 @@ const HANDLERS = {
     if (pending.some((i) => i.target === target)) fail('already_invited');
     if (!compatibleGuests(recipient.att, mine.party)) fail('version_mismatch');
     const invitedAd = this.adOf(mine.party.id);
-    if (invitedAd && missingContent(recipient.att, invitedAd.requires)) fail('content_missing');
+    const invitedRefusal = invitedAd ? contentRefusal(recipient.att, invitedAd.requires) : '';
+    if (invitedRefusal) fail(invitedRefusal);
     if (this.membersOf(mine.party.id).length >= this.capacityOf(mine.party.id)) {
       this.recordPartyFull(att, 'invite', mine.party.diag);
       fail('party_full');
@@ -1606,9 +1608,10 @@ const HANDLERS = {
       fail('version_mismatch');
     }
     const acceptedAd = this.adOf(party.id);
-    if (acceptedAd && missingContent(att, acceptedAd.requires)) {
-      this.countReject('content_missing', att.player);
-      fail('content_missing');
+    const acceptedRefusal = acceptedAd ? contentRefusal(att, acceptedAd.requires) : '';
+    if (acceptedRefusal) {
+      this.countReject(acceptedRefusal, att.player);
+      fail(acceptedRefusal);
     }
     const members = this.membersOf(party.id);
     if (members.length >= this.capacityOf(party.id)) {
@@ -1662,7 +1665,7 @@ const HANDLERS = {
     const attributes = msg.attributes ?? '';
     if (typeof attributes !== 'string' || !ATTRIBUTE_DATA.test(attributes)) fail('bad_request', 'attributes expected');
     const settings = parseSessionSettings(msg);
-    if (missingContent(att, settings.requires)) fail('content_missing');
+    if (settings.requires !== ((att.content ?? 0) & CONTENT_MASK)) fail('bad_request', 'requires must be the host content');
     const existing = this.partyOf(att.player);
     if (existing && existing.member.slot !== 1) fail('not_host');
     const created = existing ? null : this.createParty(att);

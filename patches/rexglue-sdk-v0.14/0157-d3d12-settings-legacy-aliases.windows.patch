@@ -1,0 +1,18 @@
+Keeps the v0.10 flat names of the D3D12 settings the series adds working on the v0.12 gpu.d3d12 keys.
+
+diff --git a/src/base/settings/aliases.cpp b/src/base/settings/aliases.cpp
+index 0362184..8bf4de1 100644
+--- a/src/base/settings/aliases.cpp
++++ b/src/base/settings/aliases.cpp
+@@ -269,6 +269,11 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
+     {"vulkan_device", "gpu.vulkan.device"},
+     {"render_target_path_d3d12", "gpu.d3d12.render_target_path"},
+     {"render_target_path_vulkan", "gpu.vulkan.render_target_path"},
++    {"d3d12_async_submission", "gpu.d3d12.async_submission"},
++    {"d3d12_async_submission_draws", "gpu.d3d12.async_submission_draws"},
++    {"d3d12_crash_tracking", "gpu.d3d12.crash_tracking"},
++    {"d3d12_present_latency_wait", "gpu.d3d12.present_latency_wait"},
++    {"gpu_host_threads_avoid_cpu0", "gpu.d3d12.gpu_host_threads_avoid_cpu0"},
+ };
+ 
+ }  // namespace

@@ -30,6 +30,8 @@
 #include "online_bridge.h"
 #include "online_log.h"
 #include "notice_overlay.h"
+#include "online/invite_refusal.h"
+#include "online_refusal_text.h"
 #include "online_runtime.h"
 #include "player_match.h"
 #include "player_match_net.h"
@@ -90,7 +92,8 @@ bool DlcCovers(PPCContext& ctx, uint8_t* base, uint32_t features, uint32_t in_us
 
 enum class DlcMatch { kCompatible, kJoinerLacks, kHostLacks };
 
-// The title does not run its DLC check while connecting to an invitation, so every join runs it first.
+// The title's own capability rule on top of the content comparison: it runs on every join, as the title does not run it
+// while connecting to an invitation.
 DlcMatch CheckDlcMatch(PPCContext& ctx, uint8_t* base, const std::string& session) {
   const hooks::GuestCalls* calls = SelectedGuest().calls;
   std::optional<DlcUse> host;
@@ -204,7 +207,9 @@ FriendListWatch g_friend_watch;
 std::vector<LiveFriend> OnlineFriends() {
   std::vector<LiveFriend> friends;
   for (const online::Friend& known : Online().Friends()) {
-    friends.push_back({VirtualXuid(known.player), known.name, known.online});
+    const std::string status = !known.online ? std::string() : !known.compatible ? "Game versions do not match"
+                               : !known.game_open ? "In the launcher" : std::string();
+    friends.push_back({VirtualXuid(known.player), known.name, known.online, status});
   }
   return friends;
 }
@@ -415,26 +420,29 @@ void hooks::LiveSessionCreate(PPCContext& ctx, uint8_t* base, GuestFunction orig
     options.privacy = PrivacyOfOption(privacy);
     const int slots = int(std::clamp<uint32_t>(std::max(public_slots, private_slots), 2, online::kMaxParty));
     Online().HostPlayerMatch({}, slots, options);
+    if (Online().ContentUnverified()) ShowOnlineRefusal("content_unverified");
     CRACKDOWN_ONLINE_LOG("[XSESSION]", "host flags={:08X} slots={} privacy={} option={}", flags, slots,
                          options.privacy, privacy);
     Finish(ctx, overlapped, 0);
     return;
   }
   const bool started = compatible && Online().JoinPlayerMatch(join_session);
-  if (!compatible) Online().RefuseJoin(join_session, dlc == DlcMatch::kHostLacks);
+  const std::string rule_refusal = dlc == DlcMatch::kHostLacks ? "content_mismatch" : "content_missing";
+  if (!compatible) Online().RefuseJoin(join_session, rule_refusal);
   CRACKDOWN_ONLINE_LOG("[XSESSION]", "join session={} started={}", join_session, started);
   const auto ready = [generation, compatible] {
     return !compatible || !g_session.Current(generation) || !Online().JoinAnswer().pending;
   };
-  const auto result = [join_session, generation, compatible] {
+  const auto result = [join_session, generation, compatible, rule_refusal] {
     // Deleted while joining: the answer is no longer about this session and must not end a later one.
     if (!g_session.Current(generation)) return JoinRefusalResult("link_lost");
     const online::OnlineService::PlayerMatchJoinAnswer answer =
-        compatible ? Online().JoinAnswer() : online::OnlineService::PlayerMatchJoinAnswer{false, "content_missing"};
+        compatible ? Online().JoinAnswer() : online::OnlineService::PlayerMatchJoinAnswer{false, rule_refusal};
     const uint32_t code = JoinRefusalResult(answer.pending ? std::string("link_lost") : answer.refused);
     if (code) {
       CRACKDOWN_ONLINE_EVENT("[XSESSION]", "join failed result={:08X} code={}", code,
                              answer.pending ? "timeout" : answer.refused);
+      if (!answer.pending) ShowOnlineRefusal(answer.refused);
       EndOnlineSession("join_refused");
     }
     return code;
@@ -607,18 +615,19 @@ void hooks::LiveInviteSend(PPCContext& ctx, uint8_t* base, GuestFunction origina
   const auto dispatch =
       std::make_shared<InviteDispatch>(std::move(players), std::move(routes), std::chrono::steady_clock::now());
   const auto ready = [dispatch] { return dispatch->Ready(std::chrono::steady_clock::now()); };
-  const auto result = [dispatch] {
-    const uint32_t code = dispatch->Result();
+  const auto result = [dispatch]() -> OverlappedAnswer {
+    const InviteAnswer answer = dispatch->Answer();
+    const uint32_t code = answer.result;
     const std::string reason = code ? dispatch->FailureReason() : std::string();
     static std::mutex reported_mutex;
     static std::string reported_line;
     const std::string line = std::format("result={} reason={}", code, reason.empty() ? "none" : reason);
     {
       std::lock_guard<std::mutex> lock(reported_mutex);
-      if (std::exchange(reported_line, line) != line) CRACKDOWN_ONLINE_EVENT("[XSESSION]", "invite send {}", line);
+      if (std::exchange(reported_line, line) != line || online::IsPermanentInviteRefusal(reason)) CRACKDOWN_ONLINE_EVENT("[XSESSION]", "invite send {}", line);
     }
-    if (code) ShowNotice(TrMessage(online::DescribeServiceError(reason.empty() ? "unreachable" : reason)));
-    return code;
+    if (code && reason == "unreachable") ShowInviteRefusal({}, reason);
+    return {code, answer.extended};
   };
   if (call->overlapped) {
     CompleteOverlappedWhen(call->overlapped, kInviteWaitLimit, ready, result);
@@ -627,7 +636,7 @@ void hooks::LiveInviteSend(PPCContext& ctx, uint8_t* base, GuestFunction origina
   }
   const auto limit = std::chrono::steady_clock::now() + kInviteWaitLimit;
   while (!ready() && std::chrono::steady_clock::now() < limit) PumpWhileWaiting();
-  ctx.r3.u64 = result();
+  ctx.r3.u64 = result().result;
 }
 
 // (user, XINVITE_INFO*): what the title's XN_LIVE_INVITE_ACCEPTED handler joins. The console hands an accepted

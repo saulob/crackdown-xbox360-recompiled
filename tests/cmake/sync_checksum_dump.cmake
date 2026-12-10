@@ -1,0 +1,1 @@
+crackdown_add_test(sync_checksum_dump_tests SOURCES sync_checksum_dump_tests.cpp)

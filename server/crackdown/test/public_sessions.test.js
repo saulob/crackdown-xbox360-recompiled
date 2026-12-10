@@ -36,7 +36,7 @@ test('a public row carries the session, never an account, friend code, token, ad
   const env = makeHub();
   const { pub, viewer, ids } = hosts(env);
   const [row] = viewer.call('lobby.sessions').sessions;
-  assert.deepEqual(Object.keys(row).sort(), ['age_ms', 'build', 'capacity', 'friend', 'guest', 'joinable', 'missing', 'mode', 'name',
+  assert.deepEqual(Object.keys(row).sort(), ['age_ms', 'build', 'capacity', 'content', 'friend', 'guest', 'joinable', 'mode', 'name',
     'players', 'privacy', 'requires', 'session', 'transport']);
   assert.deepEqual([row.session, row.name, row.mode, row.privacy, row.players, row.capacity, row.joinable, row.friend],
     [ids.pub, 'Public', 'free_for_all', 'public', 1, 2, true, false]);

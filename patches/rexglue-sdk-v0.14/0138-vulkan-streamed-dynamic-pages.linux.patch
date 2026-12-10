@@ -1,0 +1,64 @@
+Vulkan half of 0135: uploads through CopyPagesForUpload, advances streamed page tracking on swap and streams
+vertex buffer fetches.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index eb8d165..58b1d6e 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -2144,6 +2144,11 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+     return;
+   }
+ 
++  if (shared_memory_) {
++    shared_memory_->OnGuestFrameEnd(GetXenosSettings().gpu_stream_dynamic_pages.Get(),
++                                    GetXenosSettings().gpu_stream_skip_unchanged.Get());
++  }
++
+   // Opens a submission when the swap is the only command in the frame.
+   if (!BeginSubmission(true)) {
+     REXGPU_ERROR("XELOG_GPU PRESENT: BeginSubmission FAILED");
+@@ -3805,7 +3810,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+         // Back guest address 0 for an admitted absent stream in sparse shared memory.
+         vfetch_request_size = 4096;
+       }
+-      if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size)) {
++      if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size, true)) {
+         REXGPU_FAIL(false,
+                     "Failed to request vertex buffer at 0x{:08X} (size {}) in the shared "
+                     "memory",
+diff --git a/src/gpu/xenos/vulkan/shared_memory.cpp b/src/gpu/xenos/vulkan/shared_memory.cpp
+index b9fdf15..f3374e4 100644
+--- a/src/gpu/xenos/vulkan/shared_memory.cpp
++++ b/src/gpu/xenos/vulkan/shared_memory.cpp
+@@ -316,16 +316,17 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
+         successful = false;
+         break;
+       }
+-      MarkRangeValid(upload_range_start << GetPageSizeLog2(), static_cast<u32>(upload_buffer_size),
+-                     false);
+-      const u8* upload_source =
+-          GetPhysicalForRead(GetMemory(), upload_range_start << GetPageSizeLog2(),
+-                             static_cast<u32>(upload_buffer_size));
++      const u32 upload_address = upload_range_start << GetPageSizeLog2();
++      const u32 upload_size = static_cast<u32>(upload_buffer_size);
++      const u8* upload_source = GetPhysicalForRead(GetMemory(), upload_address, upload_size);
+       if (!upload_source) {
+         successful = false;
+         break;
+       }
+-      std::memcpy(upload_buffer_mapping, upload_source, upload_buffer_size);
++      MarkRangeValid(upload_address, upload_size, false);
++      const u32 upload_buffer_pages = upload_size >> GetPageSizeLog2();
++      CopyPagesForUpload(upload_range_start, upload_buffer_pages, upload_source,
++                         upload_buffer_mapping);
+       if (upload_buffer_previous != upload_buffer && !upload_regions_.empty()) {
+         REX_ASSERT(upload_buffer_previous != VK_NULL_HANDLE);
+         command_buffer.CmdVkCopyBuffer(upload_buffer_previous, buffer_,
+@@ -338,7 +339,6 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
+       upload_region.srcOffset = upload_buffer_offset;
+       upload_region.dstOffset = static_cast<VkDeviceSize>(upload_range_start) << GetPageSizeLog2();
+       upload_region.size = upload_buffer_size;
+-      u32 upload_buffer_pages = static_cast<u32>(upload_buffer_size >> GetPageSizeLog2());
+       upload_range_start += upload_buffer_pages;
+       upload_range_length -= upload_buffer_pages;
+     }

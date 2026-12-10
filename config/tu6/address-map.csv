@@ -126,6 +126,7 @@ data,measured_frame_valid,82DE3FB0,82E7B447,,,,,30 aligned references
 data,measured_frame_ms,82D99128,82E2C268,,,,,16 readers map; two new readers
 data,player_controller,82DE3F3C,82E7B3DC,,,,,245 aligned references
 data,coop_session,82DE3EA8,82E7B344,,,,,136 aligned references
+data,sync_checksum_manager,82BAEB78,82C3F4D8,,,,,r3 of the checksum recompute in the type 8 sync check (Base 8246A938/8246A9A4 to sub_8231B8E8; TU6 824BCFE0/824BD04C to sub_8234F5B8)
 data,entity_manager,82DE3F2C,82E7B3CC,,,,,15 users map one to one
 data,font_object,82D94CBC,82E27B78,,,,,10 users map one to one; offsets 68/72/76 unchanged
 data,camera_tuning,82DE258C,82E799DC,,,,,mouse look camera code; pitch limits +80/+84 unchanged

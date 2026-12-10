@@ -59,6 +59,7 @@ struct World {
   bool production = true;
   bool session_known = true;
   online::InviteDelivery answer = online::InviteDelivery::kSent;
+  std::string reason;
   std::unique_ptr<InviteDispatch> dispatch;
   uint32_t overlapped = 0;
   std::vector<std::string> sent;
@@ -103,10 +104,12 @@ GuestView View() {
   };
 }
 
-void Complete(uint32_t overlapped, uint32_t result) {
-  g.Store(overlapped + 24, result);
+void Complete(uint32_t overlapped, uint32_t result, uint32_t extended) {
+  g.Store(overlapped + 24, extended);
   g.Store(overlapped, result);
 }
+
+void Complete(uint32_t overlapped, uint32_t result) { Complete(overlapped, result, result); }
 
 void Call(PPCFunc* function, PPCContext ctx) { function(ctx, g.base); }
 
@@ -138,7 +141,8 @@ void InviteFrame() {
   }
   g.now += milliseconds(kFrameMs);
   if (g.dispatch && g.dispatch->Ready(g.now)) {
-    Complete(g.overlapped, g.dispatch->Result());
+    const InviteAnswer answer = g.dispatch->Answer();
+    Complete(g.overlapped, answer.result, answer.extended);
     g.dispatch.reset();
   }
 }
@@ -194,6 +198,76 @@ void TestRefusedInvitationIsNotRepeatedEveryFrame() {
   CHECK(g.sends_requested >= 1 && g.sends_requested <= most);
   CHECK(Queued() == (kTitleRetries ? 1u : 0u));
   CHECK(g.xam_blocks.empty() && g.xam_failures == 0);
+}
+
+void RunUntilSettled(uint32_t seconds) { Frames(uint32_t(seconds * 1000 / kFrameMs)); }
+
+// A refusal retrying cannot change completes at once and leaves the queue: the title never resends it.
+void TestPermanentRefusalsTerminateTheInvitation() {
+  for (const char* reason : {"version_mismatch", "content_missing", "content_mismatch", "getting_busy_mismatch",
+                             "content_unknown", "content_unverified", "not_in_game", "not_friends"}) {
+    QueueInvite();
+    g.answer = online::InviteDelivery::kFailed;
+    g.reason = reason;
+    Frames(4);
+    CHECK(g.sends_requested == 1);
+    CHECK(Queued() == 0);
+    CHECK(g.Load(kInvites + 48) != 997 && g.Load(kInvites + 48) != 0);
+    CHECK(g.Load(kInvites + 48 + 24) == 0);
+    RunUntilSettled(30);
+    CHECK(g.sends_requested == 1 && Queued() == 0);
+    CHECK(g.xam_blocks.empty() && g.xam_failures == 0);
+  }
+}
+
+void TestATransientFailureKeepsTheTitlesOwnRetry() {
+  for (const char* reason : {"unreachable", "busy", "party_full", "timeout"}) {
+    QueueInvite();
+    g.answer = online::InviteDelivery::kFailed;
+    g.reason = reason;
+    Frames(4);
+    CHECK(g.Load(kInvites + 48) == 997);
+    RunUntilSettled(30);
+    const uint32_t most = uint32_t(30 / InviteDispatch::kFailureDelay.count()) + 1;
+    CHECK(g.sends_requested >= 2 || !kTitleRetries);
+    CHECK(g.sends_requested <= most);
+    CHECK(Queued() == (kTitleRetries ? 1u : 0u));
+  }
+}
+
+void TestAnExplicitRetryAfterTheCompatibilityChangesIsSent() {
+  QueueInvite();
+  g.answer = online::InviteDelivery::kFailed;
+  g.reason = "version_mismatch";
+  Frames(4);
+  CHECK(Queued() == 0 && g.sent.size() == 1);
+
+  g.answer = online::InviteDelivery::kSent;
+  g.reason.clear();
+  g.Store(kInvites + 8, 0);
+  g.Store(kInvites + 24, 0);
+  g.Store(kInvites + 28, 1);
+  g.Store(kQueueMap, kEntry);
+  Frames(4);
+  CHECK(g.sends_requested == 2 && g.sent.size() == 2 && Queued() == 0);
+  CHECK(g.Load(kInvites + 48) == 0 && g.Load(kInvites + 48 + 24) == 0);
+}
+
+void TestARefusedInvitationLeavesTheNextOneInTheQueue() {
+  QueueInvite();
+  g.Store(kQueueMap + 4, kEntry + 0x100);
+  StoreBE64(g.At(kEntry + 0x100), 0, kFriendXuid + 1);
+  g.Store(kEntry + 0x100 + 28, 0);
+  g.Store(kEntry + 0x100 + 32, 7);
+  g.Store(kInvites + 28, 2);
+  g.answer = online::InviteDelivery::kFailed;
+  g.reason = "content_missing";
+  Frames(2);
+  CHECK(g.sends_requested == 1 && Queued() == 1);
+  if (kTitleRetries) {
+    Frames(4);
+    CHECK(g.sends_requested == 2 && Queued() == 0);
+  }
 }
 
 void TestRepeatedInvitationsDoNotGrow() {
@@ -518,7 +592,7 @@ REX_EXTERN(invite_send) {
                         return true;
                       },
                       [](const std::string&) { return g.answer; },
-                      [](const std::string&) { return std::string(); }};
+                      [](const std::string&) { return g.reason; }};
   g.dispatch = std::make_unique<InviteDispatch>(std::move(players), std::move(routes), g.now);
   g.overlapped = call->overlapped;
   Complete(g.overlapped, 997);
@@ -619,6 +693,10 @@ int main() {
   TestOriginalWrapperExhaustsTheTitleWorkspace();
   TestInvitationIsSentOnce();
   TestRefusedInvitationIsNotRepeatedEveryFrame();
+  TestPermanentRefusalsTerminateTheInvitation();
+  TestATransientFailureKeepsTheTitlesOwnRetry();
+  TestAnExplicitRetryAfterTheCompatibilityChangesIsSent();
+  TestARefusedInvitationLeavesTheNextOneInTheQueue();
   TestRepeatedInvitationsDoNotGrow();
   TestTitleReadsEveryHostValue();
   TestTitleReadsAHostWithoutValues();
