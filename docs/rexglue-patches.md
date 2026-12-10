@@ -150,6 +150,7 @@ and the GPU plugin.
 | 0155 | linux | Vulkan counterpart of 0082 and 0101: skips `VulkanRenderTargetCache::PerformTransfersAndResolveClears` when `IsDrawStateMemoEnabled()` and there are no transfers or resolve clears, and reads/updates stencil tile bits in up to two contiguous runs |
 | 0181 | all | in-game ImGui loads a system vector font (Segoe UI or Arial; Noto Sans, DejaVu Sans or Liberation Sans on Linux) and sets `io.DisplayFramebufferScale` to the content scale so glyphs bake at the framebuffer density; the logical size is 14 px (it was 12); the bitmap font stays as the fallback |
 | 0182 | all | `NATIVE_UI_HD` session log lines from shared GPU code: each distinct resolve (guest region, surface pitch, samples, draw resolution scale, host copy size, destination) up to 48, and each distinct 2D texture the draws bind (size, format, filters, tiling) up to 96 |
+| 0183 | all | `WSAWaitForMultipleEvents` waits for any event when the guest does not ask for all of them (the flag was passed as the kernel wait type, which inverts it); the native co-op connection thread waits on the stream and VDP events this way |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

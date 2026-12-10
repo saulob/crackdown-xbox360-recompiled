@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace rex::filesystem {
 class IFileSystem;
@@ -53,5 +54,32 @@ bool PortugueseTextActive();
 // device a package mounts on is only known once the title opens it, so the guest's DLC check calls this before it reads
 // the package's digest.
 void RouteFreeForAllText();
+
+// The game's own text with the Online wording, for every language but Brazilian Portuguese (whose catalogs carry it):
+// the language's GameStrings.str and XUIFrontEnd\Scene.xzp, and the Free-For-All pack's scenes while it is mounted.
+// Built from the player's own files under <user data>\4D5307DC\localization\online\<language>, which are linked over
+// the originals; nothing of the game's is changed.
+struct OnlineNameFolders {
+  bool ready = false;
+  std::string language;
+  std::filesystem::path game;  // stands in for game:\Local\<language>
+  std::filesystem::path free_for_all;
+  std::filesystem::path free_for_all_package;
+  bool pack_language_scene = false;  // the pack's Local\<language> scenes changed
+  bool pack_neutral_scene = false;   // the pack's language-neutral scenes changed (English only)
+  std::string summary;               // for the log
+};
+
+OnlineNameFolders PrepareOnlineNameFolders(const std::filesystem::path& game_root,
+                                           const std::filesystem::path& user_data_root,
+                                           const std::filesystem::path& free_for_all_package,
+                                           std::string_view language_key);
+
+// Links the prepared files over the language's own and reads them back the way the title does. Nothing stays linked,
+// and false is returned, unless the string table is reachable.
+bool LinkOnlineNameFolders(rex::filesystem::IFileSystem& file_system, const OnlineNameFolders& folders);
+
+// Whether the title reads the Online wording this session (set by a successful link).
+bool OnlineWordingActive();
 
 }  // namespace crackdown::localization

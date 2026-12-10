@@ -133,6 +133,14 @@ void SetSavedValue(Cheat cheat, int value);
 // Drops every change made this session, so the saved values apply again.
 void ResetSession();
 
+// While Online Play is on every cheat reads Off and cannot be changed, whether or not a session is open. Locking drops
+// this session's changes and nothing brings them back, so a cheat the player wants again is turned on again by hand.
+void SetOnlineLocked(bool locked);
+bool OnlineLocked();
+
+// Shown wherever a cheat would have been offered while the lock holds.
+inline constexpr const char* kOnlineLockoutText = "Cheats are disabled while Online Play is enabled";
+
 // A cheat turned on asks the game thread to refill once; the request is consumed by the first thread to take it.
 bool TakeRefillRequest(Cheat cheat);
 void RequestRefill(Cheat cheat);

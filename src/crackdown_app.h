@@ -46,6 +46,7 @@
 #include "game_files.h"
 #include "glyph_overlay.h"
 #include "localization/localization_overlay.h"
+#include "localization/online_names.h"
 #include "graphics_adapters.h"
 #include "guest_build.h"
 #include "guest_fault_log.h"
@@ -66,6 +67,14 @@
 #include "log_retention.h"
 #include "main_menu_quit.h"
 #include "mouse_look.h"
+#include "online_bridge.h"
+#include "online_content.h"
+#include "online_runtime.h"
+#include "invite_ui.h"
+#include "cheat_menu_rules.h"
+#include "launcher_l10n.h"
+#include "notice_overlay.h"
+#include "ping_overlay.h"
 #include "orb_map.h"
 #include "platform.h"
 #include "privacy.h"
@@ -209,6 +218,10 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kSettingsLoad);
     crackdown::LoadPlayerSettings(player_file);
     crackdown::ConfigureHidMappingsFile(user_root, port_folder);
+    crackdown::ConfigureOnline(user_root, crackdown::OnlineGuest(crackdown::RunningBuild()),
+                               crackdown::OnlineContentMask(crackdown::ListInstalledDlc(user_root),
+                                                            crackdown::RunningBuild(),
+                                                            crackdown::Settings().getting_busy_enabled.Get()));
 
     // Settings the runtime reads while it starts follow the player's choices, and again when a command line value
     // changes one of them.
@@ -318,6 +331,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::mouse_look::Configure();
     crackdown::input_context::Install(GetInput());
     crackdown::CreateFrameCounter(ui);
+    crackdown::CreatePingOverlay(ui);
+    crackdown::CreateNoticeOverlay(ui);
     crackdown::orb_map::CreateOverlay(ui);
     game_settings_.MarkRuntimeBuilt();
     crackdown::SetAchievementsCloseRequest([this] { GetUI().PostTask([this] { CloseAchievements(); }); });
@@ -349,23 +364,29 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     cheat_menu_key_ = std::make_unique<crackdown::CheatMenuKey>(ui, [this] { GetUI().PostTask([this] { ToggleCheatMenu(); }); });
     achievements_key_ = std::make_unique<crackdown::CheatMenuKey>(
         ui, [this] { GetUI().PostTask([this] { ToggleAchievements(); }); }, rex::VirtualKey::kF7);
+    crackdown::InstallInviteUi(ui, {[this](std::function<void()> fn) { GetUI().PostTask(std::move(fn)); },
+                                    [this](const crackdown::GuideFocus& focus) { return OpenGuide(focus); }});
     REX_LOGGER().Flush();
     return rex::Ok();
   }
 
   void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    crackdown::StopOnlineNetwork();
     crackdown::GlobalLifecycle().RecordExit(crackdown::ExitClassification::kNormalGuestExit);
     TitleApp::OnTitleExit(reason);
   }
 
   void OnShutdown() override {
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kShutdown);
+    crackdown::StopOnlineNetwork();
     TeardownTitleUi();
     crackdown::input_context::Uninstall();
     crackdown::mouse_look::Uninstall();
     DetachWindowHost();
     crackdown::DetachFrameRate();
     crackdown::DestroyFrameCounter();
+    crackdown::DestroyPingOverlay();
+    crackdown::DestroyNoticeOverlay();
     crackdown::orb_map::DestroyOverlay();
     launcher_guard_ = {};
     listener_guard_ = {};
@@ -544,7 +565,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   std::filesystem::path UserRoot() { return REX_PATHS().user_root.Get(); }
 
   // The language folder the title reads, with modern button glyphs; under Brazilian Portuguese the prepared translation
-  // stands in for Local\en-US (and the update's), and a failure leaves the English text.
+  // stands in for Local\en-US (and the update's), and every other language reads its own text with the Online wording
+  // in place of Xbox Live. A failure leaves the game's own text.
   void InstallLanguageFolders(rex::filesystem::IFileSystem& file_system) {
     const crackdown::GameLanguage& language = crackdown::ActiveGameLanguage();
     crackdown::GlyphLanguageFolder folder{language.local_folder, language.local_folder, {}};
@@ -560,6 +582,16 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
         folder = {language.local_folder, language.key, portuguese.game, true};
       }
     }
+    crackdown::localization::OnlineNameFolders online;
+    if (!portuguese.ready && crackdown::localization::HasOnlineNames(language.key)) {
+      const PortugueseInputs inputs = MakePortugueseInputs();
+      online = crackdown::localization::PrepareOnlineNameFolders(inputs.game, inputs.user_data, inputs.free_for_all,
+                                                                 language.key);
+      REXLOG_INFO("Online wording: {}", online.summary);
+      if (online.ready) {
+        folder = {language.local_folder, language.key, online.game, true};
+      }
+    }
     if (folder.source.empty()) {
       const auto font = crackdown::FindGameFile(GameRoot(), "Local/" + folder.guest_folder + "/Crackdown_Font.abc");
       folder.source = font ? font->parent_path() : GameRoot() / "Local" / folder.guest_folder;
@@ -568,6 +600,10 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     if (portuguese.ready) {
       const bool active = crackdown::localization::LinkPortugueseFolders(file_system, portuguese);
       REXLOG_INFO("Portuguese text: {}", active ? "active" : "not linked, English text kept");
+    }
+    if (online.ready) {
+      const bool active = crackdown::localization::LinkOnlineNameFolders(file_system, online);
+      REXLOG_INFO("Online wording: {}", active ? "active" : "not linked, the game's own wording kept");
     }
   }
   struct PortugueseInputs {
@@ -658,7 +694,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   }
 
   void OpenAchievements() {
-    if (achievements_ || cheat_menu_ || !GetTitleRuntime().IsLoaded()) {
+    if (achievements_ || cheat_menu_ || guide_ || !GetTitleRuntime().IsLoaded()) {
       return;
     }
     achievements_ = std::make_unique<crackdown::AchievementsOverlay>(
@@ -683,15 +719,24 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   }
 
   void ToggleCheatMenu() {
-    if (cheat_menu_) {
-      cheat_menu_->RequestClose();
-    } else {
-      OpenCheatMenu();
+    switch (crackdown::cheats::MenuKeyPress(cheat_menu_ != nullptr, crackdown::cheats::OnlineLocked())) {
+      case crackdown::cheats::MenuKeyAction::Close:
+        cheat_menu_->RequestClose();
+        break;
+      case crackdown::cheats::MenuKeyAction::Open:
+        OpenCheatMenu();
+        break;
+      case crackdown::cheats::MenuKeyAction::OnlineHint:
+        if (launcher_open_ || achievements_ || guide_ || !GetTitleRuntime().IsLoaded()) {
+          break;
+        }
+        crackdown::ShowNotice(crackdown::Tr(crackdown::cheats::kOnlineLockoutText));
+        break;
     }
   }
 
   void OpenCheatMenu() {
-    if (launcher_open_ || achievements_ || !GetTitleRuntime().IsLoaded()) {
+    if (launcher_open_ || achievements_ || guide_ || !GetTitleRuntime().IsLoaded()) {
       return;
     }
     crackdown::cheats::SetMenuInputOpen(true);
@@ -712,7 +757,33 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     SetCursorOverlayOpen(false);
   }
 
+  // The Guide shares the cheat menu's input gate, so at most one of them, or the achievements list, is open.
+  bool OpenGuide(const crackdown::GuideFocus& focus) {
+    if (launcher_open_ || achievements_ || cheat_menu_ || guide_ || !GetTitleRuntime().IsLoaded()) {
+      return false;
+    }
+    crackdown::cheats::SetMenuInputOpen(true);
+    guide_ = std::make_unique<crackdown::GuideOverlay>(
+        crackdown::GuideOverlay::Controls{.finished = [this] { GetUI().PostTask([this] { CloseGuide(); }); }},
+        focus);
+    guide_guard_ = GetUI().AddDialog(*guide_);
+    SetCursorOverlayOpen(true);
+    return true;
+  }
+
+  void CloseGuide() {
+    if (!guide_) {
+      return;
+    }
+    guide_guard_ = {};
+    guide_.reset();
+    crackdown::cheats::SetMenuInputOpen(false);
+    SetCursorOverlayOpen(false);
+  }
+
   void TeardownTitleUi() {
+    crackdown::UninstallInviteUi();
+    CloseGuide();
     CloseAchievements();
     CloseCheatMenu();
     cheat_menu_key_.reset();
@@ -820,8 +891,10 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   rex::ScopeGuard launcher_guard_;
   rex::ScopeGuard achievements_guard_;
   rex::ScopeGuard cheat_menu_guard_;
+  rex::ScopeGuard guide_guard_;
   std::unique_ptr<crackdown::AchievementsOverlay> achievements_;
   std::unique_ptr<crackdown::CheatMenuOverlay> cheat_menu_;
+  std::unique_ptr<crackdown::GuideOverlay> guide_;
   std::unique_ptr<crackdown::CheatMenuKey> cheat_menu_key_;
   std::unique_ptr<crackdown::CheatMenuKey> achievements_key_;
   crackdown::StartupStageTracker startup_stages_;

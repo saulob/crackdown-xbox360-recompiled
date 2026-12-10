@@ -71,6 +71,11 @@ void SetAchievementsModal(bool modal) {
 
 float AchievementsScrollAxis() { return g_scroll_axis.load(std::memory_order_relaxed); }
 
+bool AchievementsHoldInput() {
+  std::lock_guard lock(g_gate_mutex);
+  return g_gate.HoldsInput();
+}
+
 }  // namespace crackdown
 
 // The game's XInputGetState wrapper: r3 is the user, r4 the state, and it passes flags 0 to XamInputGetState.

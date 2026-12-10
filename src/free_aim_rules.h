@@ -70,6 +70,12 @@ Sample ReadSample(const Memory& memory, const GuestLayout& layout, uint32_t cont
   return sample;
 }
 
+// Off in co-op: it changes only the local player's targeting, which the other peer simulates unchanged.
+template <typename Memory>
+bool Allowed(bool setting, const Memory& memory, const GuestLayout& layout) {
+  return setting && memory.Load32(layout.coop_session) == 0;
+}
+
 // Scoped aiming and a scripted target keep the game's own lock-on.
 inline bool Engages(bool enabled, const Sample& sample, bool aim_held) {
   return enabled && aim_held && sample.local_player && sample.targeting != 0 && sample.on_foot && !sample.zoomed &&

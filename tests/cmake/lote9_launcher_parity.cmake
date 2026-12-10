@@ -6,6 +6,7 @@ set(CRACKDOWN_TEST_PAGE_ICON_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/gameplay.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/cheats.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/controls.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/online.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/achievements.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/bug-report.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/../assets/launcher/icons/about.svg"

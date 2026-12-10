@@ -1,0 +1,7 @@
+# Base guest: kind role symbol
+run drain sub_82417920
+run guest_memcpy sub_82ABDF90
+host profile_manager sub_823C65A0
+host profile_state sub_82418938
+host notify_next __imp__XNotifyGetNext
+host invite_info sub_829299B0

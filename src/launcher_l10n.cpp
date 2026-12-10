@@ -1,8 +1,15 @@
 #include "launcher_l10n.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <mutex>
+#include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
+
+#include "online_pt_br_text.h"
 
 namespace crackdown {
 namespace {
@@ -204,6 +211,8 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
        "Mostra a taxa e o tempo de quadro no canto da tela. F2 alterna durante o jogo."},
 
       // Cheats page
+      {"Cheats are disabled while Online Play is enabled",
+       "As trapaÃ§""as ficam desativadas enquanto o jogo online estÃ¡ ativado"},
       {"Cheats start with these values. F10 in the game changes them for that session only.",
        "As trapa\xC3\xA7""as iniciam com estes valores. F10 no jogo altera apenas na sess\xC3\xA3o atual."},
       {"PLAYER", "JOGADOR"},
@@ -773,6 +782,96 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
   return kTable;
 }
 
+struct TextRow {
+  std::string english;
+  std::string text;
+};
+
+// The online rows are `english<TAB>text` lines, kept apart because the service builds many of its messages from them.
+const std::vector<TextRow>& OnlinePtBrRows() {
+  static const std::vector<TextRow> rows = [] {
+    std::vector<TextRow> parsed;
+    const std::string_view tsv = kOnlinePtBrText;
+    for (size_t start = 0; start < tsv.size();) {
+      size_t end = tsv.find('\n', start);
+      if (end == std::string_view::npos) {
+        end = tsv.size();
+      }
+      const std::string_view line = tsv.substr(start, end - start);
+      start = end + 1;
+      const size_t tab = line.find('\t');
+      if (tab != std::string_view::npos && tab > 0) {
+        parsed.push_back({std::string(line.substr(0, tab)), std::string(line.substr(tab + 1))});
+      }
+    }
+    return parsed;
+  }();
+  return rows;
+}
+
+const std::unordered_map<std::string_view, const char*>& OnlinePtBrTable() {
+  static const auto table = [] {
+    std::unordered_map<std::string_view, const char*> map;
+    for (const TextRow& row : OnlinePtBrRows()) {
+      map.emplace(row.english, row.text.c_str());
+    }
+    return map;
+  }();
+  return table;
+}
+
+constexpr size_t kMinPhraseBytes = 3;
+constexpr size_t kMaxCachedMessages = 512;
+
+const std::vector<const TextRow*>& PhrasesLongestFirst() {
+  static const auto phrases = [] {
+    std::vector<const TextRow*> rows;
+    for (const TextRow& row : OnlinePtBrRows()) {
+      if (row.english.size() >= kMinPhraseBytes) {
+        rows.push_back(&row);
+      }
+    }
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const TextRow* a, const TextRow* b) { return a->english.size() > b->english.size(); });
+    return rows;
+  }();
+  return phrases;
+}
+
+bool IsWordByte(char c) { return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80; }
+
+bool PhraseAt(std::string_view text, size_t at, std::string_view phrase) {
+  if (text.substr(at, phrase.size()) != phrase) {
+    return false;
+  }
+  if (at > 0 && IsWordByte(text[at - 1]) && IsWordByte(phrase.front())) {
+    return false;
+  }
+  const size_t end = at + phrase.size();
+  return end == text.size() || !IsWordByte(text[end]) || !IsWordByte(phrase.back());
+}
+
+std::string ReplacePhrases(std::string_view english) {
+  std::string out;
+  out.reserve(english.size());
+  for (size_t at = 0; at < english.size();) {
+    const TextRow* match = nullptr;
+    for (const TextRow* row : PhrasesLongestFirst()) {
+      if (PhraseAt(english, at, row->english)) {
+        match = row;
+        break;
+      }
+    }
+    if (match) {
+      out += match->text;
+      at += match->english.size();
+    } else {
+      out.push_back(english[at++]);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 void SetActiveLanguage(std::string_view game_language_key) {
@@ -786,11 +885,35 @@ const char* Tr(const char* english) {
     return english ? english : "";
   }
   const auto& table = PtBrTable();
-  const auto it = table.find(english);
-  return it != table.end() ? it->second : english;
+  if (const auto it = table.find(english); it != table.end()) {
+    return it->second;
+  }
+  const auto& online = OnlinePtBrTable();
+  const auto it = online.find(english);
+  return it != online.end() ? it->second : english;
 }
 
 std::string Tr(const std::string& english) { return std::string(Tr(english.c_str())); }
+
+std::string TrMessage(const std::string& english) {
+  if (!PortugueseBrazilSelected()) {
+    return english;
+  }
+  if (const char* known = Tr(english.c_str()); known != english.c_str()) {
+    return known;
+  }
+  static std::mutex mutex;
+  static std::unordered_map<std::string, std::string> done;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (done.size() >= kMaxCachedMessages) {
+    done.clear();
+  }
+  const auto [entry, added] = done.try_emplace(english);
+  if (added) {
+    entry->second = ReplacePhrases(english);
+  }
+  return entry->second;
+}
 
 std::string TrFormat(const char* pattern, std::initializer_list<std::string_view> values) {
   std::string out = Tr(pattern);

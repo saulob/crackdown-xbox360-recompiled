@@ -1,5 +1,7 @@
 #include "launcher_bug_report_client.h"
 
+#include "service_endpoints.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -188,6 +190,7 @@ std::string ResolveBugReportEndpoint(std::string_view override_url, std::string_
   };
   override_url = trim(override_url);
   default_url = trim(default_url);
+  if (IsRetiredServiceUrl(override_url)) override_url = {};
   std::string_view url = override_url.empty() ? default_url : override_url;
   while (url.ends_with('/')) url.remove_suffix(1);
   const auto scheme = url.starts_with("https://") ? 8u : url.starts_with("http://") ? 7u : 0u;

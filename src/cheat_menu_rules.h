@@ -16,6 +16,16 @@ inline constexpr char kMenuCloseHint[] = "F10 Close";
 inline constexpr char kMenuNote[] = "Not saved to the launcher";
 inline constexpr char kMenuUnavailable[] = "Unavailable";
 
+// What F10 does. With Online Play on the menu never opens: the key only shows the lockout notice.
+enum class MenuKeyAction { Open, Close, OnlineHint };
+
+constexpr MenuKeyAction MenuKeyPress(bool menu_open, bool online_locked) {
+  if (menu_open) {
+    return MenuKeyAction::Close;
+  }
+  return online_locked ? MenuKeyAction::OnlineHint : MenuKeyAction::Open;
+}
+
 // A heading names a section; every other entry is a cheat row the selection can reach.
 struct MenuEntry {
   bool heading;

@@ -2,9 +2,12 @@
 #include <cstring>
 
 #include <algorithm>
+#include <map>
+#include <string>
 #include <utility>
 
 #include "cheat_menu_rules.h"
+#include "cheat_online_lock.h"
 #include "check.h"
 #include "frame_counter.h"
 
@@ -163,6 +166,80 @@ void TestResetSessionRestoresTheSavedValue() {
   CHECK(Value(Cheat::VehicleSpeed) == 2);
   CHECK(Value(Cheat::InfiniteAmmo) == 0);
   CHECK(!TakeRefillRequest(Cheat::InfiniteAmmo));
+}
+
+void TestOnlineLockReadsOffAndDropsSessionChanges() {
+  ResetSession();
+  SetOnlineLocked(false);
+  SetSavedValue(Cheat::MovementSpeed, 0);
+  SetSavedValue(Cheat::JumpHeight, 4);
+  SetSavedValue(Cheat::InfiniteAmmo, 1);
+  CHECK(Cycle(Cheat::MovementSpeed) != 0);
+  SetOnlineLocked(true);
+  CHECK(OnlineLocked());
+  for (const CheatInfo& info : kCheats) {
+    CHECK(Value(info.cheat) == 0);
+    CHECK(!Enabled(info.cheat));
+    CHECK(Factor(info.cheat) == 1);
+    CHECK(Cycle(info.cheat) == 0);
+    CHECK(!TakeRefillRequest(info.cheat));
+  }
+  // The lock leaves no session change behind: the speed the player cycled does not return when it lifts.
+  SetOnlineLocked(false);
+  CHECK(!OnlineLocked());
+  CHECK(Value(Cheat::MovementSpeed) == 0);
+  SetSavedValue(Cheat::JumpHeight, 0);
+  SetSavedValue(Cheat::InfiniteAmmo, 0);
+  CHECK(!Enabled(Cheat::JumpHeight));
+  CHECK(Cycle(Cheat::InfiniteAmmo) == 1);
+  ResetSession();
+}
+
+void TestLockedSavedValuesStayOffAfterUnlock() {
+  ResetSession();
+  SetOnlineLocked(true);
+  for (const CheatInfo& info : kCheats) {
+    SetSavedValue(info.cheat, 0);
+  }
+  SetOnlineLocked(false);
+  for (const CheatInfo& info : kCheats) {
+    CHECK(Value(info.cheat) == 0);
+  }
+}
+
+struct FakeStore {
+  std::map<std::string, std::string> values;
+  std::string Get(const std::string& key, const std::string& def) const {
+    const auto found = values.find(key);
+    return found == values.end() ? def : found->second;
+  }
+  void Set(const std::string& key, std::string value) { values[key] = std::move(value); }
+};
+
+void TestOnlinePlayWritesEverySavedCheatOff() {
+  FakeStore store;
+  for (const CheatInfo& info : kCheats) {
+    store.Set(info.key, info.kind == Kind::Toggle ? "true" : "4");
+  }
+  store.Set("unrelated", "keep");
+  CHECK(TurnOffSavedCheats(store));
+  for (const CheatInfo& info : kCheats) {
+    CHECK(store.Get(info.key, "") == (info.kind == Kind::Toggle ? "false" : "0"));
+  }
+  CHECK(store.Get("unrelated", "") == "keep");
+  // A second pass has nothing to change, and a cheat that was never saved is not added.
+  CHECK(!TurnOffSavedCheats(store));
+  FakeStore empty;
+  CHECK(!TurnOffSavedCheats(empty));
+  CHECK(empty.values.empty());
+}
+
+void TestF10OpensTheMenuOrShowsTheOnlineNotice() {
+  CHECK(MenuKeyPress(false, false) == MenuKeyAction::Open);
+  CHECK(MenuKeyPress(true, false) == MenuKeyAction::Close);
+  CHECK(MenuKeyPress(false, true) == MenuKeyAction::OnlineHint);
+  CHECK(MenuKeyPress(true, true) == MenuKeyAction::Close);
+  CHECK(std::strcmp(kOnlineLockoutText, "Cheats are disabled while Online Play is enabled") == 0);
 }
 
 void TestTurningOnRequestsARefillOnce() {
@@ -445,6 +522,10 @@ int main() {
   TestSavedOnBecomesTheStartingValue();
   TestSessionChangeDoesNotChangeTheSavedValue();
   TestResetSessionRestoresTheSavedValue();
+  TestOnlineLockReadsOffAndDropsSessionChanges();
+  TestLockedSavedValuesStayOffAfterUnlock();
+  TestOnlinePlayWritesEverySavedCheatOff();
+  TestF10OpensTheMenuOrShowsTheOnlineNotice();
   TestTurningOnRequestsARefillOnce();
   TestMenuWidthFollowsTheMeasuredText();
   TestMeasuredRowsFitTheDefaultPanelInEnglishAndPortuguese();

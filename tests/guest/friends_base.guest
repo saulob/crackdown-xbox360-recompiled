@@ -1,0 +1,11 @@
+# Base guest: kind role symbol
+run step sub_82435F40
+host profile_manager sub_823C65A0
+host profile_state sub_82418938
+host notify_next __imp__XNotifyGetNext
+host clock sub_827438A0
+host elapsed sub_82AC2BB0
+host timer_reset sub_82446780
+host timer_arm sub_82446670
+host singleton sub_82299000
+host enumerate sub_82929850

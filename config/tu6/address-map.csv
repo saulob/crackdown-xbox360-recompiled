@@ -1,5 +1,6 @@
 kind,name,tu0,tu6,tu0_word,tu6_word,tu0_size,tu6_size,evidence
 fn,pad state,82743798,827CCB18,,,16,16,tail call of the XamInputGetState thunk; its caller maps; ratio 1.00
+fn,pad keystroke,827437C0,827CCB40,,,64,64,the only caller of the XamInputGetKeystrokeEx thunk; identical code; ratio 1.00
 fn,camera constructor,822846A0,822AB4D0,,,280,280,writes the camera aspect; one writer in both; ratio 1.00
 fn,xaudio rendezvous,82A50000,82AD8EB8,,,264,264,identical code; ratio 1.00
 fn,job reset event,82A4FA70,821512C0,,,16,16,folded body; 4/4 callers and the vtable slots map; ratio 1.00
@@ -48,6 +49,8 @@ fn,dlc digest check,,826FC858,,,,1264,Title Update 6 only (DLCValidate: Digest2.
 fn,music slider shown,826756B8,826F18D8,,,136,136,audio screen musicSlider: range 0-100; value from the options music volume; ratio 1.00
 fn,voice slider shown,82675740,826F1960,,,136,136,audio screen voiceOverSlider: range 0-100; value from the options voice volume; ratio 1.00
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
+fn,control handler attach,82696898,8271C328,,,364,376,the host/join menu constructor attaches each button's click handler through it; callers map; the System Link click handler it attaches is 82663C68 / 826DDDC8 (opens screen 34, identical code); ratio 0.96
+call,element show,826FA9E0,82723108,,,68,68,the menus' show/hide of an XUI element; identical code; ratio 1.00
 fn,gameplay input,824F7B58,825591D0,,,1696,3096,local player gameplay input; reads the driving actions behind vehicle flags 0x18; the TU6 body calls targeting input; ratio 0.56
 fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
 fn,target lock,82578660,825E2FF8,,,560,560,posts the TargetLocked and TargetUnLocked messages; lock flags moved by 12; ratio 1.00
@@ -206,3 +209,68 @@ site,crackdown_xui_figure_fill_restore,8270A160,82793450,38210070,38210070,,,XUI
 site,crackdown_xui_element_opacity,826E9E24,8277307C,480213ED,48021485,,,XUI element render state: bl XuiRenderSetColorFactor(r3 dc, r4 factor) with r31 = element
 site,crackdown_grenade_throw_decision,82310538,8234353C,2B0A0000,2B0A0000,,,throw action keep-grenade bit test; r11 component; r31 equipped; r30 thrown; reserve +1316 spent after it
 site,crackdown_grenade_throw_spent,823105B0,823435B4,817C0010,817C0010,,,join after the throw action spent or kept the equipped grenade
+fn,online live signin state,82744758,827CDB20,,,4,4,import thunk of XamUserGetSigninState; identical code; ratio 1.00
+fn,online live check privilege,82744760,827CDB28,,,144,144,calls XamGetSystemVersion/XamUserGetSigninState/XamUserCheckPrivilege; identical code; ratio 1.00
+fn,online live get xuid,82744B50,827CDF18,,,80,80,calls XamUserGetXUID; identical code; ratio 1.00
+fn,online live get name,82744750,827CDB18,,,4,4,import thunk of XamUserGetName; identical code; ratio 1.00
+fn,online live show friends,82744C80,827CB8E8,,,4,4,import thunk of XamShowFriendsUI; identical code; ratio 1.00
+fn,online live invite accepted info,829299B0,829B2A80,,,304,304,calls XamAlloc/XMsgInProcessCall/XamFree; identical code; ratio 1.00
+fn,online live invite send,82929AE0,829B2BB0,,,804,804,XInviteSend: XamAlloc 0xE82C and XMsgStartIORequest of XLIVEBASE 0x00050002; identical code; ratio 1.00
+fn,online live show gamercard,82744C88,827CB8F0,,,8,8,tail call of XamShowGamerCardUIForXUID with r5 zero; identical code; ratio 1.00
+fn,online live set context,82744618,827CD9E0,,,148,148,XUserSetContext: XMsgStartIORequest of XGI 0x000B0006; identical code; ratio 1.00
+fn,online live set property,827446B0,827CDA78,,,156,156,XUserSetProperty: XMsgStartIORequest of XGI 0x000B0007; identical code; ratio 1.00
+fn,online live session create,8292A9B8,829B3A88,,,396,396,calls XamSessionCreateHandle/XamSessionRefObjByHandle/XMsgStartIORequest; identical code; ratio 1.00
+fn,online live session delete,8292AB48,829B3C18,,,172,172,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session leave 1,8292AD48,829B3E18,,,164,164,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session leave 2,8292ADF0,829B3EC0,,,164,164,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session start,8292AF70,829B4040,,,152,152,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session end,8292B008,829B40D8,,,172,172,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session search,8292B0B8,829B4188,,,240,240,calls XMsgStartIORequest; identical code; ratio 1.00
+fn,online live session search by id,8292B1A8,829B4278,,,232,232,calls XMsgStartIORequest; identical code; ratio 1.00
+fn,online net create key,829293D0,829B24A0,,,16,16,calls NetDll_XNetCreateKey; identical code; ratio 1.00
+fn,online net key registration 1,829293E0,829B24B0,,,16,16,calls NetDll_XNetRegisterKey; identical code; ratio 1.00
+fn,online net key registration 2,829293F0,829B24C0,,,12,12,calls NetDll_XNetUnregisterKey; identical code; ratio 1.00
+fn,online net xn addr to in addr,82929400,829B24D0,,,20,20,calls NetDll_XNetXnAddrToInAddr; identical code; ratio 1.00
+fn,online net in addr to xn addr,82929430,829B2500,,,20,20,calls NetDll_XNetInAddrToXnAddr; identical code; ratio 1.00
+fn,online net connect,82929460,829B2530,,,12,12,calls NetDll_XNetConnect; identical code; ratio 1.00
+fn,online net connect status,82929470,829B2540,,,12,12,calls NetDll_XNetGetConnectStatus; identical code; ratio 1.00
+fn,online net qos listen,82929480,829B2550,,,28,28,calls NetDll_XNetQosListen; identical code; ratio 1.00
+fn,online net qos lookup,829294A0,829B2570,,,104,104,calls NetDll_XNetQosLookup; identical code; ratio 1.00
+fn,online net qos release,82929508,829B25D8,,,12,12,calls NetDll_XNetQosRelease; identical code; ratio 1.00
+fn,online net title xn addr,82929518,829B25E8,,,12,12,calls NetDll_XNetGetTitleXnAddr; identical code; ratio 1.00
+fn,online sock socket,829295E0,829B26B0,,,20,20,calls NetDll_socket; identical code; ratio 1.00
+fn,online sock close,829295F8,829B26C8,,,12,12,calls NetDll_closesocket; identical code; ratio 1.00
+fn,online sock shutdown,82929608,829B26D8,,,16,16,calls NetDll_shutdown; identical code; ratio 1.00
+fn,online sock ioctl,82929618,829B26E8,,,20,20,calls NetDll_ioctlsocket; identical code; ratio 1.00
+fn,online sock set option,82929630,829B2700,,,28,28,calls NetDll_setsockopt; identical code; ratio 1.00
+fn,online sock get option,82929650,829B2720,,,28,28,calls NetDll_getsockopt; identical code; ratio 1.00
+fn,online sock get name,82929670,829B2740,,,20,20,calls NetDll_getsockname; identical code; ratio 1.00
+fn,online sock get peer name,82929688,829B2758,,,20,20,calls NetDll_getpeername; identical code; ratio 1.00
+fn,online sock bind,829296A0,829B2770,,,20,20,calls NetDll_bind; identical code; ratio 1.00
+fn,online sock connect,829296B8,829B2788,,,20,20,calls NetDll_connect; identical code; ratio 1.00
+fn,online sock listen,829296D0,829B27A0,,,16,16,calls NetDll_listen; identical code; ratio 1.00
+fn,online sock accept,829296E0,829B27B0,,,20,20,calls NetDll_accept; identical code; ratio 1.00
+fn,online sock select,829296F8,829B27C8,,,28,28,calls NetDll_select; identical code; ratio 1.00
+fn,online sock recv,82929718,829B27E8,,,24,24,calls NetDll_recv; identical code; ratio 1.00
+fn,online sock recv from,82929730,829B2800,,,32,32,calls NetDll_recvfrom; identical code; ratio 1.00
+fn,online sock send,82929750,829B2820,,,24,24,calls NetDll_send; identical code; ratio 1.00
+fn,online sock send to,82929768,829B2838,,,32,32,calls NetDll_sendto; identical code; ratio 1.00
+fn,online sock event select,82929788,829B2858,,,20,20,calls NetDll_WSAEventSelect; identical code; ratio 1.00
+fn,online sock last error,829297A8,829B2878,,,4,4,import thunk of NetDll_WSAGetLastError; identical code; ratio 1.00
+fn,online sock wait for events,829297C0,829B2890,,,4,4,import thunk of NetDll_WSAWaitForMultipleEvents; identical code; ratio 1.00
+call,online session options singleton,82459848,824AB9B0,,,196,208,no-argument accessor of the game options singleton; same +68 and +92 fields; TU6 allocator takes more arguments and the object grows by 16 bytes at its end; sequence ratio 0.87
+call,online session option value,82459798,824AB900,,,172,172,reads the option the singleton returns; identical code; ratio 1.00
+call,online dlc feature singleton,,821511F0,,,,180,Title Update 6 only; cDLCFeatures accessor; its object is refreshed by 82408FA0
+call,online dlc resources cover features,,82409930,,,,212,Title Update 6 only; the rule its search results (82470740) and lobby (826DB9B8) apply
+fn,online title profile state,82418938,82467818,,,100,100,reads the sign-in state and ban-check bytes; ratio 1.00
+fn,online storage server path,8292B8D8,829B49A8,,,184,184,calls XMsgInProcessCall 0x58035 with a user index; ratio 1.00
+fn,online storage server path by xuid,8292B990,829B4A60,,,160,160,calls XMsgInProcessCall 0x58035 with user 254; ratio 1.00
+fn,online storage download,8292A320,829B33F0,,,736,736,calls XamAlloc/XMsgStartIORequest; ratio 1.00
+fn,online storage upload,8292A600,829B36D0,,,660,660,calls XamAlloc/XMsgStartIORequest; ratio 1.00
+fn,online marketplace counts,8292B808,829B48D8,,,204,204,XContentGetMarketplaceCounts: XMsgStartIORequest 0x58009; ratio 1.00
+fn,online friends enumerator,82929850,829B2920,,,352,352,XFriendsCreateEnumerator: XMsgInProcessCall 0x58020; ratio 1.00
+fn,online enumerate,82744D40,827CE0D8,,,24,24,XamEnumerate wrapper with flags 0; ratio 1.00
+fn,startup initial screen,8266C7D8,826E7608,,,832,800,initial screen state machine; state at +8 of the argument; ratio 0.76
+fn,startup save steps,826739B8,826EFBD8,,,588,588,new save write and close steps; state at +8; ratio 1.00
+fn,online mute list query,829297D0,829B28A0,,,80,80,XUserMuteListQuery: XMsgInProcessCall 0x5800E; identical code; ratio 1.00
+fn,online network error raised,823C49A0,82406A78,,,152,168,sets the network manager error byte; TU6 adds error states; ratio 0.80

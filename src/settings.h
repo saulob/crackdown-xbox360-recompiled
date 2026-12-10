@@ -84,6 +84,13 @@ class CrackdownSettings : public rex::SettingOwner {
               "Uncollected agility orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
   REX_SETTING(rex::i32, cheat_hidden_orbs_on_map, 0,
               "Uncollected hidden orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
+  REX_SETTING(bool, online_enabled, false, "Online play: friends, and the game's own co-op sessions over the internet");
+  REX_SETTING(std::string, online_name, "Player", "Name other players see during online play");
+  REX_SETTING(bool, online_lobby_visible, false, "Lists this player in the public online Lobby while Online play is on");
+  REX_SETTING(bool, online_ping_display, false, "Shows the round trip to the other player during an online session");
+  REX_SETTING(std::string, online_connection_test, "",
+              "Configuration of the last Connection test finished with Online play on, written by the launcher; empty: "
+              "none since Online play was turned on");
 };
 
 // The one instance. The app registers it with the registry in OnConfigure and unregisters it on release.

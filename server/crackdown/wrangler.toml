@@ -1,0 +1,33 @@
+name = "crackdown"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# CrackdownLobby: directory, presence and telemetry. CrackdownMatch: one object per party. BugReportDesk: reports only.
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "CrackdownLobby"
+
+[[durable_objects.bindings]]
+name = "MATCH"
+class_name = "CrackdownMatch"
+
+[[durable_objects.bindings]]
+name = "REPORTS"
+class_name = "BugReportDesk"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CrackdownLobby", "CrackdownMatch", "BugReportDesk"]
+
+# Edge limits per connection address, before a Durable Object is woken. namespace_id is any integer no other rate limit
+# of the Cloudflare account uses; nothing has to be created beforehand.
+[[ratelimits]]
+name = "WS_UPGRADE_LIMITER"
+namespace_id = "4707001"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "REPORT_LIMITER"
+namespace_id = "4707002"
+simple = { limit = 20, period = 60 }

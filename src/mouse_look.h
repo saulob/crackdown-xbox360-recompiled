@@ -99,13 +99,19 @@ inline bool DirectLookAllowed(bool direct_enabled, bool focused, bool blocked, b
   return CanAcquireCapture(direct_enabled, focused, blocked) && captured;
 }
 
+// Direct look turns the camera without the pad; co-op lockstep carries only pad input to the other peer.
+inline bool MouseDrivesStick(bool direct, bool lockstep) { return !direct || lockstep; }
+
 // Registers the focus and DPI listener and enables the camera hooks. Call on the UI thread once the window exists.
 void Install(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input);
 void Uninstall();
 
-// Applies the current keyboard/mouse settings: turns hid.mnk_mouse_stick off while direct look is on. Call after the
-// launcher's settings reach the settings registry.
+// Applies the current keyboard/mouse settings: turns hid.mnk_mouse_stick off for direct look (see MouseDrivesStick).
+// Call after the launcher's settings reach the settings registry.
 void Configure();
+
+// While set, the mouse drives the right stick instead of the camera.
+void SetLockstep(bool active);
 
 // Direct look is on, the window has focus and no overlay holds the mouse.
 bool IsActive();

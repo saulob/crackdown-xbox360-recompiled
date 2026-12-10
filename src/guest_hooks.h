@@ -12,6 +12,7 @@ using GuestFunction = void (*)(PPCContext&, uint8_t*);
 // guest_bindings_base.cpp and guest_bindings_tu6.cpp say which guest function each one replaces, and `original` is that
 // function's own code.
 void FilterPadState(PPCContext&, uint8_t*, GuestFunction original);
+void FilterKeystroke(PPCContext&, uint8_t*, GuestFunction original);
 void CameraConstructed(PPCContext&, uint8_t*, GuestFunction original);
 void AudioBarrier(PPCContext&, uint8_t*, GuestFunction original);
 void AudioResetEvent(PPCContext&, uint8_t*);
@@ -71,6 +72,7 @@ void DlcDigestCheck(PPCContext&, uint8_t*, GuestFunction original);
 void MusicSliderShown(PPCContext&, uint8_t*, GuestFunction original);
 void VoiceSliderShown(PPCContext&, uint8_t*, GuestFunction original);
 void VehicleAction(PPCContext&, uint8_t*, GuestFunction original);
+void SystemLinkHandlerBound(PPCContext&, uint8_t*, GuestFunction original);
 
 void OrbConstructed(PPCContext&, uint8_t*, GuestFunction original);
 void OrbDestroyed(PPCContext&, uint8_t*, GuestFunction original);
@@ -82,10 +84,83 @@ void OrbListDescriptorShown(PPCContext&, uint8_t*, GuestFunction original);
 void OrbListDescriptorPosition(PPCContext&, uint8_t*, GuestFunction original);
 void OrbMinimapProjection(PPCContext&, uint8_t*, GuestFunction original);
 
+// Online play: the title's Xbox LIVE profile and session wrappers (online_live_hooks.cpp).
+void LiveSigninState(PPCContext&, uint8_t*, GuestFunction original);
+void LiveCheckPrivilege(PPCContext&, uint8_t*, GuestFunction original);
+void LiveGetXuid(PPCContext&, uint8_t*, GuestFunction original);
+void LiveGetName(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionCreate(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionDelete(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionLeave(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionStart(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionEnd(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionSearch(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSessionSearchById(PPCContext&, uint8_t*, GuestFunction original);
+void LiveInviteAcceptedInfo(PPCContext&, uint8_t*, GuestFunction original);
+void LiveShowFriends(PPCContext&, uint8_t*, GuestFunction original);
+void LiveInviteSend(PPCContext&, uint8_t*, GuestFunction original);
+void LiveShowGamercard(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSetContext(PPCContext&, uint8_t*, GuestFunction original);
+void LiveSetProperty(PPCContext&, uint8_t*, GuestFunction original);
+void LiveProfileState(PPCContext&, uint8_t*, GuestFunction original);
+void LiveStoragePath(PPCContext&, uint8_t*, GuestFunction original);
+void LiveStoragePathByXuid(PPCContext&, uint8_t*, GuestFunction original);
+void LiveStorageDownload(PPCContext&, uint8_t*, GuestFunction original);
+void LiveStorageUpload(PPCContext&, uint8_t*, GuestFunction original);
+void LiveMarketplaceCounts(PPCContext&, uint8_t*, GuestFunction original);
+void LiveFriendsEnumerator(PPCContext&, uint8_t*, GuestFunction original);
+void LiveMuteListQuery(PPCContext&, uint8_t*);
+void NetworkErrorRaised(PPCContext&, uint8_t*, GuestFunction original);
+void LiveEnumerate(PPCContext&, uint8_t*, GuestFunction original);
+void StartupScreenStep(PPCContext&, uint8_t*, GuestFunction original);
+void StartupSaveStep(PPCContext&, uint8_t*, GuestFunction original);
+
+// Online play: the title's XNet and socket imports (online_net_hooks.cpp).
+void NetCreateKey(PPCContext&, uint8_t*, GuestFunction original);
+void NetKeyRegistration(PPCContext&, uint8_t*, GuestFunction original);
+void NetXnAddrToInAddr(PPCContext&, uint8_t*, GuestFunction original);
+void NetInAddrToXnAddr(PPCContext&, uint8_t*, GuestFunction original);
+void NetConnect(PPCContext&, uint8_t*, GuestFunction original);
+void NetConnectStatus(PPCContext&, uint8_t*, GuestFunction original);
+void NetTitleXnAddr(PPCContext&, uint8_t*, GuestFunction original);
+void NetQosListen(PPCContext&, uint8_t*, GuestFunction original);
+void NetQosLookup(PPCContext&, uint8_t*, GuestFunction original);
+void NetQosRelease(PPCContext&, uint8_t*, GuestFunction original);
+void SockSocket(PPCContext&, uint8_t*, GuestFunction original);
+void SockClose(PPCContext&, uint8_t*, GuestFunction original);
+void SockShutdown(PPCContext&, uint8_t*, GuestFunction original);
+void SockIoctl(PPCContext&, uint8_t*, GuestFunction original);
+void SockSetOption(PPCContext&, uint8_t*, GuestFunction original);
+void SockGetOption(PPCContext&, uint8_t*, GuestFunction original);
+void SockGetName(PPCContext&, uint8_t*, GuestFunction original);
+void SockGetPeerName(PPCContext&, uint8_t*, GuestFunction original);
+void SockBind(PPCContext&, uint8_t*, GuestFunction original);
+void SockConnect(PPCContext&, uint8_t*, GuestFunction original);
+void SockListen(PPCContext&, uint8_t*, GuestFunction original);
+void SockAccept(PPCContext&, uint8_t*, GuestFunction original);
+void SockSelect(PPCContext&, uint8_t*, GuestFunction original);
+void SockRecv(PPCContext&, uint8_t*, GuestFunction original);
+void SockRecvFrom(PPCContext&, uint8_t*, GuestFunction original);
+void SockSend(PPCContext&, uint8_t*, GuestFunction original);
+void SockSendTo(PPCContext&, uint8_t*, GuestFunction original);
+void SockEventSelect(PPCContext&, uint8_t*, GuestFunction original);
+void SockLastError(PPCContext&, uint8_t*, GuestFunction original);
+void SockWaitForEvents(PPCContext&, uint8_t*, GuestFunction original);
+
 // Guest functions the hooks call that no hook replaces; each build's bindings supply their own (GuestImage::calls).
 struct GuestCalls {
   GuestFunction movie_singleton;
   GuestFunction sequence_advance;
+  GuestFunction session_options;  // the game's options singleton; +92 holds the session privacy option
+  GuestFunction option_value;     // reads that option
+  // Title Update 6 only, null in the base game: the DLC feature singleton and its rule (object, features in use,
+  // resources) that every feature in use has its resources.
+  GuestFunction dlc_features;
+  GuestFunction dlc_covers;
+  // The menus' show/hide of an XUI element (r3 its handle, r4 shown), and the address of the host/join menu's System Link
+  // click handler, which the menu attaches through SystemLinkHandlerBound.
+  GuestFunction element_show;
+  uint32_t system_link_handler;
 };
 
 }  // namespace crackdown::hooks

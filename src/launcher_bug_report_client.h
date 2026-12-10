@@ -13,8 +13,8 @@ namespace crackdown {
 // Player-facing Bug Report client logic: the exact request payload, its preview, the local private history and crash
 // dump attachment checks. It is independent of Online Play and performs no network I/O; the launcher page owns transport.
 
-// Bounds agreed with the Worker (server/crackdown-bug-reports/src/reports.js). Keep these in sync with REPORT there.
-inline constexpr char kDefaultBugReportEndpoint[] = "https://crackdown-bug-reports.saulobenigno.workers.dev";
+// Bounds agreed with the Worker (server/crackdown/src/reports.js). Keep these in sync with REPORT there.
+inline constexpr char kDefaultBugReportEndpoint[] = "https://crackdown.saulobenigno.workers.dev";
 std::string ResolveBugReportEndpoint(std::string_view override_url,
                                      std::string_view default_url = kDefaultBugReportEndpoint);
 bool BugReportSendEnabled(std::string_view endpoint, bool busy);

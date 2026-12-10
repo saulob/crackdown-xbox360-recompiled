@@ -16,4 +16,7 @@ uint8_t TakeMenuNavEvent();
 // Whether any pad button or left stick direction is held.
 bool MenuInputHeld();
 
+// Whether the menu holds the controller, until everything pressed while it was up is released.
+bool MenuInputOpen();
+
 }  // namespace crackdown::cheats

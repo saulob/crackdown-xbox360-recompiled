@@ -138,6 +138,19 @@ void TestDefaultOff() {
   CHECK(settings.find("REX_SETTING(bool, free_aim, false,") != std::string::npos);
 }
 
+void TestStandsDownInCoop() {
+  std::printf("a co-op session turns Free Aim off, and leaving it turns it back on\n");
+  for (const GuestLayout* layout : kLayouts) {
+    FakeGuest guest = OnFootPlayer(*layout);
+    CHECK(free_aim::Allowed(true, guest, *layout));
+    CHECK(!free_aim::Allowed(false, guest, *layout));
+    guest.Store32(layout->coop_session, kEnemy);
+    CHECK(!free_aim::Allowed(true, guest, *layout));
+    guest.Store32(layout->coop_session, 0);
+    CHECK(free_aim::Allowed(true, guest, *layout));
+  }
+}
+
 void TestSettingPersists() {
   std::printf("the launcher's choice survives the player's settings file\n");
   check::TempDir dir;
@@ -794,6 +807,7 @@ void TestHookRegistersInTheImages() {
 
 int main() {
   TestDefaultOff();
+  TestStandsDownInCoop();
   TestSettingPersists();
   TestEngagesOnlyForTheOnFootPlayerHoldingAim();
   TestBuildsReadTheirOwnFields();

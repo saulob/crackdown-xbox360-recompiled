@@ -19,6 +19,7 @@
 #include <rex/logging/log_category.h>
 
 #include "game_files.h"
+#include "localization/online_names.h"
 #include "localization/pt_br_resources.h"
 #include "localization/text_formats.h"
 #include "md5.h"
@@ -30,7 +31,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // Bumped when the built files change for the same inputs, so caches rebuild.
-constexpr std::string_view kGeneratorVersion = "ptbr-6";
+constexpr std::string_view kGeneratorVersion = "ptbr-7";
 constexpr std::string_view kMountPath = "\\Device\\CrackdownPtBr";
 constexpr std::string_view kGameDevice = "/Device/Harddisk0/Partition1";
 constexpr std::string_view kUpdateDevice = "/Device/Harddisk0/PartitionUpdate";
@@ -61,11 +62,19 @@ constexpr std::string_view kDigestEnglishEntry = "\"Local\\en-US\\XUIFrontEnd\\S
 constexpr std::string_view kDigestNeutralEntry = "\"XUIFrontEnd\\Scene_CommonDLC.xzp\" \"";
 // The package paths the title opens that the prepared files replace, relative to the content device. A served file keeps
 // the name of the file it replaces: the SDK drops a redirected node whose name is not in the folder it was opened from.
-constexpr std::string_view kFreeForAllRoutes[][2] = {
-    {"Local\\en-US\\XUIFrontEnd\\Scene_CommonDLC.xzp", "Scene_CommonDLC.xzp"},
-    {"XUIFrontEnd\\Scene_CommonDLC.xzp", "neutral\\Scene_CommonDLC.xzp"},
-    {"Digest2.txt", "Digest2.txt"},
+struct PackRoute {
+  std::string relative;  // under the content device, as the title opens it
+  std::string served;    // under <mount>\dlc
 };
+
+const std::vector<PackRoute>& PortugueseRoutes() {
+  static const std::vector<PackRoute> routes = {
+      {"Local\\en-US\\XUIFrontEnd\\Scene_CommonDLC.xzp", "Scene_CommonDLC.xzp"},
+      {"XUIFrontEnd\\Scene_CommonDLC.xzp", "neutral\\Scene_CommonDLC.xzp"},
+      {"Digest2.txt", "Digest2.txt"},
+  };
+  return routes;
+}
 
 std::atomic<bool> g_active{false};
 
@@ -73,6 +82,8 @@ struct FreeForAllRoute {
   std::mutex mutex;
   rex::filesystem::IFileSystem* file_system = nullptr;
   fs::path package;
+  std::string mount;  // the host directory mount the prepared files are served from
+  std::vector<PackRoute> routes;
   std::vector<std::string> links;
   std::string device;  // the last device served, for the log
 };
@@ -429,7 +440,8 @@ constexpr std::string_view kProbeRoot = "crackdown_ptbr_probe:";
 
 // An empty string when the bytes the title reads from each routed path are the ones the served Digest2.txt lists, else
 // the first operation that failed or differed.
-std::string VerifyServedRoutes(rex::filesystem::IFileSystem& file_system, const std::string& device) {
+std::string VerifyServedRoutes(rex::filesystem::IFileSystem& file_system, const std::string& device,
+                               const std::vector<PackRoute>& routes) {
   const std::string root(kProbeRoot);
   if (auto linked = file_system.Link(root, device); !linked) {
     return "link " + root + " to " + device + ": " + linked.error().GetDescription();
@@ -440,8 +452,8 @@ std::string VerifyServedRoutes(rex::filesystem::IFileSystem& file_system, const 
       return digest.error;
     }
     const std::string_view digest_text(reinterpret_cast<const char*>(digest.bytes.data()), digest.bytes.size());
-    for (const auto& route : kFreeForAllRoutes) {
-      const std::string_view relative = route[0];
+    for (const PackRoute& route : routes) {
+      const std::string_view relative = route.relative;
       if (relative == kFreeForAllDigest) {
         continue;
       }
@@ -525,14 +537,13 @@ std::string GuestPath(std::string_view device, std::string_view relative) {
   return path;
 }
 
-void LinkFiles(rex::filesystem::IFileSystem& file_system, std::string_view device, std::string_view served_name,
-               const fs::path& served_folder, std::span<const ServedFile> files, std::vector<FileLink>& links,
-               std::string& failure) {
+void LinkFiles(rex::filesystem::IFileSystem& file_system, std::string_view mount_path, std::string_view device,
+               std::string_view served_name, std::string_view guest_folder, const fs::path& served_folder,
+               std::span<const ServedFile> files, std::vector<FileLink>& links, std::string& failure) {
   for (const ServedFile& file : files) {
     FileLink link{GuestPath(device, file.original), served_folder / file.served};
-    const std::string target = GuestPath(std::string(kMountPath) + "/" + std::string(served_name) + "/" +
-                                             std::string(kGuestFolder),
-                                         file.served);
+    const std::string target = GuestPath(
+        std::string(mount_path) + "/" + std::string(served_name) + "/" + std::string(guest_folder), file.served);
     if (auto linked = file_system.Link(link.original, target); !linked) {
       failure = "link " + link.original + ": " + linked.error().GetDescription();
       return;
@@ -637,9 +648,10 @@ bool LinkPortugueseFolders(rex::filesystem::IFileSystem& file_system, const Port
   std::vector<FileLink> game_links;
   std::vector<FileLink> update_links;
   std::string failure;
-  LinkFiles(file_system, kGameDevice, "game", folders.game, kGameFiles, game_links, failure);
+  LinkFiles(file_system, kMountPath, kGameDevice, "game", kGuestFolder, folders.game, kGameFiles, game_links, failure);
   if (failure.empty() && !folders.update.empty()) {
-    LinkFiles(file_system, kUpdateDevice, "update", folders.update, kUpdateFiles, update_links, failure);
+    LinkFiles(file_system, kMountPath, kUpdateDevice, "update", kGuestFolder, folders.update, kUpdateFiles,
+             update_links, failure);
   }
   if (failure.empty()) {
     failure = VerifyLinks(file_system, kGameFolder, game_links, "the game folder");
@@ -662,6 +674,8 @@ bool LinkPortugueseFolders(rex::filesystem::IFileSystem& file_system, const Port
     std::lock_guard lock(g_free_for_all.mutex);
     g_free_for_all.file_system = route ? &file_system : nullptr;
     g_free_for_all.package = route ? folders.free_for_all_package : fs::path();
+    g_free_for_all.mount = std::string(kMountPath);
+    g_free_for_all.routes = PortugueseRoutes();
     g_free_for_all.links.clear();
     g_free_for_all.device.clear();
   }
@@ -693,10 +707,10 @@ void RouteFreeForAllText() {
   if (device.empty()) {
     return;
   }
-  for (const auto& [relative, file] : kFreeForAllRoutes) {
-    const std::string target = std::string(kMountPath) + "\\dlc\\" + std::string(file);
+  for (const PackRoute& route : g_free_for_all.routes) {
+    const std::string target = g_free_for_all.mount + "\\dlc\\" + route.served;
     // `save0:\x` resolves to the device path followed by `\x`, so its doubled separator is linked as well.
-    for (const std::string& link : {device + std::string(relative), device + "\\" + std::string(relative)}) {
+    for (const std::string& link : {device + route.relative, device + "\\" + route.relative}) {
       if (auto linked = file_system->Link(link, target); linked) {
         g_free_for_all.links.push_back(link);
       } else {
@@ -707,7 +721,7 @@ void RouteFreeForAllText() {
   if (device == g_free_for_all.device) {
     return;
   }
-  if (const std::string failure = VerifyServedRoutes(*file_system, device); !failure.empty()) {
+  if (const std::string failure = VerifyServedRoutes(*file_system, device, g_free_for_all.routes); !failure.empty()) {
     for (const std::string& link : g_free_for_all.links) {
       (void)file_system->Unlink(link);
     }
@@ -719,5 +733,288 @@ void RouteFreeForAllText() {
   REXLOG_INFO("LOCALIZATION_ROUTE Free-For-All files verified and served on {} ({} links)", device,
               g_free_for_all.links.size());
 }
+
+// ---- Online wording for the languages the game ships ----
+
+namespace {
+
+constexpr std::string_view kOnlineGeneratorVersion = "online-2";
+constexpr std::string_view kOnlineMountPath = "\\Device\\CrackdownOnline";
+constexpr std::string_view kOnlinePackScene = "Scene_CommonDLC.xzp";
+constexpr std::string_view kOnlinePackNeutral = "neutral/Scene_CommonDLC.xzp";
+
+std::atomic<bool> g_online_active{false};
+
+std::string OnlineStamp(const std::vector<std::optional<fs::path>>& inputs, std::string_view language) {
+  const std::string digest = OnlineNamesDigest();
+  Sha256 hash;
+  hash.Update(kOnlineGeneratorVersion.data(), kOnlineGeneratorVersion.size());
+  hash.Update(language.data(), language.size());
+  hash.Update(digest.data(), digest.size());
+  for (const std::optional<fs::path>& input : inputs) {
+    const std::string identity = FileIdentity(input) + ";";
+    hash.Update(identity.data(), identity.size());
+  }
+  const Sha256Digest result = hash.Finish();
+  std::string hex;
+  for (const uint8_t b : result) {
+    hex.push_back("0123456789abcdef"[b >> 4]);
+    hex.push_back("0123456789abcdef"[b & 15]);
+  }
+  return hex;
+}
+
+bool PrepareOnlineGame(const fs::path& game_root, std::string_view language, const fs::path& folder,
+                       std::string& summary) {
+  const std::string local = "Local/" + std::string(language) + "/";
+  const auto strings_path = FindGameFile(game_root, local + "GameStrings.str");
+  const auto scene_path = FindGameFile(game_root, local + "XUIFrontEnd/Scene.xzp");
+  if (!strings_path || !scene_path) {
+    summary = "the language's text files are missing";
+    return false;
+  }
+  const auto neutral_path = FindGameFile(game_root, "XUIFrontEnd/Scene.xzp");
+  const std::string stamp = OnlineStamp({strings_path, scene_path, neutral_path}, language);
+  if (IsBuilt(folder, stamp, {"GameStrings.str", "XUIFrontEnd/Scene.xzp"})) {
+    summary = "cached";
+    return true;
+  }
+  const auto strings = ReadFile(*strings_path);
+  const auto scene = ReadFile(*scene_path);
+  if (!strings || !scene) {
+    summary = "the language's text files cannot be read";
+    return false;
+  }
+  const auto built_strings = BuildOnlineStrings(*strings, language);
+  const auto built_scene = BuildOnlineScenes(*scene, language);
+  if (!built_strings || !built_scene) {
+    summary = "a text file has an unexpected layout";
+    return false;
+  }
+  // The menu fit is an extra: a neutral scene that cannot be read or is not the shipped one leaves the wording alone.
+  const auto neutral = neutral_path ? ReadFile(*neutral_path) : std::nullopt;
+  const auto built_neutral = neutral ? BuildTrimmedNeutralScene(*neutral) : std::nullopt;
+  const bool serve_neutral = built_neutral && built_neutral->stats.replaced != 0;
+  std::error_code ec;
+  fs::remove(folder / "stamp", ec);
+  fs::remove(folder / kNeutralScene, ec);
+  if (!WriteFile(folder / "GameStrings.str", built_strings->bytes) ||
+      !WriteFile(folder / "XUIFrontEnd" / "Scene.xzp", built_scene->bytes) ||
+      (serve_neutral && !WriteFile(folder / kNeutralScene, built_neutral->bytes)) ||
+      !MirrorRest(strings_path->parent_path(), folder, {"GameStrings.str", "XUIFrontEnd/Scene.xzp"}) ||
+      !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
+    summary = "cannot write " + folder.string();
+    return false;
+  }
+  summary = Describe("strings", built_strings->stats) + "; " + Describe("scenes", built_scene->stats) +
+            (serve_neutral ? "; multiplayer popup without System Link" : "; multiplayer popup kept");
+  return true;
+}
+
+// What the pack's prepared folder holds, so the link step knows which routes to serve.
+struct OnlinePackFiles {
+  bool language_scene = false;
+  bool neutral_scene = false;
+};
+
+std::optional<OnlinePackFiles> PrepareOnlineFreeForAll(const fs::path& package, std::string_view language,
+                                                       const fs::path& folder, std::string& summary) {
+  const std::string local = "Local/" + std::string(language) + "/XUIFrontEnd/Scene_CommonDLC.xzp";
+  const auto neutral_path = FindGameFile(package, kFreeForAllScenes);
+  const auto language_path = FindGameFile(package, local);
+  const auto digest_path = FindGameFile(package, kFreeForAllDigest);
+  if (!neutral_path || !language_path || !digest_path) {
+    summary = "pack files missing, the pack's own text kept";
+    return std::nullopt;
+  }
+  const std::string stamp = OnlineStamp({neutral_path, language_path, digest_path}, language);
+  const bool english = language == "en-US";
+  const auto cached = ReadFile(folder / "stamp");
+  const auto cached_files = ReadFile(folder / "files");
+  if (cached && cached_files && std::string(cached->begin(), cached->end()) == stamp &&
+      IsBuilt(folder, stamp, {"Digest2.txt"})) {
+    OnlinePackFiles files;
+    const std::string listed(cached_files->begin(), cached_files->end());
+    files.language_scene = listed.find('L') != std::string::npos;
+    files.neutral_scene = listed.find('N') != std::string::npos;
+    summary = "cached";
+    return files;
+  }
+  const auto neutral = ReadFile(*neutral_path);
+  const auto language_scene = ReadFile(*language_path);
+  const auto digest = ReadFile(*digest_path);
+  if (!neutral || !language_scene || !digest) {
+    summary = "pack files cannot be read, the pack's own text kept";
+    return std::nullopt;
+  }
+  if (Sha256Hex(*neutral) != kFreeForAllScenesSha256) {
+    summary = "unknown scene revision, the pack's own text kept";
+    return std::nullopt;
+  }
+  const auto built_language = BuildOnlineScenes(*language_scene, language);
+  std::optional<BuiltResource> built_neutral;
+  if (english) {
+    built_neutral = BuildNeutralScene(*neutral, OnlineNeutralCatalog());
+  }
+  if (!built_language || (english && !built_neutral)) {
+    summary = "unexpected scene layout, the pack's own text kept";
+    return std::nullopt;
+  }
+  OnlinePackFiles files;
+  files.language_scene = built_language->stats.replaced != 0;
+  files.neutral_scene = built_neutral && built_neutral->stats.replaced != 0;
+  if (!files.language_scene && !files.neutral_scene) {
+    summary = "nothing to change";
+    return std::nullopt;
+  }
+  const std::string language_entry = "\"Local\\" + std::string(language) + "\\XUIFrontEnd\\Scene_CommonDLC.xzp\" \"";
+  std::optional<std::string> rewritten = std::string(reinterpret_cast<const char*>(digest->data()), digest->size());
+  if (files.language_scene) {
+    rewritten = RewriteDigest(*rewritten, language_entry, Md5Hex(language_scene->data(), language_scene->size()),
+                              Md5Hex(built_language->bytes.data(), built_language->bytes.size()));
+  }
+  if (rewritten && files.neutral_scene) {
+    rewritten = RewriteDigest(*rewritten, kDigestNeutralEntry, Md5Hex(neutral->data(), neutral->size()),
+                              Md5Hex(built_neutral->bytes.data(), built_neutral->bytes.size()));
+  }
+  if (!rewritten) {
+    summary = "the digest does not list the scenes, the pack's own text kept";
+    return std::nullopt;
+  }
+  std::error_code ec;
+  fs::remove(folder / "stamp", ec);
+  const std::string listed = std::string(files.language_scene ? "L" : "") + (files.neutral_scene ? "N" : "");
+  if ((files.language_scene && !WriteFile(folder / kOnlinePackScene, built_language->bytes)) ||
+      (files.neutral_scene && !WriteFile(folder / kOnlinePackNeutral, built_neutral->bytes)) ||
+      !WriteFile(folder / "Digest2.txt", std::vector<uint8_t>(rewritten->begin(), rewritten->end())) ||
+      !WriteFile(folder / "files", std::vector<uint8_t>(listed.begin(), listed.end())) ||
+      !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
+    summary = "cannot write " + folder.string();
+    return std::nullopt;
+  }
+  summary = std::string(files.language_scene ? "language scenes " : "") + (files.neutral_scene ? "neutral scenes " : "") +
+            "built";
+  return files;
+}
+
+// The package paths served for the pack: the language scenes and neutral scenes that changed, and the digest that lists
+// their new hashes.
+std::vector<PackRoute> OnlineRoutes(std::string_view language, const OnlinePackFiles& files) {
+  std::vector<PackRoute> routes;
+  if (files.language_scene) {
+    routes.push_back({"Local\\" + std::string(language) + "\\XUIFrontEnd\\Scene_CommonDLC.xzp", "Scene_CommonDLC.xzp"});
+  }
+  if (files.neutral_scene) {
+    routes.push_back({"XUIFrontEnd\\Scene_CommonDLC.xzp", "neutral\\Scene_CommonDLC.xzp"});
+  }
+  routes.push_back({"Digest2.txt", "Digest2.txt"});
+  return routes;
+}
+
+}  // namespace
+
+OnlineNameFolders PrepareOnlineNameFolders(const fs::path& game_root, const fs::path& user_data_root,
+                                           const fs::path& free_for_all_package, std::string_view language_key) {
+  OnlineNameFolders folders;
+  folders.language = std::string(language_key);
+  if (!HasOnlineNames(language_key)) {
+    folders.summary = "no Online wording for this language";
+    return folders;
+  }
+  const fs::path root = user_data_root / "4D5307DC" / "localization" / "online" / language_key;
+  std::string game_summary;
+  if (!PrepareOnlineGame(game_root, language_key, root / "game" / language_key, game_summary)) {
+    folders.summary = "Xbox Live wording kept: " + game_summary;
+    return folders;
+  }
+  folders.ready = true;
+  folders.game = root / "game" / language_key;
+  folders.summary = "game " + game_summary;
+  if (!free_for_all_package.empty()) {
+    std::string pack_summary;
+    if (const auto files = PrepareOnlineFreeForAll(free_for_all_package, language_key, root / "dlc", pack_summary)) {
+      folders.free_for_all = root / "dlc";
+      folders.free_for_all_package = free_for_all_package;
+      folders.pack_language_scene = files->language_scene;
+      folders.pack_neutral_scene = files->neutral_scene;
+    }
+    folders.summary += "; Free-For-All " + pack_summary;
+  }
+  return folders;
+}
+
+bool LinkOnlineNameFolders(rex::filesystem::IFileSystem& file_system, const OnlineNameFolders& folders) {
+  if (!folders.ready) {
+    return false;
+  }
+  const auto table = ReadFile(folders.game / "GameStrings.str");
+  const auto parsed = table ? ReadStringTable(*table) : std::nullopt;
+  if (!parsed || parsed->strings.empty()) {
+    REXLOG_WARN("Online wording: the game's wording kept, GameStrings.str is not a readable string table");
+    g_online_active.store(false, std::memory_order_relaxed);
+    return false;
+  }
+  rex::filesystem::MountEntry mount;
+  mount.path = std::string(kOnlineMountPath);
+  mount.type = rex::filesystem::ProviderType::kHostDirectory;
+  mount.source = folders.game.parent_path().parent_path();
+  mount.flags = rex::filesystem::MountFlags::kNone;
+  if (auto mounted = file_system.Mount(mount); !mounted) {
+    REXLOG_WARN("Online wording: could not mount {}: {}", mount.source.string(), mounted.error().GetDescription());
+    return false;
+  }
+  const std::string local = "Local/" + folders.language;
+  const std::string strings_original = local + "/GameStrings.str";
+  const std::string scene_original = local + "/XUIFrontEnd/Scene.xzp";
+  const ServedFile served[] = {{strings_original.c_str(), "GameStrings.str"},
+                               {scene_original.c_str(), "XUIFrontEnd/Scene.xzp"}};
+  std::vector<FileLink> links;
+  std::string failure;
+  LinkFiles(file_system, kOnlineMountPath, kGameDevice, "game", folders.language, folders.game, served, links, failure);
+  if (failure.empty()) {
+    failure = VerifyLinks(file_system, GuestPath(kGameDevice, local), links, "the game folder");
+  }
+  if (!failure.empty()) {
+    for (const FileLink& link : links) {
+      (void)file_system.Unlink(link.original);
+    }
+    REXLOG_WARN("Online wording: the game's wording kept, the prepared files are not reachable: {}", failure);
+    g_online_active.store(false, std::memory_order_relaxed);
+    return false;
+  }
+  std::error_code probe;
+  if (fs::is_regular_file(folders.game / kNeutralScene, probe)) {
+    const ServedFile neutral[] = {{"XUIFrontEnd/Scene.xzp", kNeutralScene}};
+    std::vector<FileLink> neutral_links;
+    std::string neutral_failure;
+    LinkFiles(file_system, kOnlineMountPath, kGameDevice, "game", folders.language, folders.game, neutral, neutral_links,
+              neutral_failure);
+    if (neutral_failure.empty()) {
+      neutral_failure = VerifyLinks(file_system, GuestPath(kGameDevice, local), neutral_links, "the game folder");
+    }
+    if (!neutral_failure.empty()) {
+      for (const FileLink& link : neutral_links) {
+        (void)file_system.Unlink(link.original);
+      }
+      REXLOG_WARN("Online wording: the multiplayer popup keeps its shipped layout, {}", neutral_failure);
+    }
+  }
+  {
+    const bool route = !folders.free_for_all.empty();
+    std::lock_guard lock(g_free_for_all.mutex);
+    g_free_for_all.file_system = route ? &file_system : nullptr;
+    g_free_for_all.package = route ? folders.free_for_all_package : fs::path();
+    g_free_for_all.mount = std::string(kOnlineMountPath);
+    g_free_for_all.routes =
+        route ? OnlineRoutes(folders.language, {folders.pack_language_scene, folders.pack_neutral_scene})
+              : std::vector<PackRoute>();
+    g_free_for_all.links.clear();
+    g_free_for_all.device.clear();
+  }
+  g_online_active.store(true, std::memory_order_relaxed);
+  return true;
+}
+
+bool OnlineWordingActive() { return g_online_active.load(std::memory_order_relaxed); }
 
 }  // namespace crackdown::localization

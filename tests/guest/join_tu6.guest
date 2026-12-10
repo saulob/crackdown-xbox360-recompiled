@@ -1,0 +1,26 @@
+# Title Update 6 guest: kind role symbol
+run qos_poll sub_8246DA00
+run qos_failed sub_8246DCA8
+run reader_open sub_825B7438
+run reader_chunk sub_825B7598
+run reader_read sub_825B77B8
+run reader_string sub_825B78E8
+run reader_end sub_825B7750
+run reader_close sub_825B7518
+run guest_memcpy sub_82B475B0
+host trace sub_827E07C8
+host qos_budget sub_824AAEC0
+host guest_time sub_827CCC20
+host string_clear sub_821FFA60
+host string_push sub_8214CD38
+host string_init sub_8214BE10
+host block_take sub_823C03C0
+host delete_a sub_823C0128
+host delete_b sub_823C01E0
+host reader_base_close sub_825C7628
+host error_a sub_825BA2C8
+host error_b sub_825BA1F8
+host error_c sub_825BA130
+host error_release sub_825BE670
+hook keystroke sub_827CCB40
+host keystroke_ex __imp__XamInputGetKeystrokeEx

@@ -1,0 +1,852 @@
+// The game's own session create step, flag getters, XSession wrappers and stream connect over the production
+// session, socket and bridge hooks, on a loaded runtime with a scripted online service.
+// The NetDll imports and the functions named `host` in tests/guest/session_*.guest are stand-ins.
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <rex/app/app.h>
+#include <rex/cli.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/object/kernel_thread.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/ppc/context.h>
+#include <rex/ppc/image.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include "be_bytes.h"
+#include "cheats.h"
+#include "guest_hooks.h"
+#include "guest_image.h"
+#include "invite_ui.h"
+#include "netplay/online_game_socket.h"
+#include "online/online_service.h"
+#include "online_bridge.h"
+#include "online_log.h"
+#include "online_runtime.h"
+#include "player_match.h"
+#include "player_match_net.h"
+#include "setting_access.h"
+
+#include "guest_functions.h"
+
+using namespace crackdown;
+namespace on = crackdown::online;
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void Expect(bool cond, const char* expr, int line) {
+  ++g_checks;
+  if (!cond) {
+    std::printf("  FAIL line %d: %s\n", line, expr);
+    std::fflush(stdout);
+    ++g_failures;
+  }
+}
+
+#define EXPECT(expr) Expect(static_cast<bool>(expr), #expr, __LINE__)
+
+constexpr uint32_t kLocalFlags = 0x10;  // stand-in vtable entries of the three session classes
+constexpr uint32_t kHostFlags = 0x14;
+constexpr uint32_t kClientFlags = 0x18;
+constexpr uint32_t kFlagsSlot = 92;
+constexpr uint32_t kSessionObjectBytes = 192;
+constexpr uint32_t kHandleOffset = 32;
+constexpr uint32_t kInfoOffset = 36;
+constexpr uint32_t kOverlappedOffset = 104;
+constexpr uint32_t kStateOffset = 136;
+constexpr uint32_t kLocalOffset = 168;
+constexpr uint32_t kSockaddrOffset = 156;
+constexpr uint32_t kIoPending = 997;
+constexpr uint32_t kWouldBlock = 10035;
+constexpr uint32_t kPrivate = 2;
+constexpr uint32_t kPublic = 0;
+constexpr uint32_t kConnectError = 0x80004005;
+
+constexpr char kToken[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+constexpr char kJoinToken[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+constexpr char kDiag[] = "0123456789ab";
+const std::vector<std::string> kPeers = {"ABCD-2345", "EFGH-6789"};
+
+struct ChannelState {
+  std::string url;
+  std::deque<on::ChannelEvent> in;
+  std::vector<std::string> sent;
+};
+
+class FakeChannel final : public on::LobbyChannel {
+ public:
+  explicit FakeChannel(std::shared_ptr<ChannelState> state) : state_(std::move(state)) {}
+  bool Poll(on::ChannelEvent& out) override {
+    if (state_->in.empty()) return false;
+    out = std::move(state_->in.front());
+    state_->in.pop_front();
+    return true;
+  }
+  void Send(const std::string& text) override { state_->sent.push_back(text); }
+  bool SendBinary(std::vector<uint8_t>&&) override { return true; }
+  void Close() override {}
+
+ private:
+  std::shared_ptr<ChannelState> state_;
+};
+
+bool Contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+struct Service {
+  std::vector<std::shared_ptr<ChannelState>> channels;
+  std::unique_ptr<on::OnlineService> service;
+  std::string me;
+  double now = 100;
+
+  Service() {
+    on::ServiceConfig config;
+    config.url = "wss://example.test/";
+    config.guest = on::kGuestBase;
+    config.version = "0.2.2";
+    config.platform = "Windows";
+    config.synchronous_probes = true;
+    config.resolve_stun = [](const std::string&) { return std::vector<netplay::Endpoint>(); };
+    config.identity = [] {
+      on::Identity id;
+      id.token = kToken;
+      id.player_id = on::DerivePlayerId(kToken);
+      return id;
+    };
+    config.log = [](const std::string&) {};
+    config.open_channel = [this](const std::string& url) {
+      auto state = std::make_shared<ChannelState>();
+      state->url = url;
+      channels.push_back(state);
+      return std::unique_ptr<on::LobbyChannel>(new FakeChannel(state));
+    };
+    config.test = [](const on::ConnectionTestRequest&) { return on::ConnectionReport(); };
+    config.invite_accepted = [](const on::AcceptedInvite&) {};
+    config.test_beacon = [](const std::string&) {};
+    service = std::make_unique<on::OnlineService>(config);
+    me = on::DerivePlayerId(kToken);
+  }
+
+  ChannelState& Lobby() {
+    for (auto it = channels.rbegin(); it != channels.rend(); ++it) {
+      if (!Contains((*it)->url, "/match/")) return **it;
+    }
+    return *channels.back();
+  }
+  void Tick(double seconds = 0.05) {
+    now += seconds;
+    service->Update(now);
+  }
+  void Feed(const std::string& text) {
+    Lobby().in.push_back({on::ChannelEvent::Kind::kText, text});
+    Tick(0.01);
+  }
+  int Count(const std::string& op) {
+    int n = 0;
+    for (const std::string& s : Lobby().sent) n += Contains(s, "\"op\":\"" + op + "\"") ? 1 : 0;
+    return n;
+  }
+  // Answers the newest request of `op`.
+  void Reply(const std::string& op, const std::string& body = {}, const char* code = "ok") {
+    std::string request;
+    for (auto it = Lobby().sent.rbegin(); it != Lobby().sent.rend() && request.empty(); ++it) {
+      if (Contains(*it, "\"op\":\"" + op + "\"")) request = *it;
+    }
+    EXPECT(!request.empty());
+    const size_t at = request.find("\"seq\":");
+    const int seq = at == std::string::npos ? 0 : std::atoi(request.c_str() + at + 6);
+    Feed("{\"re\":" + std::to_string(seq) + ",\"code\":\"" + code + "\"" + (body.empty() ? "" : "," + body) + "}");
+  }
+  void SignIn() {
+    service->Apply({true, "Saulo"});
+    Tick();
+    Lobby().in.push_back({on::ChannelEvent::Kind::kOpen, {}});
+    Tick(0.01);
+    Reply("hello", "\"player\":\"" + me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + me + "\"");
+  }
+};
+
+std::unique_ptr<Service> g_service;
+
+struct World {
+  uint8_t* base = nullptr;
+  rex::kernel::TitleRuntime* runtime = nullptr;
+  uint32_t stack = 0;
+  uint32_t settings = 0;
+  uint32_t profile = 0;
+  uint32_t privacy_node = 0;
+  uint32_t netobject = 0;
+  uint32_t dlc_features = 0;
+  std::vector<uint32_t> blocks;
+  std::vector<std::string> log;
+  uint32_t next_socket = 0x100;
+  std::vector<uint32_t> runtime_connects;  // addresses the runtime's own sockets were asked to reach
+  uint32_t last_error = 0;
+
+  uint8_t* At(uint32_t address) const { return base + address; }
+  uint32_t Load(uint32_t address) const { return LoadBE32(At(address), 0); }
+  void Store(uint32_t address, uint32_t value) const { StoreBE32(At(address), 0, value); }
+  uint32_t Allocate(uint32_t bytes) {
+    const uint32_t block = runtime->GetGuestHeap().SystemHeapAlloc(bytes);
+    std::memset(At(block), 0, bytes);
+    blocks.push_back(block);
+    return block;
+  }
+  int Logged(const std::string& part) const {
+    int n = 0;
+    for (const std::string& line : log) n += Contains(line, part) ? 1 : 0;
+    return n;
+  }
+};
+
+World g;
+
+PPCContext Registers(uint32_t r3, uint32_t r4 = 0) {
+  PPCContext ctx{};
+  ctx.r1.u64 = g.stack;
+  ctx.r3.u64 = r3;
+  ctx.r4.u64 = r4;
+  return ctx;
+}
+
+// ---- The title's session objects ----
+
+uint32_t NewSession(uint32_t flags_entry) {
+  const uint32_t object = g.Allocate(kSessionObjectBytes);
+  const uint32_t vtable = g.Allocate(128);
+  g.Store(vtable + kFlagsSlot, flags_entry);
+  g.Store(object, vtable);
+  g.Store(object + kStateOffset, 1);
+  g.At(object + kLocalOffset)[0] = flags_entry == kLocalFlags ? 1 : 0;
+  return object;
+}
+
+void SetPrivacy(uint32_t option) { g.Store(g.privacy_node + 16, option); }
+
+void Open(uint32_t session) {
+  PPCContext ctx = Registers(session);
+  session_open(ctx, g.base);
+}
+
+uint32_t Handle(uint32_t session) { return g.Load(session + kHandleOffset); }
+uint32_t Result(uint32_t session) { return g.Load(session + kOverlappedOffset); }
+
+// Waits for the session's one overlapped, with the service running.
+uint32_t Await(uint32_t session, std::chrono::seconds limit = std::chrono::seconds(10)) {
+  const auto until = std::chrono::steady_clock::now() + limit;
+  while (Result(session) == kIoPending && std::chrono::steady_clock::now() < until) {
+    g_service->Tick(0.001);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return Result(session);
+}
+
+void Delete(uint32_t session) {
+  std::memset(g.At(session + kOverlappedOffset), 0, 28);
+  PPCContext ctx = Registers(Handle(session), session + kOverlappedOffset);
+  session_delete(ctx, g.base);
+}
+
+void Start(uint32_t session) {
+  PPCContext ctx = Registers(Handle(session));
+  session_start(ctx, g.base);
+}
+
+void End(uint32_t session) {
+  PPCContext ctx = Registers(Handle(session));
+  session_end(ctx, g.base);
+}
+
+void Leave(uint32_t session) {
+  std::memset(g.At(session + kOverlappedOffset), 0, 28);
+  PPCContext ctx = Registers(Handle(session));
+  ctx.r6.u64 = session + kOverlappedOffset;
+  session_leave(ctx, g.base);
+  EXPECT(ctx.r3.u32 == kIoPending);
+}
+
+// The game's own stream connect to `address`; true when it kept the socket.
+bool StreamConnect(uint32_t address, uint32_t* socket) {
+  std::memset(g.At(g.netobject), 0, 256);
+  StoreBE16(g.At(g.netobject + kSockaddrOffset), 0, 2);
+  g.Store(g.netobject + kSockaddrOffset + 4, address);
+  PPCContext ctx = Registers(g.netobject);
+  stream_connect(ctx, g.base);
+  *socket = ctx.r3.u32;
+  return ctx.r3.u32 != 0xFFFFFFFF && ctx.r3.u32 != kConnectError;
+}
+
+void CloseSocket(uint32_t socket) {
+  PPCContext ctx = Registers(socket);
+  sock_close(ctx, g.base);
+}
+
+bool PortOwns(uint32_t socket) {
+  auto lock = SocketsLock();
+  return Sockets().Owns(socket);
+}
+
+// ---- The scripted service's answers ----
+
+std::string MatchId(int round) {
+  char text[17];
+  std::snprintf(text, sizeof text, "00ff00ff00ff%04x", round);
+  return text;
+}
+
+std::string SessionId(int round) {
+  char text[17];
+  std::snprintf(text, sizeof text, "00112233aabb%04x", round);
+  return text;
+}
+
+std::string Member(int slot, const std::string& player) {
+  return "{\"slot\":" + std::to_string(slot) + ",\"player\":\"" + player +
+         "\",\"name\":\"P\",\"platform\":\"Windows\",\"version\":\"0.2.2\",\"state\":\"joined\"}";
+}
+
+std::string Access(int round, int slot, const std::string& peer) {
+  const std::string host = slot == 1 ? g_service->me : peer;
+  const std::string guest = slot == 1 ? peer : g_service->me;
+  return "\"match\":\"" + MatchId(round) + "\",\"diag\":\"" + kDiag + "\",\"slot\":" + std::to_string(slot) +
+         ",\"join_token\":\"" + kJoinToken + "\",\"generation\":0,\"party\":{\"match\":\"" + MatchId(round) +
+         "\",\"diag\":\"" + kDiag + "\",\"host\":\"" + host + "\",\"generation\":1,\"session\":\"\",\"members\":[" +
+         Member(1, host) + "," + Member(2, guest) + "],\"invited\":[]}";
+}
+
+bool RoutedOnlyTo(const std::string& peer) {
+  const std::vector<PeerRoute> routes = ActiveRoutes();
+  return routes.size() == 1 && routes[0].xuid == VirtualXuid(peer);
+}
+
+void Search(int round, const std::string& peer) {
+  g_service->service->AskPlayerMatchSearch();
+  g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(round) + "\",\"player\":\"" + peer +
+                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{}}]");
+}
+
+uint32_t NewJoin(int round) {
+  const uint32_t session = NewSession(kClientFlags);
+  const std::vector<uint8_t> id = SessionIdBytes(SessionId(round));
+  std::memcpy(g.At(session + kInfoOffset), id.data(), id.size());
+  return session;
+}
+
+void ExpectNothingLeft() {
+  EXPECT(!LiveSessionOpen());
+  EXPECT(!g_service->service->party());
+  EXPECT(ActiveRoutes().empty());
+  EXPECT(!g_service->service->snapshot().player_match.hosting);
+}
+
+void HostRound(int round, const std::string& peer, uint32_t privacy) {
+  SetPrivacy(privacy);
+  const uint32_t session = NewSession(kHostFlags);
+  Open(session);
+  EXPECT(Await(session) == 0);
+  EXPECT(LiveSessionOpen() && LiveSessionHost());
+  g_service->Reply("pm.host", "\"session\":\"" + SessionId(round) + "\"," + Access(round, 1, peer));
+  EXPECT(RoutedOnlyTo(peer));
+  Delete(session);
+  EXPECT(Await(session) == 0);
+  ExpectNothingLeft();
+}
+
+void JoinRound(int round, const std::string& peer) {
+  Search(round, peer);
+  const uint32_t session = NewJoin(round);
+  Open(session);
+  EXPECT(LiveSessionOpen() && !LiveSessionHost());
+  EXPECT(Result(session) == kIoPending);
+  g_service->Reply("pm.join", "\"session\":\"" + SessionId(round) + "\"," + Access(round, 2, peer));
+  EXPECT(Await(session) == 0);
+  EXPECT(RoutedOnlyTo(peer));
+  uint32_t socket = 0;
+  EXPECT(StreamConnect(ActiveRoutes().empty() ? 0 : ActiveRoutes()[0].address, &socket));
+  EXPECT(PortOwns(socket));
+  EXPECT(g.last_error == 0);
+  CloseSocket(socket);
+  EXPECT(!PortOwns(socket));
+  Delete(session);
+  EXPECT(Await(session) == 0);
+  ExpectNothingLeft();
+}
+
+// ---- Scenarios ----
+
+// A System Link session taken as an online one sends its stream to the service's routes, which have none for its peer
+// (error 10051).
+void TestSystemLinkStaysWithTheRuntime() {
+  const int hosted = g_service->Count("pm.host");
+  for (const uint32_t privacy : {kPrivate, kPublic}) {
+    SetPrivacy(privacy);
+    const uint32_t session = NewSession(kLocalFlags);
+    Open(session);
+    EXPECT(Await(session) == 0);
+    EXPECT(g.Logged("local session left to the runtime flags=00000707") > 0);
+    EXPECT(!LiveSessionOpen());
+    EXPECT(g_service->Count("pm.host") == hosted);
+
+    const uint32_t other = ActiveSyntheticAddress(VirtualXuid(kPeers[0]));
+    const size_t before = g.runtime_connects.size();
+    uint32_t socket = 0;
+    EXPECT(StreamConnect(other, &socket));
+    EXPECT(!PortOwns(socket));
+    EXPECT(g.runtime_connects.size() == before + 1);
+    EXPECT(g.Logged("error=10051") == 0);
+    CloseSocket(socket);
+
+    // The runtime's XNetRegisterKey answers nothing, so the title shows its own System Link error.
+    PPCContext key = Registers(g.netobject, g.netobject + 8);
+    register_key(key, g.base);
+    EXPECT(key.r3.u32 != 0);
+
+    Delete(session);
+    EXPECT(Await(session) == 0);
+    EXPECT(!LiveSessionOpen());
+  }
+}
+
+void TestTwentyCyclesLeaveNothingBehind() {
+  for (int round = 1; round <= 20; ++round) {
+    // Same peer twice running, another peer, then the roles reversed.
+    const std::string& peer = kPeers[(round / 3) % kPeers.size()];
+    if ((round / 2) % 2) {
+      HostRound(round, peer, round % 4 < 2 ? kPrivate : kPublic);
+    } else {
+      JoinRound(round, peer);
+    }
+  }
+}
+
+void TestAnEarlierSessionsCallsLeaveTheCurrentOne() {
+  const uint32_t first = NewSession(kHostFlags);
+  Open(first);
+  const uint32_t second = NewSession(kHostFlags);
+  Open(second);
+  EXPECT(Handle(first) != Handle(second));
+  const int started = g.Logged("[XSESSION] start");
+  const int ended = g.Logged("[XSESSION] end");
+  Start(first);
+  End(first);
+  EXPECT(g.Logged("[XSESSION] start") == started && g.Logged("[XSESSION] end") == ended);
+  Start(second);
+  Leave(second);
+  EXPECT(Await(second) == 0);
+  End(second);
+  EXPECT(g.Logged("[XSESSION] start") == started + 1 && g.Logged("[XSESSION] end") == ended + 1);
+  EXPECT(LiveSessionOpen());
+  Delete(first);
+  EXPECT(Await(first) == 0);
+  EXPECT(LiveSessionOpen());
+  Delete(second);
+  EXPECT(Await(second) == 0);
+  g_service->Reply("pm.host", "\"session\":\"" + SessionId(30) + "\"," + Access(30, 1, kPeers[0]));
+  ExpectNothingLeft();
+}
+
+void TestCancelWhileJoiningThenHost() {
+  Search(31, kPeers[0]);
+  const uint32_t joining = NewJoin(31);
+  Open(joining);
+  EXPECT(Result(joining) == kIoPending);
+  Delete(joining);
+  EXPECT(Await(joining) == 0);
+  const uint32_t hosting = NewSession(kHostFlags);
+  Open(hosting);
+  EXPECT(LiveSessionOpen() && LiveSessionHost());
+  // The abandoned join is answered only now.
+  g_service->Reply("pm.join", {}, "not_found");
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  EXPECT(LiveSessionOpen() && LiveSessionHost());
+  EXPECT(g_service->service->snapshot().player_match.hosting);
+  EXPECT(Result(joining) == 0);  // the delete's result, not the abandoned join's
+  Delete(hosting);
+  EXPECT(Await(hosting) == 0);
+  ExpectNothingLeft();
+}
+
+void TestRefusedJoinThenSuccessfulJoin() {
+  Search(32, kPeers[0]);
+  const uint32_t refused = NewJoin(32);
+  Open(refused);
+  g_service->Reply("pm.join", {}, "party_full");
+  EXPECT(Await(refused) != 0);
+  EXPECT(!LiveSessionOpen());
+  Delete(refused);
+  EXPECT(Await(refused) == 0);
+  ExpectNothingLeft();
+  JoinRound(33, kPeers[1]);
+}
+
+void TestUnansweredJoinThenReconnect() {
+  Search(34, kPeers[0]);
+  const uint32_t unanswered = NewJoin(34);
+  Open(unanswered);
+  EXPECT(Await(unanswered, std::chrono::seconds(12)) != 0);
+  EXPECT(!LiveSessionOpen());
+  Delete(unanswered);
+  EXPECT(Await(unanswered) == 0);
+  const int left = g_service->Count("party.leave");
+  g_service->Reply("pm.join", "\"session\":\"" + SessionId(34) + "\"," + Access(34, 2, kPeers[0]));
+  EXPECT(g_service->Count("party.leave") == left + 1);
+  ExpectNothingLeft();
+  JoinRound(35, kPeers[0]);
+}
+
+void TestDisconnectsThenAnotherMatch() {
+  // The host disappears from a joined match.
+  Search(36, kPeers[0]);
+  const uint32_t joined = NewJoin(36);
+  Open(joined);
+  g_service->Reply("pm.join", "\"session\":\"" + SessionId(36) + "\"," + Access(36, 2, kPeers[0]));
+  EXPECT(Await(joined) == 0);
+  g_service->Feed("{\"ev\":\"party.ended\",\"match\":\"" + MatchId(36) + "\",\"reason\":\"host_left\"}");
+  EXPECT(ActiveRoutes().empty());
+  Delete(joined);
+  EXPECT(Await(joined) == 0);
+  ExpectNothingLeft();
+
+  // The guest disappears from a hosted match.
+  SetPrivacy(kPrivate);
+  const uint32_t hosting = NewSession(kHostFlags);
+  Open(hosting);
+  g_service->Reply("pm.host", "\"session\":\"" + SessionId(37) + "\"," + Access(37, 1, kPeers[1]));
+  EXPECT(RoutedOnlyTo(kPeers[1]));
+  g_service->Feed("{\"ev\":\"party.update\",\"party\":{\"match\":\"" + MatchId(37) + "\",\"diag\":\"" + kDiag +
+                  "\",\"host\":\"" + g_service->me + "\",\"generation\":2,\"session\":\"\",\"members\":[" +
+                  Member(1, g_service->me) + "],\"invited\":[]}}");
+  EXPECT(ActiveRoutes().empty());
+  EXPECT(LiveSessionOpen());
+  Delete(hosting);
+  EXPECT(Await(hosting) == 0);
+  ExpectNothingLeft();
+  JoinRound(38, kPeers[1]);
+}
+
+void TestCancelledInvitationThenHost() {
+  g_service->Feed("{\"ev\":\"invite\",\"invite\":\"i1\",\"from\":{\"player\":\"" + kPeers[0] +
+                  "\",\"name\":\"P\"},\"session\":\"" + SessionId(39) + "\"}");
+  EXPECT(g_service->service->AcceptPartyInvite("i1"));
+  g_service->Reply("invite.accept", Access(39, 2, kPeers[0]));
+  g_service->Tick();
+  g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(39) + "\",\"player\":\"" + kPeers[0] +
+                                    "\",\"name\":\"P\",\"guest\":\"base\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\"qos\":\"4352414b\"}]");
+  const uint32_t joining = NewJoin(39);
+  Open(joining);
+  EXPECT(Result(joining) == kIoPending);
+  const int left = g_service->Count("party.leave");
+  Delete(joining);
+  EXPECT(Await(joining) == 0);
+  EXPECT(g_service->Count("party.leave") == left + 1);
+  g_service->Reply("pm.join", "\"session\":\"" + SessionId(39) + "\"");
+  ExpectNothingLeft();
+  HostRound(40, kPeers[1], kPrivate);
+}
+
+#ifdef dlc_covers
+constexpr uint32_t kStreetRacing = 1u << 5;
+constexpr uint32_t kAgentFeature = 1u << 0;
+constexpr uint32_t kFourPlayResources = 1;
+constexpr uint32_t kFreeForAllResources = 3;
+
+// The title's feature object as its constructor fills it: feature 0 comes with capability 0, features 1-10 with 1.
+uint32_t NewDlcFeatures() {
+  const uint32_t object = g.Allocate(128);
+  const uint32_t lists = g.Allocate(32);
+  g.At(object)[104] = 1;
+  g.Store(object + 56, lists);
+  for (uint32_t capability = 0; capability < 2; ++capability) {
+    const uint32_t first = capability ? 1 : 0;
+    const uint32_t count = capability ? 10 : 1;
+    const uint32_t ids = g.Allocate(count * 4);
+    for (uint32_t i = 0; i < count; ++i) g.Store(ids + i * 4, first + i);
+    g.Store(lists + capability * 16 + 4, ids);
+    g.Store(lists + capability * 16 + 8, ids + count * 4);
+  }
+  return object;
+}
+
+void SetLocalDlc(uint32_t in_use, uint32_t resources) {
+  g.Store(g.dlc_features + 4, in_use);
+  g.Store(g.dlc_features + 16, resources);
+}
+
+void SearchDlcHost(int round, const std::string& peer, uint32_t in_use, uint32_t resources) {
+  const std::string attributes =
+      EncodeSessionValues({{kDlcFeaturesProperty, in_use}, {kDlcResourcesProperty, resources}});
+  g_service->service->AskPlayerMatchSearch();
+  g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(round) + "\",\"player\":\"" + peer +
+                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\"attributes\":\"" + attributes + "\"}]");
+}
+
+void TestDlcCompatibility() {
+  struct Case {
+    uint32_t host_in_use, host_resources, my_in_use, my_resources;
+    bool joins;
+  };
+  const Case cases[] = {
+      {0, kFreeForAllResources, 0, 0, true},
+      {kStreetRacing, kFreeForAllResources, 0, 0, false},
+      {kStreetRacing, kFreeForAllResources, 0, kFourPlayResources, false},
+      {kStreetRacing, kFreeForAllResources, 0, kFreeForAllResources, true},
+      {kAgentFeature, kFourPlayResources, 0, kFreeForAllResources, true},
+      {kAgentFeature, kFourPlayResources, 0, 0, false},
+      {0, 0, kAgentFeature, kFourPlayResources, false},
+      {0, kFourPlayResources, kAgentFeature, kFourPlayResources, true},
+  };
+  int round = 50;
+  for (const Case& c : cases) {
+    SetLocalDlc(c.my_in_use, c.my_resources);
+    SearchDlcHost(++round, kPeers[0], c.host_in_use, c.host_resources);
+    const int joins = g_service->Count("pm.join");
+    const uint32_t session = NewJoin(round);
+    Open(session);
+    if (c.joins) {
+      g_service->Reply("pm.join", "\"session\":\"" + SessionId(round) + "\"," + Access(round, 2, kPeers[0]));
+      EXPECT(Await(session) == 0);
+      EXPECT(RoutedOnlyTo(kPeers[0]));
+    } else {
+      EXPECT(Await(session) != 0);
+      EXPECT(g_service->Count("pm.join") == joins);
+      EXPECT(!LiveSessionOpen());
+      EXPECT(Contains(g_service->service->snapshot().notice, "downloadable content"));
+    }
+    Delete(session);
+    EXPECT(Await(session) == 0);
+    ExpectNothingLeft();
+  }
+
+  // An invitation to such a host leaves its party instead of keeping it.
+  SetLocalDlc(0, 0);
+  g_service->Feed("{\"ev\":\"invite\",\"invite\":\"i2\",\"from\":{\"player\":\"" + kPeers[1] +
+                  "\",\"name\":\"P\"},\"session\":\"" + SessionId(70) + "\"}");
+  EXPECT(g_service->service->AcceptPartyInvite("i2"));
+  g_service->Reply("invite.accept", Access(70, 2, kPeers[1]));
+  g_service->Tick();
+  g_service->Reply("pm.search", "\"sessions\":[{\"session\":\"" + SessionId(70) + "\",\"player\":\"" + kPeers[1] +
+                                    "\",\"name\":\"P\",\"guest\":\"tu6\",\"build\":1,\"slots\":2,\"rules\":{},"
+                                    "\"qos\":\"4352414b\",\"attributes\":\"" +
+                                    EncodeSessionValues({{kDlcFeaturesProperty, kStreetRacing},
+                                                         {kDlcResourcesProperty, kFreeForAllResources}}) +
+                                    "\"}]");
+  const uint32_t invited = NewJoin(70);
+  Open(invited);
+  EXPECT(Await(invited) != 0);
+  Delete(invited);
+  EXPECT(Await(invited) == 0);
+  ExpectNothingLeft();
+}
+#endif
+
+class HostApp final : public rex::app::App {
+ public:
+  HostApp() : App("crackdown_session_lifecycle_runtime_tests") {}
+};
+
+void SetUpWorld(rex::kernel::TitleRuntime& runtime) {
+  g.runtime = &runtime;
+  g.base = runtime.GetMembase().GetBase();
+  g.stack = g.Allocate(0x10000) + 0xF000;
+  g.settings = g.Allocate(128);
+  const uint32_t arbitration = g.Allocate(32);
+  g.Store(arbitration + 20, 1);
+  g.Store(g.settings + 84, arbitration);
+  const uint32_t options = g.Allocate(64);
+  g.privacy_node = g.Allocate(32);
+  g.Store(g.privacy_node + 4, g.privacy_node);
+  g.At(g.privacy_node)[21] = 1;
+  g.Store(options + 36, g.privacy_node);
+  g.Store(g.settings + 92, options);
+  g.profile = g.Allocate(128);
+  g.At(g.profile)[64] = 1;
+  g.netobject = g.Allocate(256);
+  const uint32_t page = connect_error_global & ~0xFFFFu;
+  EXPECT(rex::kernel::ThreadState::Get()->GetAddressSpace()->LookupHeap(page)->AllocFixed(
+      page, 0x10000, 0x10000, rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
+      rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite));
+  g.Store(connect_error_global, kConnectError);
+#ifdef dlc_covers
+  g.dlc_features = NewDlcFeatures();
+#endif
+}
+
+void RunScenarios() {
+  g_service = std::make_unique<Service>();
+  g_service->SignIn();
+  EXPECT(LiveNow());
+  TestSystemLinkStaysWithTheRuntime();
+  TestTwentyCyclesLeaveNothingBehind();
+  TestAnEarlierSessionsCallsLeaveTheCurrentOne();
+  TestCancelWhileJoiningThenHost();
+  TestRefusedJoinThenSuccessfulJoin();
+  TestUnansweredJoinThenReconnect();
+  TestDisconnectsThenAnotherMatch();
+  TestCancelledInvitationThenHost();
+#ifdef dlc_covers
+  TestDlcCompatibility();
+#endif
+  StopOnlineNetwork();
+}
+
+void SessionOptionsStandIn(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = g.settings; }
+void OptionValueStandIn(PPCContext& ctx, uint8_t* base) { privacy_of_option(ctx, base); }
+#ifdef dlc_covers
+void DlcFeaturesStandIn(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = g.dlc_features; }
+void DlcCoversOriginal(PPCContext& ctx, uint8_t* base) { dlc_covers(ctx, base); }
+constexpr hooks::GuestFunction kDlcFeatures = DlcFeaturesStandIn;
+constexpr hooks::GuestFunction kDlcCovers = DlcCoversOriginal;
+#else
+constexpr crackdown::hooks::GuestFunction kDlcFeatures = nullptr;
+constexpr crackdown::hooks::GuestFunction kDlcCovers = nullptr;
+#endif
+
+}  // namespace
+
+// ---- What the production sources need from the rest of the program ----
+
+namespace crackdown {
+
+online::OnlineService& Online() { return *g_service->service; }
+bool OnlineRunning() { return g_service != nullptr; }
+void PumpOnlineService() { g_service->Tick(0.001); }
+void StopOnline() {}
+double OnlineNowSeconds() { return g_service->now; }
+netplay::OnlineGameSocket& GameSocket() {
+  static netplay::OnlineGameSocket socket;
+  return socket;
+}
+void WriteOnlineLog(LogBudget&, std::string_view prefix, std::string_view text, OnlineLogKind) {
+  g.log.push_back(std::string(prefix) + " " + std::string(text));
+}
+const GuestImage& SelectedGuest() {
+  static const hooks::GuestCalls calls{nullptr,           nullptr,     SessionOptionsStandIn,
+                                       OptionValueStandIn, kDlcFeatures, kDlcCovers};
+  static const GuestImage image{content::GuestBuild::kBase, "test", nullptr, &calls};
+  return image;
+}
+bool OpenInvitePicker() { return false; }
+bool OpenGamercard(uint64_t) { return false; }
+
+}  // namespace crackdown
+
+// ---- The guest's hooks and what they reach ----
+
+void GuestUnexpected(const char* symbol) {
+  std::fprintf(stderr, "FAIL: the guest took a path the test does not provide: %s\n", symbol);
+  std::exit(1);
+}
+
+void GuestIndirectCall(PPCContext& ctx, u8* base, u32 target) {
+  if (target == kLocalFlags) {
+    local_session_flags(ctx, base);
+  } else if (target == kHostFlags) {
+    host_session_flags(ctx, base);
+  } else if (target == kClientFlags) {
+    client_session_flags(ctx, base);
+  } else {
+    std::fprintf(stderr, "FAIL: unexpected virtual call %08X\n", target);
+    std::exit(1);
+  }
+}
+
+#define CRACKDOWN_TEST_HOOK(role, hook) \
+  REX_EXTERN(role) { crackdown::hooks::hook(ctx, base, role##_original); }
+
+CRACKDOWN_TEST_HOOK(session_create, LiveSessionCreate)
+CRACKDOWN_TEST_HOOK(session_delete, LiveSessionDelete)
+CRACKDOWN_TEST_HOOK(session_leave, LiveSessionLeave)
+CRACKDOWN_TEST_HOOK(session_start, LiveSessionStart)
+CRACKDOWN_TEST_HOOK(session_end, LiveSessionEnd)
+CRACKDOWN_TEST_HOOK(register_key, NetKeyRegistration)
+CRACKDOWN_TEST_HOOK(sock_socket, SockSocket)
+CRACKDOWN_TEST_HOOK(sock_close, SockClose)
+CRACKDOWN_TEST_HOOK(sock_ioctl, SockIoctl)
+CRACKDOWN_TEST_HOOK(sock_bind, SockBind)
+CRACKDOWN_TEST_HOOK(sock_connect, SockConnect)
+
+REX_EXTERN(sock_last_error) {
+  crackdown::hooks::SockLastError(ctx, base, sock_last_error_original);
+  g.last_error = ctx.r3.u32 == kWouldBlock ? 0 : ctx.r3.u32;
+}
+
+REX_EXTERN(session_settings) { ctx.r3.u64 = g.settings; }
+REX_EXTERN(slot_count) { ctx.r3.u64 = 2; }
+REX_EXTERN(profile_manager) { ctx.r3.u64 = g.profile; }
+REX_EXTERN(session_state_step) {}
+REX_EXTERN(get_last_error) { ctx.r3.u64 = 0; }
+REX_EXTERN(session_error) {}
+REX_EXTERN(session_done) {}
+REX_EXTERN(trace) {}
+REX_EXTERN(nat_type) { ctx.r3.u64 = 1; }
+REX_EXTERN(signin_state) { ctx.r3.u64 = 2; }
+REX_EXTERN(close_handle) {}
+REX_EXTERN(xam_socket) { ctx.r3.u64 = g.next_socket++; }
+REX_EXTERN(xam_close) { ctx.r3.u64 = 0; }
+REX_EXTERN(xam_ioctl) { ctx.r3.u64 = 0; }
+REX_EXTERN(xam_bind) { ctx.r3.u64 = 0; }
+REX_EXTERN(xam_connect) {
+  g.runtime_connects.push_back(LoadBE32(base + ctx.r5.u32, 4));
+  ctx.r3.u64 = 0xFFFFFFFF;
+}
+REX_EXTERN(xam_last_error) { ctx.r3.u64 = kWouldBlock; }
+// As the runtime's stub: r3 is left as it came.
+REX_EXTERN(xam_register_key) {}
+
+int main() {
+  const auto user_data = std::filesystem::temp_directory_path() / "crackdown_session_lifecycle_runtime_tests";
+  std::filesystem::create_directories(user_data);
+  HostApp app;
+  EXPECT(app.Init(rex::CLIArgList::Parse(std::vector<std::string>{"--app.root=" + user_data.string()})));
+  EXPECT(crackdown::SetSettingText("title.entry", ""));
+
+  static const PPCFuncMapping kEmptyMappings[] = {{0, nullptr}};
+  rex::ppc::PPCImage image{};
+  image.code_base = 0x82000000;
+  image.code_size = 0x1000;
+  image.image_base = 0x82000000;
+  image.image_size = 0x10000;
+  image.func_mappings = kEmptyMappings;
+  auto runtime = std::make_unique<rex::kernel::TitleRuntime>(image);
+  EXPECT(runtime->Load());
+  if (runtime->IsLoaded()) {
+    auto body = [&runtime] {
+      SetUpWorld(*runtime);
+      RunScenarios();
+    };
+    auto thread = std::make_unique<rex::kernel::KernelThread>(*runtime, 256 * 1024, 0, [&body]() -> int {
+      body();
+      return 0;
+    });
+    auto launched = runtime->GetThreadRegistry().Launch(std::move(thread));
+    EXPECT(launched);
+    if (launched) {
+      runtime->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(*launched, 0, 0, 0, nullptr);
+      rex::kernel::CloseOwned(runtime->GetObjectTable(), *launched);
+    }
+    for (const uint32_t block : g.blocks) runtime->GetGuestHeap().SystemHeapFree(block);
+    g_service.reset();
+    runtime->Unload();
+  }
+
+  std::printf("session_lifecycle_runtime_tests: %s (%d checks, %d failures)\n", g_failures ? "FAILED" : "OK", g_checks,
+              g_failures);
+  return g_failures ? 1 : 0;
+}

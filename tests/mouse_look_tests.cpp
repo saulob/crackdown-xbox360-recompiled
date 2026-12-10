@@ -124,9 +124,17 @@ void TestCapturePolicy() {
   CHECK(DirectLookAllowed(true, true, false, captured));
 }
 
+void TestLockstepMouseGoesThroughThePad() {
+  CHECK(!MouseDrivesStick(true, false));
+  CHECK(MouseDrivesStick(true, true));
+  CHECK(MouseDrivesStick(false, false));
+  CHECK(MouseDrivesStick(false, true));
+}
+
 }  // namespace
 
 int main() {
+  TestLockstepMouseGoesThroughThePad();
   TestZero();
   TestHorizontalSign();
   TestVerticalSign();

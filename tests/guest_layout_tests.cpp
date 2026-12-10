@@ -302,7 +302,8 @@ void TestEveryCriticalTitleUpdate6TargetIsMapped() {
     CHECK(Hex(row.tu6) % 4 == 0);
     // A Title Update 6 only function has no base function to compare with.
     CHECK(row.tu0.empty() || row.evidence.find("ratio ") != std::string::npos);
-    CHECK(std::stoul(row.tu6_size) >= 8);
+    // A one-branch import thunk is identified by the import it reaches, not by its length.
+    CHECK(std::stoul(row.tu6_size) >= 8 || row.evidence.starts_with("import thunk of "));
   }
   CHECK(functions >= 45);
 }
@@ -475,8 +476,8 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
   }
   const std::vector<crackdown::ppc::LocatorDescriptor> base_sites = crackdown::ppc::BaseLocatorInventory();
   const std::vector<crackdown::ppc::LocatorDescriptor> tu6_sites = crackdown::ppc::Tu6LocatorInventory();
-  CHECK(base_sites.size() == 27);
-  CHECK(tu6_sites.size() == 26);
+  CHECK(base_sites.size() == 28);
+  CHECK(tu6_sites.size() == 27);
   for (const crackdown::ppc::LocatorDescriptor& site : base_sites) {
     CHECK(!site.pattern.empty());
     const std::string address = Hex8(site.guest_address);
@@ -489,7 +490,7 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
     CHECK(tu6.count(address) == 1);
     CHECK(base.count(address) == 0);
   }
-  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 53);
+  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 55);
 }
 
 }  // namespace

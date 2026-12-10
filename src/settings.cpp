@@ -17,6 +17,7 @@
 #include "trg/settings.h"
 
 #include "aspect_ratio.h"
+#include "cheat_online_lock.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
 #include "frame_timing.h"
@@ -27,6 +28,7 @@
 #include "language_setting.h"
 #include "mouse_look.h"
 #include "multisampling.h"
+#include "online_setting.h"
 #include "platform.h"
 #include "player_name.h"
 #include "presentation_setting.h"
@@ -82,6 +84,11 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "cheat_vehicle_speed",
       "cheat_agility_orbs_on_map",
       "cheat_hidden_orbs_on_map",
+      kOnlineEnabledSetting,
+      kOnlineNameSetting,
+      kOnlineLobbySetting,
+      kOnlinePingSetting,
+      kOnlineConnectionTestSetting,
   };
   for (std::string_view key : kVsyncOffSettings) {
     keys.emplace_back(key);
@@ -118,7 +125,8 @@ bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 // Settings the running session reads itself, so changing one never needs a new process.
 bool IsLiveKey(std::string_view key) {
   return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting ||
-         key == kLocalPlayerNameKey || key == kPcDrivingSetting || key.starts_with("crackdown_keybind_");
+         key == kLocalPlayerNameKey || key == kPcDrivingSetting || key.starts_with("crackdown_keybind_") ||
+         key.starts_with("crackdown_online_");
 }
 
 constexpr const char* kPlayerWindowKeys[] = {kFullscreenKey, "window_width", "window_height", "monitor"};
@@ -161,14 +169,7 @@ std::string TomlValue(std::string_view key, const std::string& value) {
   if (!info || (info->GetType() != rex::SettingType::kString && info->GetType() != rex::SettingType::kPath)) {
     return value;
   }
-  std::string quoted = "\"";
-  for (char c : value) {
-    if (c == '"' || c == '\\') {
-      quoted += '\\';
-    }
-    quoted += c;
-  }
-  return quoted + '"';
+  return TomlString(value);
 }
 
 std::optional<std::string> ConfigValue(const toml::table& table, std::string_view key) {
@@ -271,6 +272,32 @@ void MigrateRetiredSettings(const std::filesystem::path& file) {
   }
 }
 
+namespace {
+
+// An old file can hold cheats that are on with Online Play on. They are written Off once, so turning Online Play off
+// later does not bring them back.
+void KeepSavedCheatsOffOnline(const std::filesystem::path& path) {
+  if (!Settings().online_enabled.Get()) {
+    return;
+  }
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) {
+    return;
+  }
+  trg::TextFileSettings file(Utf8(path));
+  if (!cheats::TurnOffSavedCheats(file)) {
+    return;
+  }
+  if (file.Save()) {
+    ApplyPlayerSettingsFile(path);
+    REXLOG_INFO("Player settings: Online Play is on, so the saved cheats were turned Off");
+  } else {
+    REXLOG_ERROR("Cannot turn the saved cheats Off in {}", Utf8(path));
+  }
+}
+
+}  // namespace
+
 void LoadPlayerSettings(const std::filesystem::path& path) {
   if (MigratePlayerSettings(path, MigrateLegacyMsaaSetting)) {
     REXLOG_INFO("Player settings: the Multisampling choice moved to {}", kMultisamplingSetting);
@@ -289,21 +316,26 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
     MigrateWindowSizeSetting(path);
   }
   SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
+  KeepSavedCheatsOffOnline(path);
   SyncSavedCheats();
 }
 
 void SyncSavedCheats() {
   using cheats::Cheat;
-  cheats::SetSavedValue(Cheat::InfiniteHealth, Settings().cheat_infinite_health.Get() ? 1 : 0);
-  cheats::SetSavedValue(Cheat::MovementSpeed, Settings().cheat_movement_speed.Get());
-  cheats::SetSavedValue(Cheat::JumpHeight, Settings().cheat_jump_height.Get());
-  cheats::SetSavedValue(Cheat::NoFallDamage, Settings().cheat_no_fall_damage.Get() ? 1 : 0);
-  cheats::SetSavedValue(Cheat::InfiniteAmmo, Settings().cheat_infinite_ammo.Get() ? 1 : 0);
-  cheats::SetSavedValue(Cheat::InfiniteGrenades, Settings().cheat_infinite_grenades.Get() ? 1 : 0);
-  cheats::SetSavedValue(Cheat::InfiniteVehicleHealth, Settings().cheat_infinite_vehicle_health.Get() ? 1 : 0);
-  cheats::SetSavedValue(Cheat::VehicleSpeed, Settings().cheat_vehicle_speed.Get());
-  cheats::SetSavedValue(Cheat::AgilityOrbsOnMap, Settings().cheat_agility_orbs_on_map.Get());
-  cheats::SetSavedValue(Cheat::HiddenOrbsOnMap, Settings().cheat_hidden_orbs_on_map.Get());
+  // The lock reads the effective Online Play value, so a command-line or environment override locks cheats as well.
+  const bool online = Settings().online_enabled.Get();
+  cheats::SetOnlineLocked(online);
+  const auto saved = [online](auto value) { return online ? 0 : int(value); };
+  cheats::SetSavedValue(Cheat::InfiniteHealth, saved(Settings().cheat_infinite_health.Get()));
+  cheats::SetSavedValue(Cheat::MovementSpeed, saved(Settings().cheat_movement_speed.Get()));
+  cheats::SetSavedValue(Cheat::JumpHeight, saved(Settings().cheat_jump_height.Get()));
+  cheats::SetSavedValue(Cheat::NoFallDamage, saved(Settings().cheat_no_fall_damage.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteAmmo, saved(Settings().cheat_infinite_ammo.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteGrenades, saved(Settings().cheat_infinite_grenades.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteVehicleHealth, saved(Settings().cheat_infinite_vehicle_health.Get()));
+  cheats::SetSavedValue(Cheat::VehicleSpeed, saved(Settings().cheat_vehicle_speed.Get()));
+  cheats::SetSavedValue(Cheat::AgilityOrbsOnMap, saved(Settings().cheat_agility_orbs_on_map.Get()));
+  cheats::SetSavedValue(Cheat::HiddenOrbsOnMap, saved(Settings().cheat_hidden_orbs_on_map.Get()));
 }
 
 // Needs the player's monitor setting, so it runs once the file is loaded. Before SDL starts, only Windows reports the
@@ -460,7 +492,7 @@ bool GameSettings::Save() {
 bool GameSettings::SaveNow(const SettingValues& values) {
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
   for (const auto& [key, value] : values) {
-    file.Set(key, value);
+    file.Set(key, TomlValue(key, value));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));

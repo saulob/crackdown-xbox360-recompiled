@@ -55,6 +55,11 @@ constexpr auto kAliases = std::to_array<SettingAlias>({
     {"cheat_vehicle_speed", "crackdown.cheat_vehicle_speed"},
     {"cheat_agility_orbs_on_map", "crackdown.cheat_agility_orbs_on_map"},
     {"cheat_hidden_orbs_on_map", "crackdown.cheat_hidden_orbs_on_map"},
+    {"crackdown_online_enabled", "crackdown.online_enabled"},
+    {"crackdown_online_name", "crackdown.online_name"},
+    {"crackdown_online_lobby_visible", "crackdown.online_lobby_visible"},
+    {"crackdown_online_ping_display", "crackdown.online_ping_display"},
+    {"crackdown_online_connection_test", "crackdown.online_connection_test"},
 
     // Logging and players. The path, language and mappings names ReXGlue retired are rewritten in the stored files
     // (retired_settings.h), so they are not registered here.

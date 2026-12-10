@@ -50,6 +50,7 @@ set(CRACKDOWN_SOURCES
     src/cheat_menu_input.cpp
     src/cheat_menu_overlay.cpp
     src/cheats.cpp
+    src/notice_overlay.cpp
     src/build_diagnostics.cpp
     src/content_fs.cpp
     src/content_install.cpp
@@ -89,11 +90,13 @@ set(CRACKDOWN_SOURCES
     src/launcher_content_page.cpp
     src/launcher_l10n.cpp
     src/localization/localization_overlay.cpp
+    src/localization/online_names.cpp
     src/localization/pt_br_resources.cpp
     src/localization/text_catalog.cpp
     src/localization/text_formats.cpp
     src/localization/xur_text.cpp
     src/localization/xur_layout.cpp
+    src/localization/xur_menu.cpp
     src/launcher_pacing.cpp
     src/lifecycle.cpp
     src/log_filter.cpp
@@ -104,6 +107,7 @@ set(CRACKDOWN_SOURCES
     src/mouse_look.cpp
     src/nan_guards.cpp
     src/orb_map.cpp
+    src/overlay_keystroke.cpp
     src/page_icons.cpp
     src/platform.cpp
     src/ppc_locator.cpp
@@ -122,6 +126,7 @@ set(CRACKDOWN_SOURCES
     src/title_compat.cpp
     src/title_language.cpp
     src/audio_sliders.cpp
+    src/menu_system_link.cpp
     src/title_update.cpp
     src/ui_texture.cpp
     src/update_config.cpp
@@ -155,6 +160,7 @@ set(CRACKDOWN_PAGE_ICON_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/gameplay.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/cheats.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/controls.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/online.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/achievements.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/bug-report.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher/icons/about.svg"
@@ -175,6 +181,58 @@ add_custom_command(
     VERBATIM
 )
 list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PAGE_ICONS_CPP}")
+
+# Online play: the service client, the peer transport and the hooks that give the game's Xbox LIVE calls to them.
+list(APPEND CRACKDOWN_SOURCES
+    src/netplay/guest_sockets.cpp
+    src/netplay/lobby_mux.cpp
+    src/netplay/online_game_socket.cpp
+    src/netplay/reliable_stream.cpp
+    src/netplay/relay_frame.cpp
+    src/netplay/udp_transport.cpp
+    src/online/connection_test.cpp
+    src/online/friend_view.cpp
+    src/online/identity.cpp
+    src/online/instance.cpp
+    src/online/lobby_link.cpp
+    src/online/local_addresses.cpp
+    src/online/match_session.cpp
+    src/online/net_addr.cpp
+    src/online/online_service.cpp
+    src/online/peer_ping.cpp
+    src/online/protocol.cpp
+    src/online/random.cpp
+    src/online/rendezvous.cpp
+    src/online/stun.cpp
+    src/online/telemetry.cpp
+    src/online/upnp.cpp
+    src/online/websocket.cpp
+    src/online/websocket_frame.cpp
+    src/friend_code_field.cpp
+    src/invite_ui.cpp
+    src/online_bridge.cpp
+    src/online_live_hooks.cpp
+    src/online_log.cpp
+    src/online_net_hooks.cpp
+    src/online_page.cpp
+    src/online_runtime.cpp
+    src/ping_overlay.cpp
+    src/player_match.cpp
+    src/player_match_net.cpp
+    src/title_storage.cpp
+    src/live_calls.cpp
+)
+if(WIN32)
+    list(APPEND CRACKDOWN_SOURCES
+        src/online/websocket_win.cpp
+        src/clipboard_win32.cpp
+    )
+else()
+    list(APPEND CRACKDOWN_SOURCES
+        src/online/websocket_posix.cpp
+        src/clipboard_sdl.cpp
+    )
+endif()
 
 # The Brazilian Portuguese text catalogs (localization/pt-BR), built into the program: the translated game text is
 # generated from them and the player's own English files at launch.
@@ -280,7 +338,7 @@ target_compile_definitions(crackdown PRIVATE
     $<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>)
 
 if(WIN32)
-    target_link_libraries(crackdown PRIVATE shcore synchronization dxgi dbghelp)
+    target_link_libraries(crackdown PRIVATE shcore synchronization dxgi dbghelp winhttp ws2_32 bcrypt iphlpapi)
 else()
     target_link_libraries(crackdown PRIVATE ${CMAKE_DL_LIBS})
 endif()

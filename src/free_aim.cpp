@@ -37,7 +37,9 @@ int64_t NowMs() {
 }
 
 bool Enabled() {
-  return crackdown::Settings().free_aim.Get();
+  uint8_t* base = crackdown::guest::Membase();
+  return base && crackdown::free_aim::Allowed(crackdown::Settings().free_aim.Get(), GuestMemory{base},
+                                              crackdown::Layout());
 }
 
 bool EngagedFor(uint8_t* base, uint32_t targeting) {
@@ -80,7 +82,7 @@ void InstallFreeAim() {
   g_aim_view.store(false);
   g_candidate_ignored.store(false);
   g_unlocked_view.Drop();
-  REXLOG_INFO("Free Aim: {}", Enabled() ? "on" : "off");
+  REXLOG_INFO("Free Aim: {}", crackdown::Settings().free_aim.Get() ? "on" : "off");
 }
 
 // The player's lock-on input (r3 = controller, r5 = input): LT requests the lock, then the lock is updated.

@@ -270,7 +270,7 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 
 - Background music may occasionally stop during gameplay while sound effects and voices continue.
 - Português Brasil needs further runtime validation after its latest corrections, and Chinese (Traditional) needs runtime confirmation.
-- Online multiplayer is not implemented yet.
+- Online co-op multiplayer is new and has not been validated in a real match yet. See [docs/online.md](docs/online.md).
 - Linux and Steam Deck are experimental and have not been validated on real hardware.
 
 ## Screenshots
@@ -281,7 +281,7 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 
 ## Reporting problems
 
-The launcher's **Bug Report** page builds a report from a problem description and a selected session log, shows an exact preview of what will be sent, and (once a report service is configured) sends it and gives you a private receipt. **My reports** tracks the status, developer messages and test requests, and can resend a crash dump. Reports and crash dumps are always sent only when you choose to send them. See [docs/bug-reports.md](docs/bug-reports.md) for the workflow, the private receipt, the local history, the administrative dashboard, rate limits, retention and the manual Worker deployment steps.
+The launcher's **Bug Report** page builds a report from a problem description and a selected session log, shows an exact preview of what will be sent, and sends it and gives you a private receipt. **My reports** tracks the status, developer messages and test requests, and can resend a crash dump. Reports and crash dumps are always sent only when you choose to send them. See [docs/bug-reports.md](docs/bug-reports.md) for the workflow, the private receipt, the local history, the administrative dashboard, rate limits and retention.
 
 If the game does not start or crashes, you can also open an [issue](https://github.com/saulob/crackdown-xbox360-recompiled/issues). Attach the newest `crackdown_*.log` file from the `logs` folder next to the program (next to the AppImage on Linux), and say what you were doing when the problem happened. The launcher's **About** page opens that folder. **Detailed logging** is on by default; turned off, a normal session still writes a shorter log but discards it on exit, while a crash keeps it.
 

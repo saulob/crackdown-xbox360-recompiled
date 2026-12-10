@@ -7,6 +7,7 @@
 #include <string>
 
 #include "launcher_bug_report_client.h"
+#include "service_endpoints.h"
 #include "test_isolation.h"
 #include "updater/json.h"
 
@@ -381,7 +382,7 @@ bool TestClientWorkerProtocolIntegration(const fs::path& temp_dir) {
     return false;
   }
   const fs::path repo = crackdown::test_isolation::RepoRootFromSrcDir();
-  const fs::path script = repo / "server" / "crackdown-bug-reports" / "test" / "client_integration.mjs";
+  const fs::path script = repo / "server" / "crackdown" / "test" / "client_integration.mjs";
   const std::pair<std::string, std::string> cases[] = {
       {"crackdown_001.log", "crackdown_001.dmp"},
       {"crackdown_20261201-120000-p9999-a1b2.log", "crackdown_20261201-120000-p9999-a1b2.dmp"},
@@ -426,12 +427,18 @@ int main() {
     return crackdown::test_isolation::kBlockedExitCode;
   }
 
-  CHECK(std::string_view(crackdown::kDefaultBugReportEndpoint) ==
-        "https://crackdown-bug-reports.saulobenigno.workers.dev");
-  CHECK(crackdown::ResolveBugReportEndpoint({}) ==
-        "https://crackdown-bug-reports.saulobenigno.workers.dev");
-  CHECK(crackdown::ResolveBugReportEndpoint("   \t\r\n ") ==
-        "https://crackdown-bug-reports.saulobenigno.workers.dev");
+  constexpr std::string_view kEndpoint = "https://crackdown.saulobenigno.workers.dev";
+  CHECK(std::string_view(crackdown::kDefaultBugReportEndpoint) == kEndpoint);
+  CHECK(crackdown::ResolveBugReportEndpoint({}) == kEndpoint);
+  CHECK(crackdown::ResolveBugReportEndpoint("   \t\r\n ") == kEndpoint);
+  CHECK(crackdown::ResolveBugReportEndpoint("https://crackdown-bug-reports.saulobenigno.workers.dev/") == kEndpoint);
+  CHECK(crackdown::ResolveBugReportEndpoint(" HTTPS://x") != kEndpoint);
+  CHECK(crackdown::IsRetiredServiceUrl("wss://CRACKDOWN-LOBBY.saulobenigno.workers.dev:443/"));
+  CHECK(crackdown::IsRetiredServiceUrl("https://crackdown-bug-reports.saulobenigno.workers.dev./v1/reports"));
+  CHECK(!crackdown::IsRetiredServiceUrl("wss://crackdown.saulobenigno.workers.dev/"));
+  CHECK(!crackdown::IsRetiredServiceUrl("http://127.0.0.1:8787"));
+  CHECK(!crackdown::IsRetiredServiceUrl("https://crackdown-lobby.saulobenigno.workers.dev.example.invalid"));
+  CHECK(!crackdown::IsRetiredServiceUrl({}));
   CHECK(crackdown::ResolveBugReportEndpoint({}, "").empty());
   CHECK(crackdown::ResolveBugReportEndpoint({}, "https://example.invalid/") == "https://example.invalid");
   CHECK(crackdown::ResolveBugReportEndpoint("http://127.0.0.1:8787/", "https://example.invalid") ==

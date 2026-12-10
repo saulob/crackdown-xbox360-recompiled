@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -32,6 +33,8 @@ class ContentPage {
   // Runs every frame so a finished install or removal is picked up whichever page is open.
   void Poll();
   bool Busy() const;
+  // Changes each time the installed content is read again.
+  uint32_t Revision() const { return revision_; }
   // A package dropped on the launcher: it goes to the title update or DLC install by what its header says.
   void InstallPackage(const std::filesystem::path& package);
 
@@ -59,6 +62,7 @@ class ContentPage {
   bool getting_busy_;
   StatusFn status_;
   ContentSnapshot snapshot_;
+  uint32_t revision_ = 0;
   trg::Task task_;
   std::shared_ptr<Outcome> outcome_;
   std::string failure_;

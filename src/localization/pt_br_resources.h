@@ -42,6 +42,11 @@ std::optional<BuiltResource> BuildFreeForAllScene(std::span<const uint8_t> engli
 // overflows are widened (FitXurLayout). Other members stay as shipped.
 std::optional<BuiltResource> BuildNeutralScene(std::span<const uint8_t> neutral, const Catalog& scenes);
 
+// The game's language-neutral XUIFrontEnd/Scene.xzp with the multiplayer popup's System Link entry removed
+// (RemoveSystemLinkEntry); `stats.replaced` is 1 when the popup was rewritten and 0 when it is not the shipped scene,
+// which comes back unchanged. Every language reads the same archive.
+std::optional<BuiltResource> BuildTrimmedNeutralScene(std::span<const uint8_t> neutral);
+
 // The scene images taken from the es-ES archive: name and the SHA-256 the player's copy must have.
 struct StampImage {
   std::u16string_view name;

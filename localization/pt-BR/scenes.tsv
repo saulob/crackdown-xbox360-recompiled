@@ -158,7 +158,7 @@ hostCriteria.xus|hostPreferences.done.Text	c3de5fe254fc5cde	Hospedar Partida
 hostCriteria.xus|hostPreferences.languageList.any-language.Text	2b505597daa736f1	Qualquer
 hostCriteria.xus|hostPreferences.languageList.my-language.Text	7bcd46da6a0ae27b	Meu Idioma
 hostCriteria.xus|hostPreferences.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
-hostCriteria.xus|hostPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Xbox Live
+hostCriteria.xus|hostPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Online
 hostCriteria.xus|hostPreferences.quiet-talkitiveList.quiet.Text	bd14a7d41e44be92	Jogadores Quietos
 hostCriteria.xus|hostPreferences.quiet-talkitiveList.talkitive.Text	05b807768cee0eed	Jogadores Falantes
 hostCriteria.xus|hostPreferences.quite-talkativeTitle.Text	1ffbf14f33a1fad7	Preferências de Chat
@@ -171,10 +171,10 @@ hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton5.Text	63ee3a1b96
 hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton6.Text	c75b0bd83d10f0d9	Armas de Fogo
 InGame.xus|In Game.Paused.Text	ba5712f1baf9a258	Aguardando o Outro Jogador...
 initialScreen.xus|initialScreen.XuiText1.Text	72dfa59d3820cf7b	Pressione START
-join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.JoinPlayerButton.Text	fa15c825f3619bea	Entrar em uma Partida Xbox Live
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.JoinPlayerButton.Text	fa15c825f3619bea	Entrar em uma Partida Online
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text	59a64d70d8460804	Hospedar/Entrar em Partida System Link
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.inviteFriendButton.Text	9312476772223db2	Convidar um Amigo
-join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.invitePlayerButton.Text	43736a8a299dd23e	Hospedar uma Partida Xbox Live
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.invitePlayerButton.Text	43736a8a299dd23e	Hospedar uma Partida Online
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.joinFriendButton.Text	e880f533eac9c2df	Juntar-se a um Amigo
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.pageTitle.Text	46ade6c06190a348	Junte-se a Outro Agente
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.x_friendsOnline.Text	1996eec55384dc36	X Amigos Online\s\s\s\s
@@ -233,7 +233,7 @@ liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.canJoinHeader.Text	87496ae890646
 liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.anyone.Text	053d8400da997734	Qualquer Um Pode Entrar
 liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.onlyFriends.Text	793ba4f8694a456f	Só Amigos
 liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.choices.onlyInvited.Text	eefb3fcc9a00b6a2	Só Jogadores Convidados
-liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.pageTitle.Text	80946377414d5cd3	Configurações Padrão da Xbox Live
+liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.pageTitle.Text	80946377414d5cd3	Configurações Padrão Online
 loading.xus|Loading.DemoLoadingText.Text	fc543eb2b7b5d96d	Modo Demo: Evolução Acelerada de Habilidades
 loadingSaveGame.xus|loadingSaveGame.pageTitle.Text	3d710da08a4ab7f4	Aguarde...
 loadingSaveGame.xus|loadingSaveGame.waitText.Text	4146677879dd0a67	Carregando Jogo Salvo...
@@ -252,7 +252,7 @@ matchCriteria2.xus|matchPreferences.done.Text	80ea4f2ef641140a	Procurar Partida
 matchCriteria2.xus|matchPreferences.languageList.any-language.Text	2b505597daa736f1	Qualquer
 matchCriteria2.xus|matchPreferences.languageList.my-language.Text	7bcd46da6a0ae27b	Meu Idioma
 matchCriteria2.xus|matchPreferences.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
-matchCriteria2.xus|matchPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Xbox Live
+matchCriteria2.xus|matchPreferences.pageTitle.Text	cc71ebd52e14f854	Preferências de Partida Online
 matchCriteria2.xus|matchPreferences.quiet-talkitiveList.quiet.Text	bd14a7d41e44be92	Jogadores Quietos
 matchCriteria2.xus|matchPreferences.quiet-talkitiveList.talkitive.Text	05b807768cee0eed	Jogadores Falantes
 matchCriteria2.xus|matchPreferences.quite-talkativeTitle.Text	1ffbf14f33a1fad7	Preferências de Chat
@@ -289,7 +289,7 @@ menuHud_3.xus|Menu.Menu.Tab1.audioSetup.Text	6e00805398ec156b	Configurações de
 menuHud_3.xus|Menu.Menu.Tab1.controllerSettings.Text	5f7b4eea318d9cc3	Configurações do Controle
 menuHud_3.xus|Menu.Menu.Tab1.displaySetup.Text	a1fd1a872c2b3f7d	Configurações de Vídeo
 menuHud_3.xus|Menu.Menu.Tab1.gameCredits.Text	84b5ee78b37389c7	Créditos\r\n
-menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text	ba08e06e69218da4	Configurações da Xbox Live
+menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text	ba08e06e69218da4	Configurações Online
 menuHud_3.xus|Menu.Menu.Tab1.optionsButton.Text	d0db8b5e364b6989	Opções
 menuHud_3.xus|Menu.Menu.Tab2.DLC.Text	d5fdc1af021e2d36	Downloads
 menuHud_3.xus|Menu.Menu.Tab2.campaign.Text	268286d2ef7573e0	Campanha
@@ -325,7 +325,7 @@ sessionOptions2.xus|sessionOptions.joinInProgressList.invitedPlayersButton.Text	
 sessionOptions2.xus|sessionOptions.languageList.anyLanguageButton.Text	4862f96c489aaa44	Qualquer Idioma
 sessionOptions2.xus|sessionOptions.languageList.myLanguageButton.Text	7bcd46da6a0ae27b	Meu Idioma
 sessionOptions2.xus|sessionOptions.languageTitle.Text	7d6be8b918e81b2c	Preferências de Idioma
-sessionOptions2.xus|sessionOptions.pageTitle.Text	ba08e06e69218da4	Configurações da Xbox Live
+sessionOptions2.xus|sessionOptions.pageTitle.Text	ba08e06e69218da4	Configurações Online
 sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton1.Text	2b505597daa736f1	Qualquer
 sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton2.Text	49796694dc677011	Agilidade
 sessionOptions2.xus|sessionOptions.specialtiesList.XuiRadioButton3.Text	d61f3033cbb6e0b2	Direção

@@ -1,0 +1,7 @@
+# TU6 guest: kind role symbol
+run drain sub_82466728
+run guest_memcpy sub_82B475B0
+host profile_manager sub_82234B28
+host profile_state sub_82467818
+host notify_next __imp__XNotifyGetNext
+host invite_info sub_829B2A80

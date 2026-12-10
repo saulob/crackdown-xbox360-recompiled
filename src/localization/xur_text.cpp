@@ -213,6 +213,7 @@ std::vector<XurElement> ReadXurElements(std::span<const uint8_t> xur) {
     const std::string name = ToAscii((*strings)[cls]);
     XurElement item;
     item.id = ToAscii((*strings)[ident]);
+    item.id_index = uint16_t(ident);
     item.class_name = name;
     if (const auto& width = element->values[1]) {
       item.width_offset = uint32_t(data_section->offset + width->offset);
@@ -241,6 +242,19 @@ std::vector<XurElement> ReadXurElements(std::span<const uint8_t> xur) {
           item.text = (*strings)[index];
           item.text_offset = uint32_t(data_section->offset + props->values[bit]->offset);
         }
+      }
+      if (props && !text_class) {
+        const auto read_target = [&](unsigned target_bit, std::string& id, uint32_t& offset) {
+          if (const auto& value = props->values[target_bit]) {
+            const size_t index = Be16(data, value->offset);
+            if (index != 0 && index < strings->size()) {
+              id = ToAscii((*strings)[index]);
+              offset = uint32_t(data_section->offset + value->offset);
+            }
+          }
+        };
+        read_target(6, item.nav_up, item.nav_up_offset);
+        read_target(7, item.nav_down, item.nav_down_offset);
       }
     }
     out.push_back(std::move(item));

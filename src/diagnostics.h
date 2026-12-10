@@ -16,6 +16,7 @@ enum class DiagnosticCategory : uint32_t {
   kAudio,
   kRuntime,
   kCrash,
+  kOnline,
 };
 
 const char* DiagnosticCategoryName(DiagnosticCategory category) noexcept;

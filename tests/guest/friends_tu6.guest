@@ -1,0 +1,11 @@
+# TU6 guest: kind role symbol
+run step sub_82487E68
+host profile_manager sub_82234B28
+host profile_state sub_82467818
+host notify_next __imp__XNotifyGetNext
+host clock sub_827CCC20
+host elapsed sub_82B4C1D0
+host timer_reset sub_824997A0
+host timer_arm sub_82499680
+host singleton sub_827E07C8
+host enumerate sub_829B2920

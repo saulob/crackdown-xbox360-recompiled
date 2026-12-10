@@ -191,6 +191,7 @@ ContentPage::~ContentPage() = default;
 void ContentPage::Refresh() {
   snapshot_ = ReadContentSnapshot(user_dir_, update_build_available_, TitleUpdate6(), DlcLicensePolicy{getting_busy_});
   snapshot_.save_switch_failed = !save_error_.empty();
+  ++revision_;
 }
 
 bool ContentPage::Busy() const {

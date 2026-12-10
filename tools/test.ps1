@@ -7,6 +7,7 @@
   .\tools\test.ps1                          # all pure-logic headless tests (backward-compatible default)
   .\tools\test.ps1 -Group all               # all headless tests (pure + patches + runner + runtime; graphical tests reported SKIPPED)
   .\tools\test.ps1 -Cheats                  # cheat menu, FPS counter, grenade and jump hooks, ImGui font, native UI resolution
+  .\tools\test.ps1 -Online                  # online client, the Worker, loopback integration and instance tool (no network)
   .\tools\test.ps1 -Lote1                   # focused Lote 1 regression suite (pure + patches + headless runtime)
   .\tools\test.ps1 -Lote2                   # focused Lote 2 GPU hardening regression suite (pure + patches + runtime)
   .\tools\test.ps1 -Lote3                   # focused Lote 3 audio, XMA and mixer hardening suite (pure + patches + runtime)
@@ -43,6 +44,7 @@ param(
     [switch]$Lote17_5,
     [switch]$Patches,
     [switch]$Cheats,
+    [switch]$Online,
     [switch]$ListGroups,
     [int]$Jobs = 0,
     [switch]$Sequential,
@@ -64,7 +66,7 @@ $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 . (Join-Path $PSScriptRoot 'rexglue-migration-ledger.ps1')
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'manual')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
@@ -98,13 +100,42 @@ if (-not $requestedGroup) {
     elseif ($Lote17_5) { $requestedGroup = 'lote17_5' }
     elseif ($Patches) { $requestedGroup = 'patches' }
     elseif ($Cheats) { $requestedGroup = 'cheats' }
+    elseif ($Online) { $requestedGroup = 'online' }
     else { $requestedGroup = 'pure' }
 }
 
 # Pure-logic test catalog mapped to logical groups.
 $pureGroupMap = @{
     launcher_achievements_tests      = @('pure', 'launcher', 'lote1', 'lote9', 'lote11')
-    launcher_pages_tests             = @('pure', 'launcher', 'lote8', 'lote9', 'lote10')
+    launcher_pages_tests             = @('pure', 'launcher', 'online', 'lote8', 'lote9', 'lote10')
+    online_protocol_tests            = @('pure', 'online')
+    online_identity_tests            = @('pure', 'online', 'save')
+    online_service_tests             = @('pure', 'online')
+    online_rendezvous_tests          = @('pure', 'online')
+    online_connection_tests          = @('pure', 'online')
+    online_peer_ping_tests           = @('pure', 'online')
+    online_telemetry_tests           = @('pure', 'online', 'diagnostics')
+    online_match_session_tests       = @('pure', 'online')
+    online_wire_parity_tests         = @('pure', 'online', 'worker')
+    online_player_match_tests        = @('pure', 'online', 'localization')
+    online_log_tests                 = @('pure', 'online', 'diagnostics')
+    online_title_storage_tests       = @('pure', 'online')
+    online_live_calls_tests          = @('pure', 'online')
+    connection_persistence_tests     = @('pure', 'online', 'launcher')
+    startup_guest_base_tests         = @('pure', 'online', 'save')
+    startup_guest_tu6_tests          = @('pure', 'online', 'save')
+    coop_guest_base_tests            = @('pure', 'online')
+    coop_guest_tu6_tests             = @('pure', 'online')
+    join_guest_base_tests            = @('pure', 'online')
+    invite_guest_base_tests          = @('pure', 'online')
+    invite_guest_tu6_tests           = @('pure', 'online')
+    friend_refresh_guest_base_tests  = @('pure', 'online')
+    friend_refresh_guest_tu6_tests   = @('pure', 'online')
+    join_guest_tu6_tests             = @('pure', 'online')
+    sync_guest_base_tests            = @('pure', 'online')
+    sync_guest_tu6_tests             = @('pure', 'online')
+    netplay_online_game_socket_tests = @('pure', 'online')
+    netplay_guest_sockets_tests      = @('pure', 'online')
     achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8', 'lote11')
     aspect_ratio_tests               = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
     d3d12_async_submission_tests     = @('pure', 'graphics', 'gpu', 'lote2', 'lote5', 'lote6', 'lote7')
@@ -112,7 +143,7 @@ $pureGroupMap = @{
     audio_wave_timeout_tests         = @('pure', 'audio', 'lote3')
     button_glyph_plan_tests          = @('pure', 'graphics', 'input', 'lote8')
     character_step_fixes_tests       = @('pure', 'guest', 'timing', 'lote7')
-    cheat_menu_tests                 = @('pure', 'input', 'cheats', 'lote1', 'lote8')
+    cheat_menu_tests                 = @('pure', 'input', 'cheats', 'online', 'lote1', 'lote8')
     compensated_step_clock_tests     = @('pure', 'guest', 'cpu', 'timing', 'lote5', 'lote7')
     sha1_tests                       = @('pure', 'content')
     getting_busy_tests               = @('pure', 'content', 'launcher')
@@ -237,7 +268,22 @@ function Build-TestCatalog {
     $catalog = New-Object System.Collections.Generic.List[object]
 
     foreach ($target in (Get-DiscoveredPureTargets)) {
+        # Runs below against a local lobby; alone it has nothing to connect to.
+        if ($target -eq 'online_integration_tests') { continue }
         $groups = if ($pureGroupMap.ContainsKey($target)) { $pureGroupMap[$target] } else { @('pure') }
+        if ($target -eq 'online_websocket_tls_tests') {
+            $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups @('online') -Key $target -Nominal 0 `
+                -SkipReason 'Linux only: the OpenSSL WebSocket client; run in the Linux test build'))
+            continue
+        }
+        if ($target -match '^(startup|coop|join)_guest_(base|tu6)_tests$') {
+            $guestDir = if ($Matches[2] -eq 'base') { 'generated\default' } else { 'generated\tu6' }
+            if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot "$guestDir\crackdown_pch.h") -PathType Leaf)) {
+                $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups $groups -Key $target -Nominal 0 `
+                    -SkipReason "requires the local codegen output in $guestDir"))
+                continue
+            }
+        }
         $reqRel = if ($conditionalHeaders.ContainsKey($target)) { $conditionalHeaders[$target] } else { '' }
         if ($reqRel -and -not ($script:SdkSourceDir -and (Test-Path -LiteralPath (Join-Path $script:SdkSourceDir $reqRel) -PathType Leaf))) {
             $reason = "requires the pinned SDK source workspace ($reqRel); tools\build.ps1 fetches it"
@@ -289,8 +335,19 @@ function Build-TestCatalog {
         -Groups @('lote17_5') -Key 'rexglue-v012-candidate' -Capture -Block {
             Test-RexglueV012Candidate $script:RepoRoot $script:SdkSourceDir
         } -Nominal 15))
-    $catalog.Add((Test-Step 'bug-report Worker tests (server\crackdown-bug-reports, node --test)' `
-        -Script 'tests\worker_node_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14') -Key 'worker_node_tests' -Quiet -Nominal 45))
+    $catalog.Add((Test-Step 'crackdown Worker tests and tools\worker.ps1 dry run against a stand-in Wrangler (server\crackdown, node --test)' `
+        -Script 'tests\worker_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14', 'online') -Key 'worker_tests' -Quiet -Nominal 90))
+    $catalog.Add((Test-Step 'online clients against the Worker logic on loopback (friends, invites, sessions, relay; in-memory database)' `
+        -Target 'online_integration_tests' -Kind 'pure' -Groups @('online') -Key 'online_integration_tests' -Quiet -Nominal 30 -Command {
+            [pscustomobject]@{
+                Skip = ''; File = (Get-Process -Id $PID).Path
+                Arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+                    (Join-Path $script:RepoRoot 'tests\online_integration_loopback.ps1'),
+                    (Join-Path $script:PureBuildDir 'online_integration_tests.exe'))
+            }
+        }))
+    $catalog.Add((Test-Step 'online test instances: tools\online-instance.ps1 -PrepareOnly in a temporary folder (starts nothing)' `
+        -Script 'tests\online_instance_script_tests.ps1' -Kind 'script' -Groups @('online') -Key 'online_instance_script_tests' -Quiet -Nominal 5))
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))
@@ -302,6 +359,18 @@ function Build-TestCatalog {
         -Target 'crackdown_title_thread_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote1', 'lote3', 'lote4', 'lote5') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'audio hook guest memory while the runtime shuts down (headless runtime)' -Exe 'crackdown_guest_memory_shutdown_tests' `
         -Target 'crackdown_guest_memory_shutdown_tests' -Kind 'runtime' -Groups @('runtime', 'audio', 'shutdown', 'lote3') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'game receive wait over the runtime WSA events: index, timeout, failure, pumping (headless runtime)' `
+        -Exe 'crackdown_netwait_runtime_tests' -Target 'crackdown_netwait_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'online') -Quiet -Nominal 5))
+    foreach ($guest in @(@('base', 'generated\default'), @('tu6', 'generated\tu6'))) {
+        $target = "crackdown_session_$($guest[0])_runtime_tests"
+        if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot "$($guest[1])\crackdown_pch.h") -PathType Leaf)) {
+            $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups @('runtime', 'online') -Key $target -Nominal 0 `
+                -SkipReason "requires the local codegen output in $($guest[1])"))
+            continue
+        }
+        $catalog.Add((Test-Step "online session lifecycle on the $($guest[0]) guest's own session code (headless runtime)" `
+            -Exe $target -Target $target -Kind 'runtime' -Groups @('runtime', 'online') -Quiet -Nominal 15))
+    }
     $privateExportTests = @(
         @('Lote 1 runtime hardening tests', 'crackdown_lote1_runtime_tests', @('runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7')),
         @('Lote 3 audio, XMA and mixer runtime tests', 'crackdown_lote3_audio_runtime_tests', @('runtime', 'audio', 'lote3', 'lote4')))

@@ -77,6 +77,8 @@ const char* DiagnosticCategoryName(DiagnosticCategory category) noexcept {
       return "runtime";
     case DiagnosticCategory::kCrash:
       return "crash";
+    case DiagnosticCategory::kOnline:
+      return "online";
   }
   return "runtime";
 }

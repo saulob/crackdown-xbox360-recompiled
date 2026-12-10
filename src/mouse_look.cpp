@@ -31,6 +31,7 @@ std::atomic<bool> g_stick_suppressed{true};
 std::atomic<bool> g_focused{false};
 std::atomic<bool> g_blocked{true};
 std::atomic<bool> g_captured{true};
+std::atomic<bool> g_lockstep{false};
 std::atomic<double> g_dpi_scale{1.0};
 
 // Set by Install and cleared by Uninstall, both on the UI thread; the camera hooks read it on the guest thread.
@@ -174,8 +175,8 @@ void Configure() {
   const bool mnk_mode = settings.mnk_mode.Get();
   const bool mnk_mouse = settings.mnk_mouse.Get();
   const bool direct = mnk_mode && mnk_mouse;
-  // The mouse turns the camera here instead of deflecting the right stick.
-  const bool suppressed = settings.mnk_mouse_stick.SetText(rex::SettingLayer::kRuntime, direct ? "false" : "true").has_value();
+  const bool stick = MouseDrivesStick(direct, g_lockstep.load(std::memory_order_relaxed));
+  const bool suppressed = settings.mnk_mouse_stick.SetText(rex::SettingLayer::kRuntime, stick ? "true" : "false").has_value();
   g_mnk_mode.store(mnk_mode, std::memory_order_relaxed);
   g_mnk_mouse.store(mnk_mouse, std::memory_order_relaxed);
   g_stick_suppressed.store(suppressed, std::memory_order_relaxed);
@@ -192,6 +193,12 @@ void Configure() {
     g_logged = true;
     REXLOG_INFO("Direct mouse look: {:.2f}x, {:.5f} rad per count", ClampSensitivity(settings.mnk_sensitivity.Get()),
                 kRadiansPerCount);
+  }
+}
+
+void SetLockstep(bool active) {
+  if (g_lockstep.exchange(active, std::memory_order_relaxed) != active) {
+    Configure();
   }
 }
 
@@ -235,7 +242,7 @@ bool ApplyTurn(float& yaw, float& pitch) {
   }
   const bool stale = MarkUpdate(std::chrono::steady_clock::now());
   const rex::PointerDelta motion = input->TakeMotion();
-  if (!Active() || stale) {
+  if (!Active() || stale || g_lockstep.load(std::memory_order_relaxed)) {
     return false;
   }
 

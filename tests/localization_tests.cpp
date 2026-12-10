@@ -18,10 +18,12 @@
 #include <vector>
 
 #include "check.h"
+#include "localization/online_names.h"
 #include "localization/pt_br_resources.h"
 #include "localization/text_catalog.h"
 #include "localization/text_formats.h"
 #include "localization/xur_layout.h"
+#include "localization/xur_menu.h"
 #include "localization/xur_text.h"
 
 using namespace crackdown::localization;
@@ -444,6 +446,95 @@ std::vector<std::string> Tokens(std::string_view text) {
   return ordered;
 }
 
+void TestOnlineWording() {
+  std::printf("the Online wording covers every language, never says Live, and changes only the listed records\n");
+  const char* languages[] = {"en-US", "de-DE", "es-ES", "es-LA", "fr-FR", "it-IT", "cs-CZ",
+                             "sk-SK", "hu-HU", "pl-PL", "ja-JP", "ko-KR", "zh-TW"};
+  const char* keys[] = {"IDS_XUIFE_LIVE_SIGNIN_FAILED",
+                        "IDS_XUIFE_BANNED_MESSAGE",
+                        "IDS_XUIFE_SIGNIN_CHANGED_INTO_LIVE",
+                        "IDS_XUIFE_SIGNIN_CHANGED_OUT_OF_LIVE",
+                        "IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_FATAL",
+                        "IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_NON_FATAL",
+                        "IDS_XUIFE_MATCHMAKING_QUIT_GAME_FIRST",
+                        "IDS_XUIFE_SCREEN_MATCHMAKING_GAME_OPTIONS_LIVE",
+                        "IDS_HELP_OPTIONS_LIVE",
+                        "IDS_LIVE",
+                        "hostCriteria.xus|hostPreferences.pageTitle.Text",
+                        "matchCriteria2.xus|matchPreferences.pageTitle.Text",
+                        "join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.JoinPlayerButton.Text",
+                        "join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.invitePlayerButton.Text",
+                        "liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.pageTitle.Text",
+                        "menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text",
+                        "sessionOptions2.xus|sessionOptions.pageTitle.Text"};
+  CHECK(!HasOnlineNames("pt-BR"));
+  CHECK(!HasOnlineNames("xx-XX"));
+  for (const char* language : languages) {
+    CHECK(HasOnlineNames(language));
+    for (const char* key : keys) {
+      const auto text = OnlineText(language, key);
+      CHECK(text.has_value());
+      if (!text) {
+        std::printf("  missing %s %s\n", language, key);
+        continue;
+      }
+      CHECK(!text->empty());
+      CHECK(text->find(u"Live") == std::u16string_view::npos && text->find(u"LIVE") == std::u16string_view::npos);
+    }
+  }
+  CHECK(!OnlineText("en-US", "IDS_PLAY").has_value());
+
+  // The string table: only the listed names change, in any order of the table.
+  const std::vector<uint8_t> english = MakeStringTable({{"IDS_PLAY", u"Play"},
+                                                        {"IDS_LIVE", u"Xbox LIVE"},
+                                                        {"IDS_HELP_OPTIONS_LIVE", u"Choose Xbox LIVE preferences"},
+                                                        {"IDS_SCORE", u"Score: %d"}});
+  const auto strings = BuildOnlineStrings(english, "en-US");
+  CHECK(strings.has_value());
+  if (strings) {
+    CHECK(strings->stats.replaced == 2);
+    const auto table = ReadStringTable(strings->bytes);
+    CHECK(table.has_value());
+    if (table) {
+      CHECK(table->strings[0] == u"Play" && table->strings[1] == u"Online" &&
+            table->strings[2] == u"Choose online session preferences" && table->strings[3] == u"Score: %d");
+    }
+  }
+  CHECK(!BuildOnlineStrings(Bytes("not a string table"), "en-US").has_value());
+
+  // The scene archive: the listed pairs change, the others and every other file stay byte for byte.
+  SceneStrings host;
+  host.pairs = {{u"hostPreferences.pageTitle.Text", u"Xbox LIVE Match Preferences"}, {u"Other.Text", u"Keep"}};
+  SceneStrings other;
+  other.pairs = {{u"hostPreferences.pageTitle.Text", u"Same name, other file"}};
+  Archive archive;
+  archive.files = {{u"hostCriteria.xus", WriteSceneStrings(host)},
+                   {u"unlisted.xus", WriteSceneStrings(other)},
+                   {u"art.png", Bytes("PNG")}};
+  const auto scenes = BuildOnlineScenes(WriteArchive(archive), "en-US");
+  CHECK(scenes.has_value());
+  if (scenes) {
+    CHECK(scenes->stats.replaced == 1);
+    const auto out = ReadArchive(scenes->bytes);
+    CHECK(out && out->files.size() == 3);
+    if (out && out->files.size() == 3) {
+      const auto changed = ReadSceneStrings(out->files[0].second);
+      CHECK(changed && changed->pairs[0].second == u"Online Match Preferences" && changed->pairs[1].second == u"Keep");
+      CHECK(out->files[1].second == archive.files[1].second && out->files[2].second == Bytes("PNG"));
+    }
+  }
+  CHECK(!BuildOnlineScenes(Bytes("XUIZ"), "en-US").has_value());
+
+  // Free-For-All's neutral label, and the cache stamp.
+  const Catalog& neutral = OnlineNeutralCatalog();
+  const auto row = neutral.rows.find("menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text");
+  CHECK(row != neutral.rows.end());
+  if (row != neutral.rows.end()) {
+    CHECK(row->second.text == "Online Settings" && row->second.source == Fingerprint("Xbox Live Settings"));
+  }
+  CHECK(OnlineNamesDigest().size() == 64 && OnlineNamesDigest() == OnlineNamesDigest());
+}
+
 void TestTokens() {
   std::printf("token extraction sees printf conversions, named fields and button glyphs\n");
   CHECK((Tokens("Press <A> for %d%% of %PLAYER% %1$s") ==
@@ -708,11 +799,159 @@ void TestRealMenuGeometry() {
   const auto pad = find({}, u"menuHud_3.xur", "Menu.Menu.Tab1.controllerSettings", *after);
   CHECK(live_before && live && pad_before && pad);
   if (live_before && live && pad_before && pad) {
-    CHECK(live->text == u"Configurações da Xbox Live");
+    CHECK(live->text == u"Configurações Online");
     CHECK(live->width > live_before->width);
     CHECK(live->width == pad->width);
     CHECK(live->width >= MeasureLabelWidth(live->text));
     CHECK(live->x == live_before->x && live->y == live_before->y);
+  }
+}
+
+// The multiplayer popup of the shipped game: the entries a player can reach, in the order Down walks them.
+struct PopupWalk {
+  std::vector<std::string> down;
+  std::vector<std::string> up;
+};
+
+PopupWalk WalkPopup(const std::vector<XurElement>& elements, std::string_view start) {
+  const auto get = [&](std::string_view id) -> const XurElement* {
+    for (const XurElement& e : elements) {
+      if (e.id == id) {
+        return &e;
+      }
+    }
+    return nullptr;
+  };
+  PopupWalk walk;
+  const XurElement* at = get(start);
+  for (size_t guard = 0; at && guard < 16; ++guard) {
+    walk.down.push_back(at->id);
+    at = get(at->nav_down);
+    if (at && at->id == start) {
+      break;
+    }
+  }
+  at = get(start);
+  for (size_t guard = 0; at && guard < 16; ++guard) {
+    walk.up.push_back(at->id);
+    at = get(at->nav_up);
+    if (at && at->id == start) {
+      break;
+    }
+  }
+  return walk;
+}
+
+void CheckPopupWithoutSystemLink(const std::vector<uint8_t>& original, const std::vector<uint8_t>& scene,
+                                 float expected_width) {
+  const auto before = ReadXurElements(original);
+  const auto after = ReadXurElements(scene);
+  CHECK(!before.empty() && before.size() == after.size());
+  for (size_t i = 0; i < before.size() && i < after.size(); ++i) {
+    CHECK(before[i].id == after[i].id && before[i].class_name == after[i].class_name);
+    CHECK(before[i].x == after[i].x && before[i].height == after[i].height);
+  }
+  const std::vector<std::string> reachable = {"inviteFriendButton", "joinFriendButton", "invitePlayerButton",
+                                              "JoinPlayerButton"};
+  const PopupWalk from_top = WalkPopup(after, "inviteFriendButton");
+  CHECK(from_top.down == reachable);
+  const PopupWalk from_bottom = WalkPopup(after, "JoinPlayerButton");
+  CHECK(from_bottom.up == (std::vector<std::string>{"JoinPlayerButton", "invitePlayerButton", "joinFriendButton",
+                                                    "inviteFriendButton"}));
+  size_t navigable = 0;
+  float previous_y = 0;
+  for (const XurElement& e : after) {
+    if (e.class_name != "XuiNavButton") {
+      continue;
+    }
+    // Nothing points at the System Link control, and it is not on the canvas.
+    CHECK(e.nav_up != "host_joinSystemLink" && e.nav_down != "host_joinSystemLink");
+    if (e.id == "host_joinSystemLink") {
+      CHECK(e.y > 720.0f);
+      continue;
+    }
+    ++navigable;
+    CHECK(e.width == expected_width && e.y > previous_y && e.y + e.height <= 720.0f);
+    CHECK(e.y >= 320.0f && e.y <= 470.0f);
+    if (previous_y > 0) {
+      CHECK(e.y - previous_y == 47.0f);
+    }
+    previous_y = e.y;
+  }
+  CHECK(navigable == 4);
+}
+
+void TestSystemLinkEntryRemoved() {
+  const auto neutral = ReadBytes(RepoRoot() / "game" / "assets" / "XUIFrontEnd" / "Scene.xzp");
+  if (!neutral) {
+    std::printf("skip: the neutral Scene.xzp is not under game/assets\n");
+    return;
+  }
+  std::printf("the multiplayer popup loses its System Link entry; four entries stay, reachable, with no gap\n");
+  const auto archive = ReadArchive(*neutral);
+  const auto built = BuildTrimmedNeutralScene(*neutral);
+  const auto trimmed = built ? ReadArchive(built->bytes) : std::nullopt;
+  CHECK(archive && trimmed && built->stats.replaced == 1 && archive->files.size() == trimmed->files.size());
+  if (!archive || !trimmed) {
+    return;
+  }
+  const std::u16string popup = u"join-inviteSettingsPopUp.xur";
+  const std::vector<uint8_t>* original = nullptr;
+  for (size_t i = 0; i < archive->files.size(); ++i) {
+    CHECK(archive->files[i].first == trimmed->files[i].first);
+    if (archive->files[i].first == popup) {
+      original = &archive->files[i].second;
+      CHECK(archive->files[i].second != trimmed->files[i].second);
+      CheckPopupWithoutSystemLink(archive->files[i].second, trimmed->files[i].second, 615.0f);
+      CHECK(!RemoveSystemLinkEntry(trimmed->files[i].second));
+    } else {
+      CHECK(archive->files[i].second == trimmed->files[i].second);
+    }
+  }
+  CHECK(original != nullptr);
+  if (!original) {
+    return;
+  }
+  // The shipped popup walks all five entries in a ring.
+  const auto shipped = ReadXurElements(*original);
+  CHECK(WalkPopup(shipped, "inviteFriendButton").down.size() == 5);
+
+  std::printf("a scene that is not the shipped popup is left alone\n");
+  CHECK(!RemoveSystemLinkEntry({}));
+  CHECK(!RemoveSystemLinkEntry(std::vector<uint8_t>(64, 0)));
+  for (const auto& [name, bytes] : archive->files) {
+    if (name != popup && Utf16ToUtf8(name).ends_with(".xur")) {
+      CHECK(!RemoveSystemLinkEntry(bytes));
+    }
+  }
+  std::vector<uint8_t> renamed = *original;
+  for (const XurElement& e : shipped) {
+    if (e.id == "joinFriendButton") {
+      renamed[e.nav_up_offset + 1] ^= 0x01;
+    }
+  }
+  CHECK(!RemoveSystemLinkEntry(renamed));
+  CHECK(BuildTrimmedNeutralScene(std::vector<uint8_t>(16, 1)) == std::nullopt);
+
+  std::printf("the Portuguese menus: same popup, still four entries, still no gap\n");
+  const auto portuguese = BuildNeutralScene(*neutral, PortugueseCatalog(CatalogKind::kScenes));
+  const auto pt_archive = portuguese ? ReadArchive(portuguese->bytes) : std::nullopt;
+  CHECK(pt_archive.has_value());
+  for (size_t i = 0; pt_archive && i < pt_archive->files.size(); ++i) {
+    if (pt_archive->files[i].first != popup) {
+      continue;
+    }
+    const auto elements = ReadXurElements(pt_archive->files[i].second);
+    float width = 0;
+    for (const XurElement& e : elements) {
+      if (e.id == "inviteFriendButton") {
+        width = e.width;
+      }
+    }
+    CHECK(width >= 615.0f);
+    CheckPopupWithoutSystemLink(*original, pt_archive->files[i].second, width);
+    const XurElement* invite = FindXurElement(elements, "join-inviteSettingsPopUp.inviteFriendButton");
+    CHECK(invite && invite->text == u"Convidar um Amigo");
   }
 }
 
@@ -848,8 +1087,10 @@ int main() {
   TestSubtitles();
   TestStampNeedsTheKnownSpanishImage();
   TestEmbeddedCatalogs();
+  TestOnlineWording();
   TestTokens();
   TestRealMenuGeometry();
+  TestSystemLinkEntryRemoved();
   TestStringFallbacks();
   TestRealGameFiles();
   return check::Finish("localization_tests");

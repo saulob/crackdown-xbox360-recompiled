@@ -1,0 +1,44 @@
+# TU6 guest: kind role symbol
+run invite_send_step sub_82466B38
+run invite_result_step sub_82466D30
+run overlapped_error sub_827CD938
+hook invite_send sub_829B2BB0
+run invite_argument sub_829B28F0
+run wide_length sub_82B3FA30
+run wide_copy sub_82B452B8
+run set_last_error sub_827CF4C8
+run get_last_error sub_827CF518
+host schema_index sub_829B45F0
+host schema_size sub_829B4678
+host schema_build sub_829B4718
+host schema_encode sub_829B4800
+host xam_alloc __imp__XamAlloc
+host xam_free __imp__XamFree
+host start_io __imp__XMsgStartIORequest
+host profile_manager sub_82234B28
+host new_block sub_823C03C0
+host delete_a sub_823C0128
+host delete_b sub_823C01E0
+host string_reset sub_8214C578
+host string_assign sub_8214C608
+host queue_pop sub_824990E0
+host guest_time sub_827CCC20
+
+run search_step sub_82470740
+run field_read_int32 sub_82474000
+run field_read_int64 sub_82474040
+run guest_memcpy sub_82B475B0
+host trace sub_827E07C8
+host search_done sub_824AAEC0
+host result_construct sub_82471988
+host result_release sub_825BE670
+host result_sort sub_824ACA90
+
+run net_step sub_824B3ED8
+host net_event_select sub_829B2858
+host net_wait sub_829B2890
+host net_recv_stream sub_824B2AF0
+host net_recv_from sub_829B2800
+host net_dispatch_datagram sub_824B2EB8
+host net_tick sub_824B2FA0
+value net_events 0x82E2C024

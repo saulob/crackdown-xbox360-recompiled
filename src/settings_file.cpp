@@ -106,6 +106,17 @@ bool WriteFileAtomic(const std::filesystem::path& file, std::string_view text, s
   return true;
 }
 
+std::string TomlString(std::string_view value) {
+  std::string quoted = "\"";
+  for (const char c : value) {
+    if (c == '"' || c == '\\') {
+      quoted += '\\';
+    }
+    quoted += c;
+  }
+  return quoted + '"';
+}
+
 bool MigratePlayerSettings(const std::filesystem::path& file, const std::function<std::string(const std::string&)>& migrate) {
   std::error_code ec;
   if (!std::filesystem::is_regular_file(file, ec)) {

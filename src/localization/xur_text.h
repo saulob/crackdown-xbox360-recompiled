@@ -25,6 +25,13 @@ struct XurElement {
   float height = 0;
   float x = 0;
   float y = 0;
+  // Navigation targets (ids of the controls Up and Down move to) and the file offsets of their 16-bit string indexes;
+  // empty and zero for an element without them. `id_index` is the string index of `id`.
+  uint16_t id_index = 0;
+  std::string nav_up;
+  std::string nav_down;
+  uint32_t nav_up_offset = 0;
+  uint32_t nav_down_offset = 0;
 };
 
 // Every element of the scene in document order. Empty for data that is not a XUR scene.

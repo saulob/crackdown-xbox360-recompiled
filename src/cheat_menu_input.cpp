@@ -56,6 +56,11 @@ bool MenuInputHeld() {
   return g_gate.AnyHeld();
 }
 
+bool MenuInputOpen() {
+  std::lock_guard lock(g_mutex);
+  return g_gate.open();
+}
+
 void FilterMenuInput(uint8_t* base, uint32_t user, uint32_t state) {
   const uint32_t pad = state + kInputStateGamepadOffset;
   const uint16_t buttons = LoadBE16(base, pad);

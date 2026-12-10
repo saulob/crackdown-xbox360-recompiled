@@ -32,6 +32,13 @@ class CheckedMemory {
     return Allows(address, length, rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite);
   }
 
+  uint8_t* View(uint32_t address, uint32_t length, bool writable) const {
+    if (!(writable ? Writable(address, length) : Readable(address, length))) {
+      return nullptr;
+    }
+    return space_->TranslateVirtual<uint8_t*>(address);
+  }
+
   std::optional<uint32_t> Load32(uint32_t address) const {
     if ((address & 3) != 0 || !Readable(address, 4)) {
       return std::nullopt;

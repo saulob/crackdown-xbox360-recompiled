@@ -75,6 +75,8 @@ std::vector<LocatorDescriptor> BaseLocatorInventory() {
       {0x7D8802A6u, 0x487995DDu, 0x9421FF80u, 0x3D6082DEu, 0x814B25C0u, 0x896A000Du, 0x2B0B0000u, 0x419A001Cu});
   add("Orb map", "OrbListDescriptorShown", kExe, 0x823E9490u,
       {0x7D8802A6u, 0x486D4A75u, 0x9421FF40u, 0x3FE082DEu, 0x7C7A1B78u, 0x815F3F3Cu, 0x2B0A0000u, 0x409A0010u});
+  add("Online menu", "SystemLinkHandlerBound", kExe, 0x82696898u,
+      {0x7D8802A6u, 0x48427669u, 0x9421FF50u, 0x3B800000u, 0xF8A100D0u, 0x3D60820Eu, 0xF8C100D8u, 0x7C7B1B78u});
   return inventory;
 }
 

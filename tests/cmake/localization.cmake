@@ -24,11 +24,13 @@ add_custom_command(
 crackdown_add_test(localization_tests
     SOURCES
         localization_tests.cpp
+        ../src/localization/online_names.cpp
         ../src/localization/pt_br_resources.cpp
         ../src/localization/text_catalog.cpp
         ../src/localization/text_formats.cpp
         ../src/localization/xur_text.cpp
         ../src/localization/xur_layout.cpp
+        ../src/localization/xur_menu.cpp
         "${CRACKDOWN_TEST_PTBR_CATALOG_CPP}"
 )
 target_compile_definitions(localization_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")

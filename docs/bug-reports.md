@@ -1,8 +1,7 @@
 # Bug reports
 
-The launcher's **Bug Report** page lets a player send a problem report, and the
-companion Worker (`server/crackdown-bug-reports`) stores it and serves a private
-administrative dashboard. The system is independent of Online Play: nothing is
+The launcher's **Bug Report** page lets a player send a problem report, and the port's Cloudflare Worker `crackdown`
+(`server/crackdown`) stores it for its private dashboard. Reporting is independent of Online Play: nothing is
 contacted until the player sends a report, and no game account is involved.
 
 ## Player workflow
@@ -84,19 +83,16 @@ report APIs.
 
 ## Administrative dashboard
 
-`/admin` is a static page backed by `/admin/api/*`. It requires
-`CRACKDOWN_BUG_REPORT_ADMIN_TOKEN` (a Cloudflare secret, at least 24 characters)
-sent as a Bearer header. It provides status and feedback filters, a new-report
-counter, report/log/dump download, status changes, test-request revisions and
-deletion. Responses are `no-store`, the page is served with a strict CSP and
-`X-Frame-Options: DENY`, and cross-origin API calls are refused. Failed sign-ins
-are rate-limited (burst 10, then one per 30 s per address).
+The **Bugs** tab of `https://crackdown.saulobenigno.workers.dev/admin`. It requires `CRACKDOWN_ADMIN_TOKEN` (a Cloudflare
+secret, at least 24 characters) sent as a Bearer header. It provides status and feedback filters, a new-report counter,
+report, log and dump download, status changes, developer messages, test-request revisions and deletion. Responses are
+`no-store`, the page is served with a strict CSP and `X-Frame-Options: DENY`, and cross-origin API calls are refused.
+Failed sign-ins are rate-limited (burst 10, then one per 30 s per address).
 
-## Identity and storage isolation
+## Storage
 
-The Worker is `crackdown-bug-reports`, with its own Durable Object class
-(`BugReportDesk`, SQLite) and its own rate-limit namespace. It never reuses
-another game's namespace, credentials or storage.
+Reports live in their own SQLite-backed Durable Object, `BugReportDesk`, apart from the online play data, behind their
+own rate limit. No other game's storage or credentials are used.
 
 ## Rate limits (actual values)
 
@@ -117,33 +113,23 @@ Schema changes are additive and idempotent: new columns are added with
 `ALTER TABLE` only when missing, so an older database upgrades in place and older
 reports (without receipts, title/media/runtime) keep working.
 
-## Worker configuration and manual provisioning
+## Service endpoint and deployment
 
-The Worker configuration lives in `server/crackdown-bug-reports/wrangler.toml`.
-You must perform these steps manually, once:
+The launcher sends to `https://crackdown.saulobenigno.workers.dev` (`kDefaultBugReportEndpoint` in
+`src/launcher_bug_report_client.h`). Deploying, the dashboard secret and retiring the earlier report Worker are manual
+steps in [server/crackdown/README.md](../server/crackdown/README.md#deploy-manual).
 
-1. **Rate-limit namespace.** In the Cloudflare dashboard create a rate-limiting
-   namespace for this Worker and write its id into `wrangler.toml` as
-   `namespace_id` (a string). The committed value `"0"` is a placeholder;
-   `tools/worker.ps1` refuses a real deploy while it is still `"0"`.
-2. **Admin secret.** Set the dashboard token (value never committed):
-   `npx wrangler secret put CRACKDOWN_BUG_REPORT_ADMIN_TOKEN`
-   (run inside `server/crackdown-bug-reports`).
-3. **Deploy** (only when you intend to):
-   `.\tools\worker.ps1`
-4. **Built-in endpoint.** `kDefaultBugReportEndpoint` in `src/launcher_bug_report_client.h` is configured to `https://crackdown-bug-reports.saulobenigno.workers.dev`.
-For development, `CRACKDOWN_BUG_REPORT_URL` overrides the optional `crackdown_bug_report_url` launcher setting and the built-in default.
-Local HTTP is accepted only for the loopback development server.
+For development, `CRACKDOWN_BUG_REPORT_URL` overrides the optional `crackdown_bug_report_url` launcher setting and the
+built-in default; local HTTP is accepted only for a loopback server. An override that still names a retired Worker is
+ignored.
 
-Required Cloudflare resources: a Worker with `workers_dev`, one SQLite-backed
-Durable Object class `BugReportDesk`, and one rate-limit namespace. Required
-secret name (no value here): `CRACKDOWN_BUG_REPORT_ADMIN_TOKEN`.
+A report sent to the earlier Worker stays in the local history, but the current service does not know it, so its status
+cannot be shown.
 
 ## Local tests and DryRun
 
 * Native client logic: `.\tools\test.ps1 -Lote14 -Jobs 1`
-* Worker suite (headless, no network): `node --test` inside
-  `server/crackdown-bug-reports`, or `.\tools\test.ps1 -Group worker -Jobs 1`
+* Worker suite (headless, no network): `.\tools\test.ps1 -Group worker -Jobs 1`
 * Bundle check (uploads nothing): `.\tools\worker.ps1 -DryRun`
 
 ## Platform limitations

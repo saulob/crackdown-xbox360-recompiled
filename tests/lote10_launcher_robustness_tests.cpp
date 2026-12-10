@@ -426,7 +426,7 @@ void TestTransitionAndRelaunchLoopGuard() {
   CHECK(IsFailureExit(ExitClassification::kUnhandledNativeException));
 
   // Lote 9 header artwork and page order preserved.
-  CHECK(kLauncherPageOrder.size() == 10);
+  CHECK(kLauncherPageOrder.size() == 11);
   CHECK(std::filesystem::is_regular_file(
       std::filesystem::path(CRACKDOWN_SRC_DIR) / ".." / "assets" / "launcher" / "header-art.png"));
 }

@@ -1,0 +1,14 @@
+{
+  "name": "crackdown",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Crackdown (Xbox 360) recompiled PC port: the online service (friends, sessions, invites, relay), bug reports and their private admin dashboard in one Worker",
+  "license": "GPL-2.0-only",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

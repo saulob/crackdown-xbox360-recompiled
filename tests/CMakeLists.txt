@@ -182,6 +182,25 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_headless_runtime_test(crackdown_guest_memory_shutdown_tests guest_memory_shutdown_tests.cpp)
     target_sources(crackdown_guest_memory_shutdown_tests PRIVATE ../src/setting_access.cpp ../src/audio_pcm_firewall.cpp)
     crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
+    crackdown_add_headless_runtime_test(crackdown_netwait_runtime_tests netwait_runtime_tests.cpp)
+    target_sources(crackdown_netwait_runtime_tests PRIVATE ../src/setting_access.cpp)
+
+    foreach(_guest base tu6)
+        set(_generated "${CRACKDOWN_REPO_ROOT}/generated/default")
+        if(_guest STREQUAL tu6)
+            set(_generated "${CRACKDOWN_REPO_ROOT}/generated/tu6")
+        endif()
+        if(EXISTS "${_generated}/crackdown_pch.h")
+            set(_target crackdown_session_${_guest}_runtime_tests)
+            crackdown_add_headless_runtime_test(${_target} session_lifecycle_runtime_tests.cpp)
+            target_sources(${_target} PRIVATE ../src/online_live_hooks.cpp ../src/online_net_hooks.cpp
+                ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
+                ../src/player_match_net.cpp ../src/online_log.cpp ../src/setting_access.cpp
+                ${CRACKDOWN_ONLINE_TEST_SOURCES})
+            target_link_libraries(${_target} PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
+            crackdown_use_guest(${_target} session_${_guest} "${_generated}")
+        endif()
+    endforeach()
 
     # These two use rex::kernel::APU, XMADecoder, StateOf/TitleState and rex::xam::SocketObject, which the v0.12 shared
     # libraries do not export (no REX_*_API). They only link against a SDK build that exports them.
@@ -256,6 +275,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/localization/text_formats.cpp
         ../src/localization/xur_text.cpp
         ../src/localization/xur_layout.cpp
+        ../src/localization/xur_menu.cpp
         ../src/game_files.cpp
         ../src/install_ownership.cpp
         ../src/content_fs.cpp

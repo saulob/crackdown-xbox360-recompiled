@@ -128,6 +128,15 @@ void TestClassification() {
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "SDL video driver: windows"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Windows crash reporting enabled for current log."));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Execution complete"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[ONLINE] runtime begin guest=base content=1"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XSESSION] open role=host"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XNET] peer lost slot=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[NETPLAY] transport end generation=3"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[SIGNIN] title profile state=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XFRIENDS] enumerator created friends=1"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[STARTUP] save step=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XSTORAGE] upload unsupported result=1627 overlapped=true"));
+  CHECK(!crackdown::ShouldLogInMinimalMode(info, "core", "[ONLINEX] not an online line"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Window closing, shutting down..."));
 }
 

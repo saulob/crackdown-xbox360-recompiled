@@ -86,7 +86,7 @@ void CheatMenuOverlay::TrackKeys() {
 
 void CheatMenuOverlay::ActivateSelected() {
   const cheats::Cheat cheat = cheats::kCheats[size_t(selected_)].cheat;
-  if (!cheats::Available() || !cheats::Supported(cheat)) {
+  if (!cheats::Available() || cheats::OnlineLocked() || !cheats::Supported(cheat)) {
     return;
   }
   const cheats::CheatInfo& info = cheats::InfoOf(cheat);
@@ -149,7 +149,7 @@ void CheatMenuOverlay::DrawEntry(const cheats::MenuEntry& entry, int row, float 
     }
   }
   const float y = min.y + (height - em) * 0.5f;
-  const bool available = cheats::Available() && cheats::Supported(entry.cheat);
+  const bool available = cheats::Available() && !cheats::OnlineLocked() && cheats::Supported(entry.cheat);
   const int value = cheats::Value(entry.cheat);
   const char* state = Tr(available ? cheats::ValueLabel(info.kind, value) : cheats::kMenuUnavailable);
   const bool lit = available && value != 0;

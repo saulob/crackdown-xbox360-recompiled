@@ -317,10 +317,10 @@ IDS_XUIFE_SUPPLY_POINT_INTELLICENTER_ROOFTOP_FOUND_MAP	bd80805fb86206d2	Um lugar
 IDS_XUIFE_SUPPLY_POINT_THE_KEEP_FOUND_MAP	4d9e1429c7badbf2	Sede da Garagem da Agência, onde você pode pegar veículos da Agência
 IDS_XUIFE_CONFIRMNOSIGNIN_TITLE	319650bb8c50a9d5	Tem certeza de que não quer entrar na conta?\nO progresso do jogo não será salvo.\nPlacares e conquistas não serão atualizados.
 IDS_XUIFE_CONFIRMNOSIGNIN_TITLE_DEMO	a5f7eccc66c95c86	Tem certeza de que não quer entrar na conta?\nVocê não poderá jogar partidas co-op.
-IDS_XUIFE_LIVE_SIGNIN_FAILED	6c56ef5aa247be14	Falha ao entrar no Xbox Live.\nOs recursos do Xbox Live serão desativados.
+IDS_XUIFE_LIVE_SIGNIN_FAILED	6c56ef5aa247be14	Falha ao conectar no modo online.\nOs recursos online serão desativados.
 IDS_XUIFE_SIGNIN_CHANGED	8fbd097ef41273e7	O perfil ativo foi alterado
-IDS_XUIFE_SIGNIN_CHANGED_INTO_LIVE	caff31b934edcbb9	Conectado ao Xbox Live
-IDS_XUIFE_SIGNIN_CHANGED_OUT_OF_LIVE	4363bdd20605e9e1	Desconectado do Xbox Live\nRecursos do Xbox Live desativados
+IDS_XUIFE_SIGNIN_CHANGED_INTO_LIVE	caff31b934edcbb9	Conectado ao modo online
+IDS_XUIFE_SIGNIN_CHANGED_OUT_OF_LIVE	4363bdd20605e9e1	Desconectado do modo online\nRecursos online desativados
 IDS_XUIFE_DLC_CORRUPT	0b9ffaeb3dc6577a	O conteúdo baixado é inválido ou está corrompido.\nSelecione OK para jogar Crackdown sem este conteúdo.
 IDS_XUIFE_NEW_DLC_TITLE	c4de033cd141f9ed	Conteúdo para Download
 IDS_XUIFE_NEW_DLC_MESSAGE	238904073d20de58	Novo conteúdo disponível para download
@@ -364,13 +364,13 @@ IDS_XUIFE_DENIED	da404deb110f7cc9	Negado
 IDS_XUIFE_REJECTED	aea4a04a80426ed8	Recusado
 IDS_XUIFE_UNAVAILABLE	ca184496974204a0	Indisponível
 IDS_XUIFE_JOIN_REQUEST	15ff805576ea8715	Pedido para Entrar
-IDS_XUIFE_BANNED_MESSAGE	6c56ef5aa247be14	Falha ao entrar no Xbox Live.\nOs recursos do Xbox Live serão desativados.
+IDS_XUIFE_BANNED_MESSAGE	6c56ef5aa247be14	Falha ao conectar no modo online.\nOs recursos online serão desativados.
 IDS_XUIFE_NO_SAVE	40d87538ec39cb5e	O progresso do jogo não será salvo. Deseja continuar?
 IDS_XUIFE_LOST_PLAYER	acbfa1f6eed0e878	O outro jogador encerrou o jogo.
 IDS_XUIFE_NETWORK_ERROR_SYNC_LOCKED	bb3308c2b2060f0b	O sistema do outro jogador não está respondendo. O jogo foi encerrado.
 IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_OTHER_PLAYER	dc2fea2e8d16108a	A conexão com o outro jogador foi perdida. O jogo foi encerrado.
-IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_FATAL	cf3619d00359f9d4	A conexão com o Xbox Live foi perdida. O jogo foi encerrado.
-IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_NON_FATAL	e2cd8d11ce32e909	A conexão com o Xbox Live foi perdida. Os recursos do Xbox Live serão desativados ou talvez o jogo trave ...
+IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_FATAL	cf3619d00359f9d4	A conexão online foi perdida. O jogo foi encerrado.
+IDS_XUIFE_NETWORK_ERROR_CONNECTION_TO_LIVE_NON_FATAL	e2cd8d11ce32e909	A conexão online foi perdida. Os recursos online serão desativados ou talvez o jogo trave ...
 IDS_XUIFE_UNABLE_TO_LOAD_RESOURCES	585f1560e019e1b8	Não foi possível ler os dados do jogo. Verifique o disco. O jogo foi encerrado.
 IDS_XUIFE_UNKNOWN_ERROR	1469cb5583ed2efb	Erro desconhecido. O jogo foi encerrado.
 IDS_XUIFE_NETWORK_SYNC_ERROR	df3bd85e46918b0e	Conexão com o outro jogador perdida. Jogo encerrado. (Erro de Desenvolvedor: Sync Error)
@@ -429,7 +429,7 @@ IDS_XUIFE_SCREEN_MATCHMAKING_SERVER_LOCATION_HOST	8aa841a9768bc53a	PARTIDA PERSO
 IDS_XUIFE_SCREEN_MATCHMAKING_SERVER_LOCATION_JOIN_ANY	f7d65b9384e15cf2	PARTIDA RÁPIDA
 IDS_XUIFE_SCREEN_MATCHMAKING_SERVER_LOCATION_JOIN_SPECIFIC	a00709522090c34b	=
 IDS_XUIFE_UNABLE_TO_HOST_ON_STRICT_NAT	dc82b11934ba584d	Devido à sua configuração de rede atual,\nvocê não poderá hospedar partidas multijogador.
-IDS_XUIFE_MATCHMAKING_QUIT_GAME_FIRST	7658e106da4cb317	Jogo em andamento.\nSaia do jogo atual para iniciar uma sessão do Xbox Live.
+IDS_XUIFE_MATCHMAKING_QUIT_GAME_FIRST	7658e106da4cb317	Jogo em andamento.\nSaia do jogo atual para iniciar uma sessão online.
 IDS_XUIFE_MATCHMAKING_INVITE_EXPLAINATION	35ec4cc073cab8a9	Defina as opções do jogo multijogador
 IDS_XUIFE_MATCHMAKING_INVITE_CANCEL	5ce6a8b1039aabf2	Pressione START para cancelar o jogo multijogador
 IDS_XUIFE_NEEDED_SKILLS_AGILITY	49796694dc677011	Agilidade
@@ -845,7 +845,7 @@ IDS_DOSSIER_RZEZNIK_APPEARANCE_DEAD	ea09e02bc9653011	A eliminação de Vitaliy R
 IDS_DOSSIER_RZEZNIK_LOCATION_UNKNOWN	1c6579fd1cd7076a	A localização exata deste alvo é desconhecida.
 IDS_DOSSIER_RZEZNIK_LOCATION_ALIVE	3c5ce8c99501253e	O Complexo de Segurança é ligado a duas das ilhas da Shai-Gen por pontes rodoviárias. Elas levam à via de acesso interna, que por sua vez se liga à área de veículos da Força de Segurança. Em caso de emergência, esses locais são bloqueados por grandes portões de segurança no lado das ilhas das pontes.\n\nDois acessos vindos da via expressa contornam o norte do complexo. Ambos são vigiados por pequenas unidades, mas um grande esquadrão de apoio fica de prontidão em caso de alerta.\n\nAgentes habilidosos podem entrar no Complexo de Segurança ao nível do mar nadando até um dos vários pontos de acesso viáveis.\n\nVeículos são vantajosos para chegar ao complexo, mas não necessariamente dentro dele.\n\nHá um centro de detenção nos níveis inferiores do complexo. Prisioneiros libertados devem manter boa parte da força de defesa ocupada.\n\nO complexo é fortemente vigiado. Os guardas tentam bloquear os pontos de acesso por toda a área do alvo e reforçam seus números rapidamente. Agentes hesitantes podem facilmente acabar encurralados.\n\nAgentes muito atléticos devem encontrar várias maneiras de chegar à área interna com o uso criterioso de saltos e escaladas.
 IDS_DOSSIER_RZEZNIK_LOCATION_DEAD	92c9ff689666f973	Este local está seguro.\n\nPacificadores da Agência agora patrulham a área para manter a ordem.
-IDS_HELP_OPTIONS_LIVE	946d8e3f885527df	Escolha as preferências de sessão do Xbox Live
+IDS_HELP_OPTIONS_LIVE	946d8e3f885527df	Escolha as preferências de sessão online
 IDS_HELP_OPTIONS_CONTROLLER	facb36f46e37fd3b	Altere a configuração do seu controle
 IDS_HELP_OPTIONS_DISPLAY	34f6758d89834321	Ajuste a aparência do HUD e o brilho da tela
 IDS_HELP_OPTIONS_AUDIO	2494f26b3d5383d2	Ajuste o volume da música e das vozes, toque músicas

@@ -35,6 +35,7 @@ constexpr PageIconAsset kAssets[] = {
     {LauncherPage::kGameplay, "gameplay.svg", 0.92f},
     {LauncherPage::kCheats, "cheats.svg", 0.92f},
     {LauncherPage::kControls, "controls.svg", 0.94f},
+    {LauncherPage::kOnline, "online.svg", 0.88f},
     {LauncherPage::kAchievements, "achievements.svg", 0.86f},
     {LauncherPage::kBugReport, "bug-report.svg", 0.90f},
     {LauncherPage::kAbout, "about.svg", 0.88f},

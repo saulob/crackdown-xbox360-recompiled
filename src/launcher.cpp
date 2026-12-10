@@ -37,6 +37,7 @@
 #include "aspect_ratio.h"
 #include "binding_editor.h"
 #include "build_diagnostics.h"
+#include "cheat_online_lock.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
 #include "decoded_image_probe.h"
@@ -79,6 +80,9 @@
 #include "session_log.h"
 #include "log_filter.h"
 #include "mouse_look.h"
+#include "online_content.h"
+#include "online_page.h"
+#include "online_runtime.h"
 #include "platform.h"
 #include "window_size.h"
 #include "presentation_setting.h"
@@ -394,6 +398,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
         FindGuestImage(content::GuestBuild::kTitleUpdate6) != nullptr, paths_.save_error,
         settings_.GetBool(kGettingBusySetting, true),
         [this](const std::string& text, double seconds) { launcher_->SetStatus(text, seconds); });
+    online_page_.SetOwnerWindow(WindowHandle());
+    online_page_.SetSaveNow(
+        [this](std::string_view key, const std::string& value) { return settings_.SaveNow(key, value); });
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     updater_->StartCheck();
@@ -490,6 +497,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
 
     PollInstall();
     content_->Poll();
+    PollOnline();
     PollUpdate();
     PollHardwareDiscovery();
 
@@ -576,6 +584,35 @@ class LauncherDialog final : public rex::ui::DialogBase {
           REXLOG_INFO("{}", FormatLauncherLoopSample(GraphicsBackendName(), *sample));
         }
       }
+    }
+  }
+
+  void RefreshOnlineCompatibility() {
+    if (content_->Revision() == online_content_revision_) {
+      return;
+    }
+    online_content_revision_ = content_->Revision();
+    const content::GuestBuild build = content::SelectGuestBuild(content_->State());
+    RefreshOnlineContent(OnlineGuest(build), OnlineContentMask(ListInstalledDlc(paths_.user_dir), build,
+                                                               settings_.GetBool(kGettingBusySetting, true)));
+  }
+
+  // The chosen Online Play value, including a change not saved yet.
+  bool OnlinePlayOn() const { return settings_.GetBool(kOnlineEnabledSetting, kDefaultOnlineEnabled); }
+
+  // While Online Play is on every saved cheat is Off. Nothing turns them on again when it goes Off.
+  void KeepCheatsOffOnline() {
+    if (OnlinePlayOn()) {
+      cheats::TurnOffSavedCheats(settings_);
+    }
+  }
+
+  void PollOnline() {
+    KeepCheatsOffOnline();
+    RefreshOnlineCompatibility();
+    const std::vector<std::string> notices = online_page_.Tick(settings_);
+    if (!notices.empty()) {
+      launcher_->SetStatus(TrMessage(notices.back()), 5.0);
     }
   }
 
@@ -941,6 +978,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       c.pages.push_back(PageFor(page));
     }
     c.can_play = [this] {
+      const bool pressed = play_attempt_.PressedThisCall(ImGui::GetFrameCount());
       if (install_.running() || content_->Busy()) {
         return trg::PlayCheck{false, "Wait for the install to finish.", 0};
       }
@@ -952,10 +990,16 @@ class LauncherDialog final : public rex::ui::DialogBase {
                               "Free-For-All Pack needs Title Update 6. Install Title Update 6 or remove the pack.",
                               PageIndex(LauncherPage::kDlc)};
       }
-      if (game_files_ == GameFiles::kReady) {
-        return trg::PlayCheck{};
+      if (game_files_ != GameFiles::kReady) {
+        return trg::PlayCheck{false, "The game files are not ready: see the Play page.", 0};
       }
-      return trg::PlayCheck{false, "The game files are not ready: see the Play page.", 0};
+      if (online_page_.PlayNeedsTest(settings_)) {
+        if (pressed) {
+          online_page_.RequestConnectionTestAttention();
+        }
+        return trg::PlayCheck{false, kConnectionTestRequired, PageIndex(LauncherPage::kOnline)};
+      }
+      return trg::PlayCheck{};
     };
     c.on_file_drop = [this](const std::string& path) { FileDropped(PathFromUtf8(path)); };
     return c;
@@ -987,6 +1031,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
       case LauncherPage::kControls:
         return MakePage(page, "Controls", "Controller, keyboard and mouse.",
                         [this](trg::Ui& ui) { PageControls(ui); });
+      case LauncherPage::kOnline:
+        return MakePage(page, "Online", "Friends, the Lobby and online play.",
+                        [this](trg::Ui& ui) { online_page_.Draw(ui); }, [this] { return online_page_.NeedsAttention(); });
       case LauncherPage::kAchievements:
         return MakePage(page, "Achievements", "Your achievements on this PC.",
                         [this](trg::Ui& ui) { PageAchievements(ui); });
@@ -1044,6 +1091,11 @@ class LauncherDialog final : public rex::ui::DialogBase {
       switch (game_files_) {
         case GameFiles::kReady:
           ui.StatusCard(trg::Status::kReady, "Ready to play", dir.c_str());
+          if (online_page_.PlayNeedsTest(settings_)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
+            ImGui::TextWrapped("%s", Tr(kConnectionTestRequired));
+            ImGui::PopStyleColor();
+          }
           break;
         case GameFiles::kUnsupported:
           ui.StatusCard(trg::Status::kAttention, "Different version of the game",
@@ -1550,6 +1602,10 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   void PageCheats(trg::Ui& ui) {
+    if (OnlinePlayOn()) {
+      ui.Paragraph(cheats::kOnlineLockoutText);
+      return;
+    }
     ui.Paragraph("Cheats start with these values. F10 in the game changes them for that session only.");
     ui.Heading("PLAYER");
     ui.Toggle("Infinite Health", "Your character takes no damage.", "cheat_infinite_health", false, "Off", "On");
@@ -2712,6 +2768,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
   };
   std::shared_ptr<BugLogScan> bug_log_scan_;
   std::unique_ptr<ContentPage> content_;
+  uint32_t online_content_revision_ = 0;
+  OnlinePage online_page_;
+  PlayAttemptDetector play_attempt_;
   std::unique_ptr<trg::Launcher> launcher_;
   ImGuiGamepad gamepad_;
   BindingEditor binding_editor_;
