@@ -66,4 +66,11 @@ inline std::optional<uint32_t> ResolvePipelineWorkerSetting(std::string_view cur
   return RecommendedPipelineWorkerCount(logical_cpus, total_ram_mib, low_memory_device);
 }
 
+// gpu.xenos.async_shader_wait_ms for a frame rate (0 is unlimited): half a frame, 4 to 16 ms, so a pipeline that
+// finishes within the frame is drawn instead of leaving a hole, without holding back a fast frame for long. Marvel:
+// Ultimate Alliance's ShaderWaitMsFor.
+inline constexpr int32_t ShaderWaitMsFor(int frame_rate) {
+  return frame_rate <= 0 ? 4 : std::clamp(500 / frame_rate, 4, 16);
+}
+
 }  // namespace crackdown

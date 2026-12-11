@@ -5,8 +5,8 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 92 patches are common, 35 are Windows only and
-21 are Linux only, so 127 apply on Windows and 113 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 93 patches are common, 36 are Windows only and
+21 are Linux only, so 129 apply on Windows and 114 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
 
@@ -155,6 +155,8 @@ and the GPU plugin.
 | 0172 | all | content, device and file request diagnostics: `XamContentCreate`, `XamContentClose`, `XamContentDelete` and `XamShowDeviceSelectorUI` log their outcome; `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` log a request that fails (not a success, a pending request or the end of the file), once per request, status and path through the same `RepeatedFailureFilter`, so a repeating failure cannot hide a different one |
 | 0185 | all | `FileSystem::OpenFrom` checks that a file is still on disk against the parent that holds its node, not the folder of the requested path; a link to a file of another mount no longer loses the target's backings and opens like it stats |
 | 0186 | all | a command processor stopped by `Shutdown` is not an error: a `WAIT_REG_MEM` the shutdown abandons logs once what it polled, marks the packet cancelled (`packet_cancelled_`), the primary ring, indirect buffer and single packet loops classify the outcome with `ClassifyPacketOutcome` and log a cancellation as information without the assert, and no further packet runs after it; a failure without a cancelled wait keeps the error and the assert |
+| 0187 | all | `gpu.xenos.async_shader_wait_ms` (default 0; Crackdown sets 4-16 ms from the frame rate): a frame waits up to that total for pipelines still being created before it skips their draws, on a condition variable the Vulkan creation threads signal; `gpu.xenos.performance_summary` (default off) logs every 10 seconds frame times (average, p99, longest), draws, resolves and submissions per frame, the command processor's blocked time on the GPU, the submission thread, guest register waits and idle, pipeline waits, device local memory and budget, the limiting side, and the most used render targets and resolves |
+| 0188 | windows | D3D12 side of 0187 (wait budget in `IssueDraw`, `creation_done` signal, fence/submission waits, `QueryVideoMemoryInfo`); the stored pipeline loader's creation and translation threads follow `pipeline_creation_threads` instead of one per logical processor less one |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

@@ -199,6 +199,7 @@ $pureGroupMap = @{
     lote4_retention_tests            = @('pure', 'diagnostics', 'lote4')
     lote5_cpu_runtime_tests          = @('pure', 'cpu', 'patches', 'lote5', 'lote6', 'lote7')
     lote6_gpu_performance_tests      = @('pure', 'graphics', 'gpu', 'patches', 'lote6', 'lote7')
+    gpu_performance_summary_tests    = @('pure', 'graphics', 'gpu', 'patches', 'lote6')
     lote7_display_rendering_timing_tests = @('pure', 'graphics', 'gpu', 'display', 'timing', 'patches', 'lote7')
     lote8_input_controller_qol_tests = @('pure', 'input', 'patches', 'lote8', 'lote10')
     lote9_launcher_parity_tests      = @('pure', 'launcher', 'lote9', 'lote10', 'lote14')
@@ -243,6 +244,7 @@ $conditionalHeaders = @{
     expected_miss_tests         = 'include\rex\filesystem\expected_miss.h'
     lote2_gpu_hardening_tests   = 'src\gpu\xenos\device_loss.h'
     lote6_gpu_performance_tests = 'include\rex\bit.h'
+    gpu_performance_summary_tests = 'src\gpu\xenos\performance_summary.h'
     render_target_host_sampling_tests = 'src\gpu\xenos\render_target_sampling.h'
     wheel_pulse_tests           = 'src\hid\wheel_pulse.h'
 }

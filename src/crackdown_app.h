@@ -42,6 +42,7 @@
 #include "diagnostics.h"
 #include "frame_counter.h"
 #include "frame_rate.h"
+#include "frame_timing.h"
 #include "free_aim.h"
 #include "game_files.h"
 #include "glyph_overlay.h"
@@ -228,6 +229,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     derived_settings_ = rex::Bind([this](const auto&...) { ApplyDerivedSettings(); }, crackdown::Settings().aspect_ratio,
                                   crackdown::Settings().graphics_adapter, crackdown::Settings().resolution_scale,
                                   crackdown::Settings().language, crackdown::Settings().msaa_mode);
+    // The launcher picks the frame rate after the runtime is up, and the backend reads the wait every frame.
+    shader_wait_ = crackdown::Settings().frame_rate.Bind([](const rex::i32&) { ApplyShaderWait(); });
 
     crackdown::ApplyDetailedLogging();
     AttachLog(user_root);
@@ -413,6 +416,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     crackdown::FinalizeSessionLog();
     crackdown::ShutdownCrashReports();
     derived_settings_ = {};
+    shader_wait_ = {};
     if (settings_registered_) {
       REX_SETTINGS().Unregister(crackdown::Settings());
       settings_registered_ = false;
@@ -529,6 +533,21 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
                     total_ram_mib);
       }
     }
+    ApplyShaderWait();
+    ApplyPerformanceSummary();
+  }
+
+  // Title layer: a settings-file or command-line value still wins.
+  static void ApplyPerformanceSummary() {
+    (void)crackdown::SetSettingText("gpu.xenos.performance_summary", "true", rex::SettingLayer::kTitle);
+  }
+
+  // The title layer, so a value in the settings file or on the command line still wins.
+  static void ApplyShaderWait() {
+    (void)crackdown::SetSettingText(
+        "gpu.xenos.async_shader_wait_ms",
+        std::to_string(crackdown::ShaderWaitMsFor(crackdown::NormalizeFrameRate(crackdown::Settings().frame_rate.Get()))),
+        rex::SettingLayer::kTitle);
   }
 
   void AttachLog(const std::filesystem::path& user_root) {
@@ -887,6 +906,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   crackdown::StartupSelection startup_;
   rex::CLIArgList args_;
   rex::ScopeGuard derived_settings_;
+  rex::ScopeGuard shader_wait_;
   rex::ScopeGuard listener_guard_;
   rex::ScopeGuard launcher_guard_;
   rex::ScopeGuard achievements_guard_;

@@ -61,6 +61,48 @@ void TestConcurrencyLimitsAndResolution() {
         "explicit user override 12 is preserved");
 }
 
+void TestShaderWaitFollowsFrameRate() {
+  Check(crackdown::ShaderWaitMsFor(30) == 16, "30 FPS waits up to 16 ms a frame");
+  Check(crackdown::ShaderWaitMsFor(60) == 8, "60 FPS waits up to 8 ms a frame");
+  Check(crackdown::ShaderWaitMsFor(90) == 5, "90 FPS waits up to 5 ms a frame");
+  for (int rate : {120, 144, 165, 240}) {
+    Check(crackdown::ShaderWaitMsFor(rate) == 4, "high frame rates keep the 4 ms floor");
+  }
+  Check(crackdown::ShaderWaitMsFor(0) == 4, "unlimited waits 4 ms");
+  Check(crackdown::ShaderWaitMsFor(-1) == 4, "an invalid rate is not a division by zero or a negative wait");
+
+  const std::string app = ReadAllText(std::filesystem::path(CRACKDOWN_REPO_ROOT) / "src" / "crackdown_app.h");
+  const auto apply = app.find("static void ApplyShaderWait()");
+  Check(apply != std::string::npos, "CrackdownApp applies the shader wait");
+  const std::string body = apply == std::string::npos ? std::string() : app.substr(apply, 400);
+  Check(body.find("\"gpu.xenos.async_shader_wait_ms\"") != std::string::npos &&
+            body.find("NormalizeFrameRate(crackdown::Settings().frame_rate.Get())") != std::string::npos,
+        "the wait comes from the chosen frame rate");
+  Check(body.find("rex::SettingLayer::kTitle") != std::string::npos,
+        "the wait is a title default the settings file and command line can override");
+  Check(app.find("frame_rate.Bind([](const rex::i32&) { ApplyShaderWait(); })") != std::string::npos,
+        "a frame rate chosen in the launcher after start-up updates the wait");
+  const auto worker_limit = app.find("void ApplyPipelineWorkerLimit()");
+  Check(worker_limit != std::string::npos && app.find("ApplyShaderWait();", worker_limit) < apply,
+        "the wait is applied again once the backend has registered its settings");
+}
+
+void TestPerformanceSummaryIsAutomatic() {
+  const std::string app = ReadAllText(std::filesystem::path(CRACKDOWN_REPO_ROOT) / "src" / "crackdown_app.h");
+  const auto apply = app.find("static void ApplyPerformanceSummary()");
+  Check(apply != std::string::npos, "CrackdownApp enables the performance summary itself");
+  const std::string body = apply == std::string::npos ? std::string() : app.substr(apply, 300);
+  Check(body.find("\"gpu.xenos.performance_summary\", \"true\"") != std::string::npos &&
+            body.find("rex::SettingLayer::kTitle") != std::string::npos,
+        "the summary is a title default needing no settings.toml, environment or command line");
+  const auto worker_limit = app.find("void ApplyPipelineWorkerLimit()");
+  Check(worker_limit != std::string::npos && app.find("ApplyPerformanceSummary();", worker_limit) < apply,
+        "it is applied once the backend has registered its settings");
+  Check(ReadAllText(std::filesystem::path(CRACKDOWN_REPO_ROOT) / "src" / "settings.h").find("performance_summary") ==
+            std::string::npos,
+        "it is not a launcher or persisted setting");
+}
+
 void TestProductionIntegrationAndSdkCache() {
   const auto repo = std::filesystem::path(CRACKDOWN_REPO_ROOT);
 
@@ -105,6 +147,8 @@ void TestProductionIntegrationAndSdkCache() {
 
 int main() {
   TestConcurrencyLimitsAndResolution();
+  TestShaderWaitFollowsFrameRate();
+  TestPerformanceSummaryIsAutomatic();
   TestProductionIntegrationAndSdkCache();
   if (g_failures > 0) {
     std::printf("lote16_shader_cache_tests: FAILED (%d checks, %d failed)\n", g_checks, g_failures);

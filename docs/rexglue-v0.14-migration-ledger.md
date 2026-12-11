@@ -8,7 +8,8 @@
   `C4F7B96A4BCAC0694C6DCCE1C7023AD9252B609C93E438F0C637D8353BBD0D48`; both match the digests GitHub publishes for the
   release. Every runtime file hash in `baseline.env` comes from these two archives.
 - **Original inventory**: `146` patches (`125` Windows, `111` Linux)
-- **Final inventory**: `148` patches (`127` Windows, `113` Linux), 0186 included (see Patches added during the migration)
+- **Final inventory**: `150` patches (`129` Windows, `114` Linux), 0186 to 0188 included (see Patches added during and
+  after the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.14`. `patches/rexglue-sdk-v0.13`, `patches/rexglue-sdk-v0.12`
   and `patches/rexglue-sdk` (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
 
@@ -200,6 +201,13 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0184-stfs-create-device-keeps-project-cache-mount.patch` | shared | dd8edce implements `StfsCreateDevice`: it mounts a memory device at the device name and refuses the call with `OBJECT_NAME_COLLISION` when the name is already mounted. Crackdown mounts `\Device\cache0` on a host folder (`user_data\4D5307DC\cache`, `src/cache_device.cpp`) before the title runs, so the title's cache device would fail. A host folder mount at the device name now serves as the device, and the format that a zero descriptor asks for keeps its files. Memory devices behave as upstream. A unit test covers it; no class layout or interface version changes |
 | `0185-filesystem-open-checks-the-nodes-own-parent.patch` | shared | `FileSystem::OpenFrom` asked the folder of the requested path whether the resolved node had vanished. For a link to a file of another mount that folder belongs to another provider, so `HasChildVanished` read the node's backing path through the wrong layers, dropped the backings of a node the other mount still serves and answered not found while `Stat` succeeded (and indexed a layer the folder's provider may not have). The node's own parent makes the check. Found when `crackdown_localization_runtime_tests` linked for the first time on v0.14: the Brazilian Portuguese and Free-For-All links read English. |
 | `0186-command-processor-wait-cancellation.patch` | shared | `CommandProcessor::Shutdown` clears `worker_running_` and a `WAIT_REG_MEM` still waiting for the guest returns false so the worker can end; the primary ring, indirect buffer and packet loops reported that as a failed packet and asserted. The abandoned wait now marks the packet cancelled and logs what it polled, the loops classify the outcome and log a cancellation as information without the assert, and no later packet runs; a failure keeps the error and the assert. One worker-thread flag is added to the class; no packet result or interface version changes |
+
+## Patches added after the migration
+
+| Patch | Platform | Purpose |
+| :--- | :--- | :--- |
+| `0187-gpu-pipeline-wait-and-performance-summary.patch` | shared | Lote 20. `gpu.xenos.async_shader_wait_ms` (default 0, the upstream behaviour) gives each frame a total budget to wait for pipelines still being created before it skips the draws that need them; the Vulkan creation threads signal a condition variable the wait uses. `gpu.xenos.performance_summary` (default off) logs, every 10 seconds, frame times, blocked time per side, draws, resolves, submissions, pipeline waits, device local memory and the most used render targets and resolves. Adds `pipeline_creation.h` and `performance_summary.h` and members and one virtual to the base `CommandProcessor`, which each backend module links statically; no public header or interface version changes. Adapted from Marvel: Ultimate Alliance 0048, 0130 and 0170 |
+| `0188-d3d12-pipeline-wait-loader-threads-and-video-memory.windows.patch` | windows | Lote 20. D3D12 side of 0187: `IssueDraw` uses the wait budget, and the creation threads signal when a pipeline is done. The stored pipeline loader no longer starts one creation and one translation thread per logical processor less one: both follow `pipeline_creation_threads`, which the title caps by the host's memory, as the Vulkan loader already did. The summary's fence and submission thread waits, submission count and `IDXGIAdapter3::QueryVideoMemoryInfo` local usage and budget |
 
 ## API and ABI
 

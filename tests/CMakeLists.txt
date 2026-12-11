@@ -41,6 +41,12 @@ if(EXISTS "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" AND EXISTS "${CRACKDOWN_SDK_
         set(CRACKDOWN_SDK_SRC_READY ON)
     endif()
 endif()
+if(CRACKDOWN_SDK_SRC_READY)
+    # Fragments register SDK-header tests by file presence; listing these folders reconfigures when a header appears.
+    foreach(_crackdown_sdk_dir include/rex include/rex/kernel include/rex/filesystem src/gpu/xenos src/hid)
+        file(GLOB _crackdown_sdk_listing CONFIGURE_DEPENDS "${CRACKDOWN_SDK_SRC_DIR}/${_crackdown_sdk_dir}/*.h")
+    endforeach()
+endif()
 if(NOT CRACKDOWN_SDK_SRC_READY)
     message(STATUS "Tests that read the private SDK sources are skipped: ${CRACKDOWN_SDK_SRC_DIR} is not the ReXGlue ${CRACKDOWN_SDK_VERSION} source the build prepares")
 endif()

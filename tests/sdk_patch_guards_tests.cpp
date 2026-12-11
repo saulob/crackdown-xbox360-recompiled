@@ -741,9 +741,35 @@ void TestRoutineFileAndShutdownLogging() {
   CHECK(shutdown.find("src/gpu/xenos/packet_cancellation.h") != std::string::npos);
 }
 
+// 0187, 0188: a frame waits within its budget for a pipeline still being created; off by default in the SDK. The
+// D3D12 stored pipeline loader keeps to the title's worker cap.
+void TestPipelineWaitAndPerformanceSummary() {
+  const std::string shared = ReadPatch("0187-");
+  CHECK(ChangedLinesContain(shared, "+      i32, async_shader_wait_ms, 0,"));
+  CHECK(ChangedLinesContain(shared, "+  REX_SETTING(bool, performance_summary, false,"));
+  CHECK(ChangedLinesContain(shared, "+    if (!pipeline_wait_.Wait("));
+  CHECK(ChangedLinesContain(shared, "+      frame_used_async_placeholder_pipeline_ = true;"));
+  CHECK(ChangedLinesContain(shared, "+    pipeline_wait_.BeginFrame(GetXenosSettings().async_shader_wait_ms.Get());"));
+  CHECK(ChangedLinesContain(shared, "+    creation_done_cond_.notify_all();"));
+  CHECK(ChangedLinesContain(shared, "+  NotePerformanceFrame();"));
+  CHECK(shared.find("src/gpu/xenos/pipeline_creation.h") != std::string::npos);
+  CHECK(shared.find("src/gpu/xenos/performance_summary.h") != std::string::npos);
+  CHECK(shared.find("d3d12/") == std::string::npos);
+
+  const std::string d3d12 = ReadPatch("0188-");
+  CHECK(ChangedLinesContain(d3d12, "+      !pipeline_wait_.Wait([this, pipeline_handle](PipelineWaitBudget::Clock::time_point deadline) {"));
+  CHECK(ChangedLinesContain(d3d12, "+    creation_done_cond_.notify_all();"));
+  CHECK(ChangedLinesContain(d3d12, "+      StorageLoaderThreads(logical_processor_count,"));
+  CHECK(ChangedLinesContain(d3d12, "-            logical_processor_count - static_cast<size_t>(1));"));
+  CHECK(ChangedLinesContain(d3d12, "+            storage_loader_threads);"));
+  CHECK(ChangedLinesContain(d3d12, "+  if (video_memory_adapter_ && SUCCEEDED(video_memory_adapter_->QueryVideoMemoryInfo("));
+  CHECK(d3d12.find("vulkan/") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestPipelineWaitAndPerformanceSummary();
   TestRoutineFileAndShutdownLogging();
   TestOpenChecksTheNodesOwnParent();
   TestWsaWaitAllIsNotTheKernelWaitType();
