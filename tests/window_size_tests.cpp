@@ -14,7 +14,8 @@ using namespace crackdown;
 
 namespace {
 
-const std::string kMarker = "crackdown_window_size_units = \"physical\"";
+const std::string kMarker = "crackdown.window_size_units = \"physical\"";
+const std::string kLegacyMarker = "crackdown_window_size_units = \"physical\"";
 
 // A 1920x1080 display at 100%: a 1920x1040 work area, and the frame Windows puts around a decorated window at 96 DPI.
 constexpr DpiWindowSize kFullHdWork{1920, 1040};
@@ -78,6 +79,8 @@ void TestUnitsMigration() {
         "window_width = 1920\r\nx = 1\r\n" + kMarker + "\r\n");
   CHECK(MigrateWindowSizeUnits("window_height = 720", 1.5) == "window_height = 1080\n" + kMarker + "\n");
   CHECK(MigrateWindowSizeUnits("", 1.5) == kMarker + "\n");
+  const std::string legacy_marked = "window_width = 1280\n" + kLegacyMarker + "\n";
+  CHECK(MigrateWindowSizeUnits(legacy_marked, 2.0) == legacy_marked);
   CHECK(MigrateWindowSizeUnits("window_width = 1280\n[ui]\nmonitor = 2\n", 1.5) ==
         "window_width = 1920\n" + kMarker + "\n[ui]\nmonitor = 2\n");
 }

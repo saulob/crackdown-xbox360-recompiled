@@ -27,6 +27,8 @@ struct SettingsFileResult {
 // without losing its valid settings: the original is always kept before anything is rewritten.
 SettingsFileResult CheckPlayerSettings(const std::filesystem::path& file);
 
+bool IsValidToml(std::string_view text);
+
 // A text setting as a TOML basic string.
 std::string TomlString(std::string_view value);
 

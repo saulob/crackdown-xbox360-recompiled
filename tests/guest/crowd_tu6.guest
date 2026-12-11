@@ -1,0 +1,27 @@
+# Title Update 6 guest: kind role symbol
+run crowd_update sub_8236D428
+run crowd_steer sub_8236C8C8
+run crowd_neighbors sub_8236CCB8
+run crowd_avoid sub_8236DCF0
+run crowd_push sub_823767E0
+run crowd_apply sub_82376A90
+run crowd_alloc sub_82366780
+run crowd_integrate sub_82366340
+run crowd_clip_reset sub_823753B8
+run crowd_ground sub_82378620
+run crowd_touched sub_82378AD0
+run crowd_collide sub_8237A128
+run crowd_threat sub_8236DB90
+host crowd_path_check sub_8236D088
+host crowd_zone sub_8236AE50
+host crowd_ground_ray sub_824E8D40
+host crowd_ray_begin sub_82A11738
+host crowd_ray_cast sub_82A0AD98
+host crowd_ray_end_a sub_82A0AEC0
+host crowd_ray_end_b sub_82A10FF0
+host crowd_event sub_82375BC0
+host crowd_arrival_a sub_823663C8
+host crowd_arrival_b sub_82365FB0
+host crowd_critical_enter __imp__RtlEnterCriticalSection
+host crowd_critical_leave __imp__RtlLeaveCriticalSection
+value kTitleUpdate6 1

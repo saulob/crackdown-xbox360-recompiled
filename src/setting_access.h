@@ -7,19 +7,9 @@
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
 
+#include "setting_names.h"
+
 namespace crackdown {
-
-// The player's files and the launcher address settings by the names v0.10 used. The table maps each name the port
-// still reads, writes or stores to the current setting; an empty target marks a setting that no longer exists.
-struct SettingAlias {
-  std::string_view legacy;
-  std::string_view name;
-};
-
-std::span<const SettingAlias> SettingAliases();
-
-// Returns the current name for a stored name, or the text unchanged when it is not a stored name.
-std::string_view CanonicalSettingName(std::string_view key);
 
 // Registers every alias with the registry so config files, the command line and SetText accept the stored names.
 void RegisterSettingAliases(rex::SettingsRegistry& registry);

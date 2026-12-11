@@ -8,11 +8,6 @@
 
 namespace crackdown {
 
-namespace {
-
-constexpr uintmax_t kMaxSettingsBytes = 1024 * 1024;
-constexpr int kMaxBackups = 9;
-
 bool IsValidToml(std::string_view text) {
   try {
     (void)toml::parse(text);
@@ -21,6 +16,11 @@ bool IsValidToml(std::string_view text) {
     return false;
   }
 }
+
+namespace {
+
+constexpr uintmax_t kMaxSettingsBytes = 1024 * 1024;
+constexpr int kMaxBackups = 9;
 
 std::vector<std::string_view> SplitLines(std::string_view text) {
   std::vector<std::string_view> lines;

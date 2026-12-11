@@ -145,6 +145,9 @@ $pureGroupMap = @{
     audio_wave_timeout_tests         = @('pure', 'audio', 'lote3')
     button_glyph_plan_tests          = @('pure', 'graphics', 'input', 'lote8')
     character_step_fixes_tests       = @('pure', 'guest', 'timing', 'lote7')
+    crowd_move_step_tests            = @('pure', 'guest', 'timing', 'lote7')
+    crowd_guest_base_tests           = @('pure', 'guest', 'timing', 'lote7')
+    crowd_guest_tu6_tests            = @('pure', 'guest', 'timing', 'lote7')
     cheat_menu_tests                 = @('pure', 'input', 'cheats', 'online', 'lote1', 'lote8')
     compensated_step_clock_tests     = @('pure', 'guest', 'cpu', 'timing', 'lote5', 'lote7')
     sha1_tests                       = @('pure', 'content')
@@ -217,6 +220,8 @@ $pureGroupMap = @{
     sdk_patch_guards_tests           = @('pure', 'patches', 'cheats', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15')
     settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
     retired_settings_tests           = @('pure', 'launcher', 'lote9', 'lote10')
+    stored_settings_tests            = @('pure', 'launcher', 'lote9', 'lote10')
+    packet_cancellation_tests        = @('pure', 'patches', 'lote2')
     native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
     splash_backdrop_tests            = @('pure', 'graphics', 'display', 'guest')
     ui_fit_tests                     = @('pure', 'graphics', 'gpu', 'display', 'guest', 'lote6', 'lote7')
@@ -333,9 +338,13 @@ function Build-TestCatalog {
         -Script 'tests\sdk_workspace_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote17_5') -Key 'sdk_workspace_tests' -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 17.5 ReXGlue v0.12.0 migration ledger and baseline readiness tests' `
         -Script 'tests\lote17_5_migration_ledger_tests.ps1' -Kind 'script' -Groups @('patches', 'lote17_5') -Key 'lote17_5_migration_ledger_tests' -Quiet -Nominal 2))
-    $catalog.Add((Test-Step 'ReXGlue v0.12.0 candidate replay and source checks (Windows + Linux)' -Kind 'script' `
+    $catalog.Add((Test-Step 'active ReXGlue patch stack replay on its pinned commit and final tree checks (Windows + Linux)' -Kind 'script' `
+        -Groups @('patches', 'lote17_5') -Key 'rexglue-active-candidate' -Capture -Block {
+            Test-RexglueCandidate $script:RepoRoot (Get-RexglueStackName $script:RepoRoot) $script:SdkSourceDir
+        } -Nominal 15))
+    $catalog.Add((Test-Step 'historical ReXGlue v0.12.0 stack replay in its own pinned workspace (Windows + Linux)' -Kind 'script' `
         -Groups @('lote17_5') -Key 'rexglue-v012-candidate' -Capture -Block {
-            Test-RexglueV012Candidate $script:RepoRoot $script:SdkSourceDir
+            Test-RexglueCandidate $script:RepoRoot 'rexglue-sdk-v0.12' (Get-RexglueStackWorkspace $script:RepoRoot 'rexglue-sdk-v0.12')
         } -Nominal 15))
     $catalog.Add((Test-Step 'crackdown Worker tests and tools\worker.ps1 dry run against a stand-in Wrangler (server\crackdown, node --test)' `
         -Script 'tests\worker_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14', 'online') -Key 'worker_tests' -Quiet -Nominal 90))
@@ -348,8 +357,15 @@ function Build-TestCatalog {
                     (Join-Path $script:PureBuildDir 'online_integration_tests.exe'))
             }
         }))
-    $catalog.Add((Test-Step 'online test instances: tools\online-instance.ps1 -PrepareOnly in a temporary folder (starts nothing)' `
-        -Script 'tests\online_instance_script_tests.ps1' -Kind 'script' -Groups @('online') -Key 'online_instance_script_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'online test instances: tools\online-instance.ps1 -PrepareOnly in a temporary folder, settings read by the game and launcher code (starts nothing)' `
+        -Target 'stored_settings_tests' -Kind 'pure' -Groups @('online', 'launcher') -Key 'online_instance_script_tests' -Quiet -Nominal 8 -Command {
+            [pscustomobject]@{
+                Skip = ''; File = (Get-Process -Id $PID).Path
+                Arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+                    (Join-Path $script:RepoRoot 'tests\online_instance_script_tests.ps1'),
+                    '-SettingsReader', (Join-Path $script:PureBuildDir 'stored_settings_tests.exe'))
+            }
+        }))
 
     $catalog.Add((Test-Step 'physical heap stress tests (headless runtime)' -Exe 'crackdown_physical_heap_stress' `
         -Target 'crackdown_physical_heap_stress' -Kind 'runtime' -Groups @('runtime', 'lote1') -Quiet -Nominal 10))

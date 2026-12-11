@@ -72,11 +72,13 @@ function aliases. Regenerating either guest needs no change here; CMake rewrites
 
 - `config/tu6/address-map.csv` is the evidence record. Columns: `kind, name, tu0, tu6, tu0_word, tu6_word, tu0_size,
   tu6_size, evidence`. Kinds are `fn`, `call`, `site`, `return`, `data`, and `layout`.
-- `tools/verify-address-map.py` checks both images against their pinned SHA-256 values. It checks function skeleton
-  similarity and the instruction words at site and return rows.
+- `tools/verify-address-map.py` checks both images against their pinned SHA-256 values. The base image has two pins:
+  the static decode of `Default.xex` and the `crackdown_dump_image` snapshot, which differ only in ten kernel import
+  words the loader overwrites in `.rdata`. It checks function skeleton similarity and the instruction words at site and
+  return rows.
 
 ```
-python tools/verify-address-map.py game/extracted/default_image.bin out/tu6/default_image.bin
+python tools/verify-address-map.py out/tu6/tu0_image.bin out/tu6/default_image.bin
 ```
 
 ## Tests

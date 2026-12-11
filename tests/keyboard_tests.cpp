@@ -458,9 +458,9 @@ void TestSources() {
 
 void TestKeyboardToggle() {
   const std::string config = check::ReadText(std::string(CRACKDOWN_SRC_DIR) + "/../config/crackdown.toml");
-  CHECK(Has(config, "mnk_mouse = true"));
-  CHECK(Has(config, "keybind_right_trigger = \"E,O,LMB\""));
-  CHECK(Has(config, "keybind_left_trigger = \"Q,I,RMB\""));
+  CHECK(Has(config, "hid.mnk_mouse = true"));
+  CHECK(Has(config, "hid.keybind_right_trigger = \"E,O,LMB\""));
+  CHECK(Has(config, "hid.keybind_left_trigger = \"Q,I,RMB\""));
 
   PendingStore store;
   CHECK(store.Get("mnk_mode", "false") == "false");

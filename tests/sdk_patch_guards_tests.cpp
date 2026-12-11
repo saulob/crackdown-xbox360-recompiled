@@ -401,6 +401,10 @@ void TestHighFrameRateHooksAreWired() {
       {"0x822BA48C", "crackdown_ragdoll_tick_window", "[\"r10\"]", true},
       {"0x823672B0", "crackdown_projectile_probe_dt", "[\"ctx\"]", false},
       {"0x823308DC", "crackdown_crowd_anim_step", "[\"f0\"]", true},
+      {"0x8233871C", "crackdown_crowd_move_step", "[\"f0\"]", true},
+      {"0x82338850", "crackdown_crowd_smoothing_step", "[\"ctx\"]", true},
+      {"0x823311C0", "crackdown_crowd_integrate_step", "[\"ctx\"]", true},
+      {"0x82331650", "crackdown_crowd_ped_spawn", "[\"r3\"]", true},
       {"0x823FF534", "crackdown_cosmetic_timer_step", "[\"f13\"]", true},
   };
   for (const MidasmHook& hook : hooks) {
@@ -411,6 +415,10 @@ void TestHighFrameRateHooksAreWired() {
     CHECK(block.find(hook.after ? "after_instruction = true" : "after_instruction = false") != std::string::npos);
     const std::string definition = std::string("void ") + hook.name + "(";
     CHECK(fixes.find(definition) != std::string::npos || pacing.find(definition) != std::string::npos);
+  }
+  for (const char* wiring : {"crackdown::CrowdTiming g_crowd;", "g_crowd.SetLockstep(active);", "g_crowd.Spawned(ped);",
+                             "g_crowd.Integrate(ctx,", "g_crowd.Smooth(ctx,"}) {
+    CHECK(pacing.find(wiring) != std::string::npos);
   }
 }
 
@@ -701,9 +709,42 @@ void TestOpenChecksTheNodesOwnParent() {
   CHECK(patch.find("src/filesystem/file_system.cpp") != std::string::npos);
 }
 
+// 0066, 0172, 0186: routine file misses, successes and a stopped command processor are not warnings or errors.
+void TestRoutineFileAndShutdownLogging() {
+  const std::string probes = ReadPatch("0066-");
+  CHECK(ChangedLinesContain(probes, "+          status == kernel::X_STATUS_OBJECT_PATH_NOT_FOUND);"));
+  CHECK(ChangedLinesContain(probes, "+  return creates_directory && status == kernel::X_STATUS_OBJECT_NAME_COLLISION;"));
+  CHECK(ChangedLinesContain(probes, "+      REXFS_DEBUG(\"no mount covers '{}'\", path);"));
+  CHECK(ChangedLinesContain(probes, "-      REXFS_ERROR(\"no mount covers '{}'\", path);"));
+  CHECK(ChangedLinesContain(probes, "+    REXKRNL_DEBUG(\"NtCreateFile directory exists path='{}'\", target_path);"));
+
+  const std::string requests = ReadPatch("0172-");
+  CHECK(ChangedLinesContain(requests, "+  if (!file || !IsErrorStatus(result) || result == X_STATUS_END_OF_FILE) {"));
+  CHECK(ChangedLinesContain(requests, "+  static rex::filesystem::RepeatedFailureFilter failures;"));
+  CHECK(ChangedLinesContain(requests, "+  const auto verdict = failures.Check(request, result, path);"));
+  CHECK(requests.find("logged.fetch_add") == std::string::npos);
+  CHECK(requests.find("\\Content\\") == std::string::npos);
+  for (const char* call : {"LogFileRequest(\"NtReadFile\"", "LogFileRequest(\"NtReadFileScatter\"", "LogFileRequest(\"NtWriteFile\""}) {
+    CHECK(requests.find(call) != std::string::npos);
+  }
+
+  const std::string shutdown = ReadPatch("0186-");
+  CHECK(ChangedLinesContain(shutdown, "+  if (packet_cancelled_) {"));
+  CHECK(ChangedLinesContain(shutdown, "+        packet_cancelled_ = true;"));
+  CHECK(ChangedLinesContain(shutdown, "+  bool packet_cancelled_ = false;"));
+  CHECK(ChangedLinesContain(shutdown, "+      if (ClassifyPacketOutcome(false, packet_cancelled_, worker_running_) =="));
+  CHECK(ChangedLinesContain(shutdown, "+        REXGPU_INFO(\"indirect buffer cancelled by the command processor shutdown\");"));
+  CHECK(ChangedLinesContain(shutdown, "+        REXGPU_ERROR(\"indirect buffer failed to execute a packet\");"));
+  CHECK(ChangedLinesContain(shutdown, "+            \"WAIT_REG_MEM cancelled by the command processor shutdown: {} {:#x} function={} \""));
+  CHECK(shutdown.find("src/gpu/xenos/command_processor.cpp") != std::string::npos);
+  CHECK(shutdown.find("src/gpu/xenos/command_processor.h") != std::string::npos);
+  CHECK(shutdown.find("src/gpu/xenos/packet_cancellation.h") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestRoutineFileAndShutdownLogging();
   TestOpenChecksTheNodesOwnParent();
   TestWsaWaitAllIsNotTheKernelWaitType();
   TestNativeUiHdTelemetryIsBoundedAndShared();

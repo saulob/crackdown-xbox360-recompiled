@@ -5,8 +5,8 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 91 patches are common, 35 are Windows only and
-21 are Linux only, so 126 apply on Windows and 112 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 92 patches are common, 35 are Windows only and
+21 are Linux only, so 127 apply on Windows and 113 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
 
@@ -64,7 +64,7 @@ and the GPU plugin.
 | 0063 | all | an unhandled guest fault also logs `[SAVE_CRASH]` with the page's allocation and its place relative to the faulting thread's stack (from the PCR): own stack, guard, the page above, or other memory |
 | 0064 | all | upstream since v0.13.0 (530adab logs the invalid texture fetch warning once per signature); not in the v0.13 stack |
 | 0065 | all | 0059 recovers only free or reserved pages away from the faulting thread's stack and its guard pages, never a page adjacent to one it already recovered, and nothing when the stack is unknown |
-| 0066 | all | a read-only open that finds nothing (`NO_SUCH_FILE`, `OBJECT_NAME_NOT_FOUND`) and a path without a device (the kernel has no current directory) log at debug instead of warning/error; other `NtCreateFile` failures and unknown devices still warn |
+| 0066 | all | a read-only open that finds nothing (`NO_SUCH_FILE`, `OBJECT_NAME_NOT_FOUND`, `OBJECT_PATH_NOT_FOUND`, which v0.14 returns for a missing folder or mount), a directory create that finds the directory already there and a path to no mount log at debug instead of warning/error; other `NtCreateFile` failures still warn, once per operation, status and path (`RepeatedFailureFilter`, a fixed table with a summary at powers of two) |
 | 0067 | linux | when SDL video cannot start, stderr also gets the SDL error and the graphical-session hint (DISPLAY for X11, WAYLAND_DISPLAY for Wayland) before the normal failure exit |
 | 0068 | all | the guest time base is read without a lock: it runs at one ratio from the last ratio change, so reading it no longer takes the clock mutex on every `mftb` |
 | 0069 | all | the command processor also wakes `WaitOnAddress`/futex waiters after its read pointer and scratch register writebacks (the Direct3D ring waits in `src/gpu_fence_wait.cpp`) |
@@ -152,7 +152,9 @@ and the GPU plugin.
 | 0182 | all | `NATIVE_UI_HD` session log lines from shared GPU code: each distinct resolve (guest region, surface pitch, samples, draw resolution scale, host copy size, destination) up to 48, and each distinct 2D texture the draws bind (size, format, filters, tiling) up to 96 |
 | 0183 | all | `WSAWaitForMultipleEvents` waits for any event when the guest does not ask for all of them (the flag was passed as the kernel wait type, which inverts it); the native co-op connection thread waits on the stream and VDP events this way |
 | 0184 | all | `StfsCreateDevice` uses the host folder Crackdown mounts at `\Device\cache0` as the title's cache device and keeps its files when the title formats it; upstream (dd8edce) refused the call because the name was already mounted |
+| 0172 | all | content, device and file request diagnostics: `XamContentCreate`, `XamContentClose`, `XamContentDelete` and `XamShowDeviceSelectorUI` log their outcome; `NtReadFile`, `NtReadFileScatter` and `NtWriteFile` log a request that fails (not a success, a pending request or the end of the file), once per request, status and path through the same `RepeatedFailureFilter`, so a repeating failure cannot hide a different one |
 | 0185 | all | `FileSystem::OpenFrom` checks that a file is still on disk against the parent that holds its node, not the folder of the requested path; a link to a file of another mount no longer loses the target's backings and opens like it stats |
+| 0186 | all | a command processor stopped by `Shutdown` is not an error: a `WAIT_REG_MEM` the shutdown abandons logs once what it polled, marks the packet cancelled (`packet_cancelled_`), the primary ring, indirect buffer and single packet loops classify the outcome with `ClassifyPacketOutcome` and log a cancellation as information without the assert, and no further packet runs after it; a failure without a cancelled wait keeps the error and the assert |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in
@@ -180,7 +182,12 @@ vertical visual smoothing (`0x822A2DB8`, `0x822A2E28`), the first gravity increm
 the hit-reaction and ragdoll tick windows (`0x822E191C`, `0x822BA48C`), the pose step of a restarted ragdoll
 (`0x822BA2E8`) and the projectile impact ray (`0x823672B0`). `crackdown_crowd_anim_step` (`0x823308DC`) and
 `crackdown_cosmetic_timer_step` (`0x823FF534`) scale two per-update constants, the crowd animation clock's 1/30 and a
-0.033 s timer, to the update's length.
+0.033 s timer, to the update's length. `crackdown_crowd_move_step` (`0x8233871C`, Title Update 6 `0x8236D92C`) scales
+the ambient crowd's per-update displacement, so walking, running and panicked pedestrians do not gain world speed from
+the frame rate. `crackdown_crowd_smoothing_step` (`0x82338850`) and `crackdown_crowd_integrate_step` (`0x823311C0`) keep
+a velocity ratio and an arrival-count remainder per pedestrian; `crackdown_crowd_ped_spawn` (`0x82331650`, Title Update 6
+`0x82366814`) drops that state where the crowd pool hands a slot to a new pedestrian, and lockstep drops it on entering and
+leaving.
 
 The title's frame timer (`sub_823263D8`, hooked in `src/frame_pacing.cpp`) keeps the fixed step's minimum frame, so with
 the fixed step off it published 0 ms at `0x82D99128` on almost every other 60 FPS frame; a camera mode change on such a

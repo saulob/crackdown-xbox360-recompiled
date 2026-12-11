@@ -79,6 +79,10 @@ site,crackdown_hit_merge_window,822E191C,823128E0,396B000A,48000008,,,addi r11,r
 site,crackdown_ragdoll_tick_window,822BA48C,822E74F8,394B000F,394B000F,,,addi r10,r11,15 same
 site,crackdown_projectile_probe_dt,823672B0,8239E708,392101DC,392101DC,,,same stack slot r1+476
 site,crackdown_crowd_anim_step,823308DC,82365AA4,C00AD7CC,C00A8154,,,lfs f0 of 1/30 (value verified)
+site,crackdown_crowd_move_step,8233871C,8236D92C,EC000372,EC000372,,,fmuls f0,f0,f13 of the crowd move (speed * step; same instruction in both builds)
+site,crackdown_crowd_smoothing_step,82338850,8236DAA8,11A06A8C,11A06A8C,,,vspltw v13,v13,0 of the 0.05 velocity smoothing factor (same instruction in both builds)
+site,crackdown_crowd_integrate_step,823311C0,82366368,11A058C3,11A058C3,,,lvx128 v13 of the crowd integrator position, before its velocity load (same instruction in both builds)
+site,crackdown_crowd_ped_spawn,82331650,82366814,7C68382E,7C68382E,,,lwzx r3,r8,r7 of the crowd pedestrian pool allocator: r3 is the pedestrian handed out (same instruction in both builds)
 site,crackdown_cosmetic_timer_step,823FF534,8244D8D4,C1AAF2B4,C1AA27E0,,,lfs f13 of 0.033 (value verified)
 site,crackdown_free_aim_camera_lock,8228AACC,822B1D94,38C10050,38C10050,,,after the lock flag is decided; same function and state transitions
 site,crackdown_free_aim_camera_yaw,82290B0C,822B8A14,807F1640,807F1650,,,state 4 no-target path before the controller yaw is set; reached only from that path

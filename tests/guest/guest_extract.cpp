@@ -3,7 +3,8 @@
 // guest_extract <generated dir> <spec> <out header> <out source>
 // Spec lines: `run <role> <symbol>` copies the function, `hook <role> <symbol>` copies it as the original and leaves
 // the symbol to the test, `host <role> <symbol>` leaves it to the test, `value <name> <number>` is a constant.
-// Every other callee becomes a stub that fails the test, so no unexpected path is silently faked.
+// Every other callee becomes a stub that fails the test, so no unexpected path is silently faked. The midasm hooks a
+// copied function calls are declared for the test to define.
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -64,10 +65,20 @@ int main(int argc, char** argv) {
   }
 
   std::map<std::string, std::string> bodies;
+  std::map<std::string, std::string> hook_declarations;
   for (const auto& file : std::filesystem::directory_iterator(argv[1])) {
     const std::string name = file.path().filename().string();
     if (name.find("_recomp.") == std::string::npos || file.path().extension() != ".cpp") continue;
     const std::string text = ReadFile(file.path());
+    constexpr std::string_view kHook = "extern void crackdown_";
+    for (size_t at = text.find(kHook); at != std::string::npos; at = text.find(kHook, at + 1)) {
+      const size_t name_start = at + std::string_view("extern void ").size();
+      const size_t name_end = text.find('(', name_start);
+      const size_t line_end = text.find('\n', at);
+      if (name_end != std::string::npos && line_end != std::string::npos) {
+        hook_declarations[text.substr(name_start, name_end - name_start)] = text.substr(at, line_end - at);
+      }
+    }
     constexpr std::string_view kDefine = "DEFINE_REX_FUNC(";
     for (size_t at = text.find(kDefine); at != std::string::npos; at = text.find(kDefine, at + 1)) {
       const size_t close = text.find(')', at);
@@ -120,6 +131,14 @@ int main(int argc, char** argv) {
     declared.insert(name);
   }
   for (const std::string& symbol : declared) header << "REX_EXTERN(" << symbol << ");\n";
+  for (const auto& [hook, declaration] : hook_declarations) {
+    for (const auto& [symbol, name] : definitions) {
+      if (bodies[symbol].find(hook + "(") != std::string::npos) {
+        header << declaration << "\n";
+        break;
+      }
+    }
+  }
   for (const Entry& entry : entries) {
     header << "#define " << entry.role << " " << entry.symbol << "\n";
     if (entry.kind == "hook") header << "#define " << entry.role << "_original __imp__" << entry.symbol << "\n";

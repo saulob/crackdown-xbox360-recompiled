@@ -3,8 +3,12 @@
   python tools/verify-address-map.py [<base image> <title update 6 image>]
 
 The images are written by crackdown_dump_image (see tools/codegen.ps1 and tools/codegen-tu6.ps1); the defaults are
-game/extracted/default_image.bin and out/tu6/default_image.bin. Nothing is checked against an image whose SHA-256 is not
-the pinned one, so a different update can never be verified against these mappings.
+out/tu6/tu0_image.bin and out/tu6/default_image.bin. Nothing is checked against an image whose SHA-256 is not a pinned
+one, so a different update can never be verified against these mappings.
+
+The base image is pinned in two forms that differ in ten words of the kernel import records in .rdata: the static
+decode of Default.xex (the loader has not run) and the dump_image snapshot of guest memory (the loader has written host
+addresses over them). Code, .text, .pdata and all other data are identical. The Title Update 6 pin is a snapshot.
 
 Function rows must still look like the same function (instruction skeleton similarity not below the row's ratio minus
 0.02), and site and return rows must still hold the recorded instruction word.
@@ -19,16 +23,17 @@ import sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 MAP = os.path.join(ROOT, 'config', 'tu6', 'address-map.csv')
-BASE_SHA256 = 'e2e74dd9905dbbb73e9a6769b78726fba8e8abc508149d51a6c7c983f92575f5'
-TU6_SHA256 = 'c5fa7e119b08981aac05e3cc43779a1b4d1efc49cc132ff6bb6bae20d102e872'
+BASE_SHA256 = ('e2e74dd9905dbbb73e9a6769b78726fba8e8abc508149d51a6c7c983f92575f5',
+               '4788d2d74b2f671cc8e1095f5f31f91703aa4a539e5eb91ca754c14793493b11')
+TU6_SHA256 = ('c5fa7e119b08981aac05e3cc43779a1b4d1efc49cc132ff6bb6bae20d102e872',)
 IMAGE_BASE = 0x82000000
 
 
 class Image:
-    def __init__(self, path, sha256):
+    def __init__(self, path, pinned):
         data = open(path, 'rb').read()
-        if hashlib.sha256(data).hexdigest() != sha256:
-            raise SystemExit('%s is not the pinned guest image (sha256 %s)' % (path, sha256))
+        if hashlib.sha256(data).hexdigest() not in pinned:
+            raise SystemExit('%s is not a pinned guest image (sha256 %s)' % (path, ' or '.join(pinned)))
         self.data = data
 
     def word(self, address):
@@ -57,7 +62,7 @@ def similarity(base, tu6, row):
 
 
 def main():
-    base_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'game', 'extracted', 'default_image.bin')
+    base_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'out', 'tu6', 'tu0_image.bin')
     tu6_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'out', 'tu6', 'default_image.bin')
     base = Image(base_path, BASE_SHA256)
     tu6 = Image(tu6_path, TU6_SHA256)

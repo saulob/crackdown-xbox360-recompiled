@@ -179,7 +179,8 @@ A candidate row means the patch is ported to the v0.12.0 layout and APIs; its ev
 what remains unverified. An upstream row means the pinned tree has the behavior; its evidence says how that was
 checked. The candidate series is validated by sequential strict replay on the pinned tree, by syntax-only
 compilation of every changed unit, and by the ledger and final-tree tests in `tests/lote17_5_migration_ledger_tests.ps1`
-and `Test-RexglueV012Candidate`. Nothing here was run on a GPU, with audio, or with the title.
+and `Test-RexglueCandidate` (the historical `rexglue-v012-candidate` step, which uses the v0.12.0 workspace pinned by
+its own baseline). Nothing here was run on a GPU, with audio, or with the title.
 
 | Disposition | Count |
 | --- | ---: |

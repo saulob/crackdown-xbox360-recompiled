@@ -86,6 +86,10 @@ struct GuestLayout {
   uint32_t options_object;
   uint32_t options_music_volume;
   uint32_t options_voice_volume;
+
+  // The crowd pedestrian's velocity and its arrival count of updates.
+  uint32_t crowd_velocity;
+  uint32_t crowd_arrival_count;
 };
 
 inline constexpr uint32_t kCharacterPositionOffset = 0x140;
@@ -148,6 +152,8 @@ inline constexpr GuestLayout kLayoutBase = {
     .options_object = 0x835D47F8,
     .options_music_volume = 1720,
     .options_voice_volume = 1716,
+    .crowd_velocity = 112,
+    .crowd_arrival_count = 176,
 };
 
 inline constexpr GuestLayout kLayoutTitleUpdate6 = {
@@ -208,6 +214,8 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .options_object = 0x835FC0E0,
     .options_music_volume = 2032,
     .options_voice_volume = 2028,
+    .crowd_velocity = 96,
+    .crowd_arrival_count = 156,
 };
 
 inline constexpr const GuestLayout& LayoutFor(content::GuestBuild build) {

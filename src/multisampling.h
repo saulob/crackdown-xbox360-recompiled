@@ -93,7 +93,7 @@ inline std::string MigrateLegacyMsaaSetting(const std::string& text) {
   for (size_t start = 0; start < text.size();) {
     const size_t end = text.find('\n', start);
     const std::string_view line(text.data() + start, (end == std::string::npos ? text.size() : end) - start);
-    has_choice = has_choice || key_of(line) == kMultisamplingSetting;
+    has_choice = has_choice || key_of(line) == kMultisamplingSetting || key_of(line) == "crackdown.msaa_mode";
     has_legacy = has_legacy || key_of(line) == kLegacyMsaaCompatibilitySetting;
     start = end == std::string::npos ? text.size() : end + 1;
   }

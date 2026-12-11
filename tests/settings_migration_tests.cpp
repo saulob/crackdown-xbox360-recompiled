@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 
 #include "check.h"
@@ -118,7 +119,18 @@ void TestShippedConfig() {
   CHECK(config.find("gpu_plugin") == std::string::npos);
   CHECK(config.find("present_effect") == std::string::npos);
   CHECK(config.find("log_max_files") == std::string::npos);
-  CHECK(config.find("log_max_file_size_mb = 30") != std::string::npos);
+  CHECK(config.find("crackdown.log_max_file_size_mb = 30") != std::string::npos);
+  // No line of the shipped file may use a stored v0.10 name: the registry logs a warning for each one it loads.
+  std::istringstream lines(config);
+  for (std::string line; std::getline(lines, line);) {
+    const size_t eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+      continue;
+    }
+    std::string key = line.substr(0, eq);
+    key.erase(key.find_last_not_of(" \t") + 1);
+    CHECK(crackdown::StoredSettingName(key) == key);
+  }
 }
 
 }  // namespace

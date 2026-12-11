@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <thread>
 
@@ -24,11 +25,14 @@
 #include <rex/ppc/hook.h>
 #include <rex/logging/log_category.h>
 
+#include "crowd_move_step.h"
+#include "crowd_timing.h"
 #include "frame_pacing.h"
 #include "frame_timing.h"
 #include "glyph_overlay.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
+#include "guest_memory.h"
 #include "hang_watchdog.h"
 #include "lifecycle.h"
 #include "lockstep_timing.h"
@@ -67,6 +71,7 @@ double g_logical_tick_fraction = 0.0;
 double g_frame_ms_fraction = 0.0;
 int g_logged_rate = -1;
 std::atomic<bool> g_lockstep{false};
+crackdown::CrowdTiming g_crowd;
 
 // 30 and 60 both present at the guest vblank (no host pacing), so a slow frame already shows up as a longer
 // measured interval here; resets the clock on a rate change so switching rates never carries over stale debt.
@@ -87,6 +92,7 @@ int SelectedFrameRate() {
 bool RefreshLockstep(uint8_t* base) {
   const bool active = crackdown::lockstep::Active(base, crackdown::Layout());
   g_lockstep.store(active, std::memory_order_relaxed);
+  g_crowd.SetLockstep(active);
   crackdown::mouse_look::SetLockstep(active);
   return active;
 }
@@ -316,6 +322,41 @@ void crackdown_variable_step_frame_ms(PPCRegister& frame_ms) {
 // animation (time += rate * step) and the 0.033 of a cosmetic timer.
 void crackdown_crowd_anim_step(PPCRegister& step) {
   step.f64 = double(crackdown::ScalePerOriginalStep(float(step.f64), g_original_steps.load(std::memory_order_relaxed)));
+}
+
+// Codegen midasm hook after the `fmuls f0,f0,f13` of the ambient crowd update: f0 is the pedestrian's per-update move.
+void crackdown_crowd_move_step(PPCRegister& move) {
+  crackdown::ApplyCrowdMoveStep(move.f64, g_original_steps.load(std::memory_order_relaxed));
+}
+
+namespace {
+
+struct CrowdGuestMemory {
+  uint8_t* base;
+  uint32_t Load32(uint32_t at) const { return crackdown::guest::Load32(base, at); }
+  void Store32(uint32_t at, uint32_t value) const { crackdown::guest::Store32(base, at, value); }
+  float LoadFloat(uint32_t at) const { return crackdown::guest::LoadFloat(base, at); }
+  void StoreFloat(uint32_t at, float value) const { crackdown::guest::StoreFloat(base, at, value); }
+};
+
+}  // namespace
+
+// Codegen midasm hook after the crowd pool hands out a pedestrian (r3).
+void crackdown_crowd_ped_spawn(PPCRegister& ped) {
+  g_crowd.Spawned(ped);
+}
+
+// Codegen midasm hook before the crowd integrator loads a pedestrian's velocity (r31 is the pedestrian).
+void crackdown_crowd_integrate_step(PPCContext& ctx) {
+  uint8_t* base = crackdown::guest::Membase();
+  if (!base) return;
+  g_crowd.Integrate(ctx, CrowdGuestMemory{base}, crackdown::Layout().crowd_velocity,
+                    crackdown::Layout().crowd_arrival_count, g_original_steps.load(std::memory_order_relaxed));
+}
+
+// Codegen midasm hook after the crowd update splats its 0.05 velocity smoothing factor into v13 (r31 is the pedestrian).
+void crackdown_crowd_smoothing_step(PPCContext& ctx) {
+  g_crowd.Smooth(ctx, g_original_steps.load(std::memory_order_relaxed));
 }
 
 void crackdown_cosmetic_timer_step(PPCRegister& step) {

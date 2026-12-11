@@ -35,6 +35,7 @@
 #include "renderer_setting.h"
 #include "retired_settings.h"
 #include "settings_file.h"
+#include "stored_settings.h"
 #include "window_size.h"
 
 namespace crackdown {
@@ -272,6 +273,17 @@ void MigrateRetiredSettings(const std::filesystem::path& file) {
   }
 }
 
+void MigrateStoredSettings(const std::filesystem::path& file) {
+  const auto migrate = [](const std::string& text) {
+    return MigrateStoredSettingNames(text, StoredSettingName, IsValidToml);
+  };
+  if (MigratePlayerSettings(file, migrate)) {
+    REXLOG_INFO("{} now stores the current setting names and no longer holds settings nothing reads; the original is "
+                "kept as a .bak",
+                Utf8(file));
+  }
+}
+
 namespace {
 
 // An old file can hold cheats that are on with Online Play on. They are written Off once, so turning Online Play off
@@ -285,7 +297,8 @@ void KeepSavedCheatsOffOnline(const std::filesystem::path& path) {
     return;
   }
   trg::TextFileSettings file(Utf8(path));
-  if (!cheats::TurnOffSavedCheats(file)) {
+  StoredSettingsView stored(file);
+  if (!cheats::TurnOffSavedCheats(stored)) {
     return;
   }
   if (file.Save()) {
@@ -308,6 +321,7 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
     REXLOG_INFO("Player settings: the launcher now follows {}; the old launcher language line was removed",
                 kLanguageSetting);
   }
+  MigrateStoredSettings(path);
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {
@@ -475,11 +489,12 @@ bool GameSettings::Save() {
   }
 
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
+  StoredSettingsView stored(file);
   for (const auto& [key, value] : changes) {
-    file.Set(key, TomlValue(key, value));
+    stored.Set(key, TomlValue(key, value));
   }
   if (window_size) {
-    file.Set(kWindowSizeUnitsKey, TomlValue(kWindowSizeUnitsKey, kPhysicalWindowUnits));
+    stored.Set(kWindowSizeUnitsKey, TomlValue(kWindowSizeUnitsKey, kPhysicalWindowUnits));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));
@@ -491,8 +506,9 @@ bool GameSettings::Save() {
 
 bool GameSettings::SaveNow(const SettingValues& values) {
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
+  StoredSettingsView stored(file);
   for (const auto& [key, value] : values) {
-    file.Set(key, TomlValue(key, value));
+    stored.Set(key, TomlValue(key, value));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));

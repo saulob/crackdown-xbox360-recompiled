@@ -7,6 +7,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $PSScriptRoot '..\tools\build-common.ps1')
 $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot '..\tools\rexruntime-patch.ps1')
+. (Join-Path $PSScriptRoot '..\tools\rexglue-migration-ledger.ps1')
 . (Join-Path $PSScriptRoot '..\tools\_test_runner.ps1')
 
 $failures = 0
@@ -267,6 +268,29 @@ try {
         Remove-Item -LiteralPath (Join-Path $out $v12Name) -Recurse -Force
         $legacyFallback = Invoke-Resolver '' ''
         Check ($legacyFallback.Text -eq "$shRoot/out/$v12Name") 'the Linux resolver does not adopt a legacy checkout at another commit'
+    }
+
+    # The candidate validator takes the commit from the stack it checks and never from the active workspace.
+    $env:CRACKDOWN_SDK_SOURCE = $elsewhere
+    foreach ($stack in 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.14') {
+        $pinned = (Get-RexglueLayout $repoRoot 'Release' $stack).Baseline
+        $expectedPath = Join-Path $repoRoot (Join-Path 'out' (Get-SdkWorkspaceFolderName $pinned))
+        $found = Get-RexglueStackWorkspace $repoRoot $stack
+        Check ($found -eq '' -or $found -eq $expectedPath) "$stack resolves to its own pinned folder whatever CRACKDOWN_SDK_SOURCE says"
+    }
+    $env:CRACKDOWN_SDK_SOURCE = $savedSource
+    $v12Source = Get-RexglueStackWorkspace $repoRoot 'rexglue-sdk-v0.12'
+    $v14Source = Get-RexglueStackWorkspace $repoRoot 'rexglue-sdk-v0.14'
+    Check ($v12Source -eq '' -or $v12Source -ne $v14Source) 'the v0.12 and v0.14 stacks never share a workspace'
+    $none = Test-RexglueCandidate $repoRoot 'rexglue-sdk-v0.14' ''
+    Check ($none.Code -eq 78) 'a stack without its pinned workspace is blocked, not passed'
+    $rollback = Test-RexglueCandidate $repoRoot 'rexglue-sdk' $v14Source
+    Check ($rollback.Code -eq 0 -and $rollback.Skip) 'the two-library rollback stack is skipped with a reason, not replayed'
+    if ($v12Source -and $v14Source) {
+        $wrong = Test-RexglueCandidate $repoRoot 'rexglue-sdk-v0.12' $v14Source
+        Check ($wrong.Code -eq 1 -and ($wrong.Lines -join "`n") -match 'expected pinned commit 80d48f47ea2e68a5edcc8aec8ba758d8de07fefe') 'the v0.12 stack is refused on the v0.14 workspace'
+        $wrong = Test-RexglueCandidate $repoRoot 'rexglue-sdk-v0.14' $v12Source
+        Check ($wrong.Code -eq 1 -and ($wrong.Lines -join "`n") -match 'expected pinned commit 54dc932a01b044847f022810a6abbb9d4f8ca4d4') 'the v0.14 stack is refused on the v0.12 workspace'
     }
 } finally {
     $env:CRACKDOWN_SDK_SOURCE = $savedSource

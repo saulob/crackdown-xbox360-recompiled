@@ -120,6 +120,35 @@ name = "crackdown_crowd_anim_step"
 registers = ["f0"]
 after_instruction = true
 
+# The ambient crowd's per-update move (speed * step) is sized for 1/30 s; scale the product so walkers, runners and
+# panicked pedestrians keep their world speed above 30 FPS.
+[[midasm_hook]]
+address = 0x8233871C
+name = "crackdown_crowd_move_step"
+registers = ["f0"]
+after_instruction = true
+
+# The same update's velocity smoothing (0.05 per update) and the integrator's arrival count of updates are per-update
+# constants too; the first takes the equivalent factor for the update's length, the second consumes whole 1/30 s steps.
+[[midasm_hook]]
+address = 0x82338850
+name = "crackdown_crowd_smoothing_step"
+registers = ["ctx"]
+after_instruction = true
+
+# The crowd's pedestrian pool hands a slot to a new pedestrian here (r3): per-pedestrian timing state starts clean.
+[[midasm_hook]]
+address = 0x82331650
+name = "crackdown_crowd_ped_spawn"
+registers = ["r3"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x823311C0
+name = "crackdown_crowd_integrate_step"
+registers = ["ctx"]
+after_instruction = true
+
 [[midasm_hook]]
 address = 0x823FF534
 name = "crackdown_cosmetic_timer_step"

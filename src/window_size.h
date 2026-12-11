@@ -9,7 +9,8 @@
 
 namespace crackdown {
 
-inline constexpr char kWindowSizeUnitsKey[] = "crackdown_window_size_units";
+inline constexpr char kWindowSizeUnitsKey[] = "crackdown.window_size_units";
+inline constexpr char kLegacyWindowSizeUnitsKey[] = "crackdown_window_size_units";
 inline constexpr char kPhysicalWindowUnits[] = "physical";
 
 // Whether a client area plus the window frame fits the display's work area.
@@ -72,7 +73,7 @@ inline std::string MigrateWindowSizeUnits(const std::string& text, double scale)
     const size_t next = end == std::string::npos ? text.size() : end + 1;
     std::string_view line(text.data() + pos, (end == std::string::npos ? text.size() : end) - pos);
     const std::string_view key = KeyOf(line);
-    if (key == kWindowSizeUnitsKey) {
+    if (key == kWindowSizeUnitsKey || key == kLegacyWindowSizeUnitsKey) {
       return text;
     }
     if (first_table == std::string::npos && !Trim(line).empty() && Trim(line).front() == '[') {

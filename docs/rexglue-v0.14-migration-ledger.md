@@ -8,7 +8,7 @@
   `C4F7B96A4BCAC0694C6DCCE1C7023AD9252B609C93E438F0C637D8353BBD0D48`; both match the digests GitHub publishes for the
   release. Every runtime file hash in `baseline.env` comes from these two archives.
 - **Original inventory**: `146` patches (`125` Windows, `111` Linux)
-- **Final inventory**: `147` patches (`126` Windows, `112` Linux), 0185 included (see Patches added during the migration)
+- **Final inventory**: `148` patches (`127` Windows, `113` Linux), 0186 included (see Patches added during the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.14`. `patches/rexglue-sdk-v0.13`, `patches/rexglue-sdk-v0.12`
   and `patches/rexglue-sdk` (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
 
@@ -21,8 +21,8 @@ ccache update. None of them touches a file Crackdown builds or a patched line.
 | :--- | ---: |
 | Fully absorbed | 1 |
 | Partially absorbed | 2 |
-| Still required without changes | 134 |
-| Still required with adaptation | 9 |
+| Still required without changes | 133 |
+| Still required with adaptation | 10 |
 | Obsolete with evidence | 0 |
 | **Total** | **146** |
 
@@ -98,7 +98,7 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0062-resolve-sample-select-log-once.patch` | shared | Still required without changes | `0062-resolve-sample-select-log-once.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0063-guest-fault-region-diagnostic.patch` | shared | Still required without changes | `0063-guest-fault-region-diagnostic.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0065-guest-recovery-refuses-stack-faults.patch` | shared | Still required without changes | `0065-guest-recovery-refuses-stack-faults.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0066-quiet-expected-file-probe-misses.patch` | shared | Still required without changes | `0066-quiet-expected-file-probe-misses.patch` | Only its include block met 2654541's includes; both include lists are kept |
+| `0066-quiet-expected-file-probe-misses.patch` | shared | Still required with adaptation | `0066-quiet-expected-file-probe-misses.patch` | Only its include block met 2654541's includes; both include lists are kept. v0.14 reports a missing folder or mount as `OBJECT_PATH_NOT_FOUND`, so that status is an expected miss too, a directory create that finds the directory is quiet, a path to no mount logs at debug, and other failed creates log once per operation, status and path |
 | `0067-sdl-video-failure-guidance.linux.patch` | linux | Still required without changes | `0067-sdl-video-failure-guidance.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0069-command-processor-progress-wake.patch` | shared | Still required without changes | `0069-command-processor-progress-wake.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0070-vfs-host-lookup-work.patch` | shared | Still required without changes | `0070-vfs-host-lookup-work.patch` | 2654541 moved the host lookup from `host_provider.cpp` to `host_layer.cpp`; the same lines now patch `HostLayer::Stat` |
@@ -180,7 +180,7 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0169-nt-file-io-writes-status-block-on-error.patch` | shared | Still required without changes | `0169-nt-file-io-writes-status-block-on-error.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0170-sdl3-input-pump-does-not-wait-for-ui-thread.patch` | shared | Still required without changes | `0170-sdl3-input-pump-does-not-wait-for-ui-thread.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0171-present-thread-redraws-overlays-without-title-frames.patch` | shared | Still required without changes | `0171-present-thread-redraws-overlays-without-title-frames.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0172-content-and-file-request-diagnostics.patch` | shared | Still required with adaptation | `0172-content-and-file-request-diagnostics.patch` | 05e0dbd completes a pending request in `if (pending)`; the patch keeps that condition and adds its `LogFileRequest` calls |
+| `0172-content-and-file-request-diagnostics.patch` | shared | Still required with adaptation | `0172-content-and-file-request-diagnostics.patch` | 05e0dbd completes a pending request in `if (pending)`; the patch keeps that condition and adds its `LogFileRequest` calls, which now log failed requests only, once per request, status and path |
 | `0173-nt-file-io-reports-pending-on-async-handles.patch` | shared | Still required with adaptation | `0173-nt-file-io-reports-pending-on-async-handles.patch` | 05e0dbd makes every STFS request pending and, elsewhere, only an unbuffered success; the patch makes every successful asynchronous request pending, as v0.10.0 did, and keeps the STFS rule |
 | `0174-single-sample-surfaces.patch` | shared | Still required without changes | `0174-single-sample-surfaces.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0175-d3d12-single-sample-surfaces.windows.patch` | windows | Still required without changes | `0175-d3d12-single-sample-surfaces.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
@@ -199,6 +199,7 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | :--- | :--- | :--- |
 | `0184-stfs-create-device-keeps-project-cache-mount.patch` | shared | dd8edce implements `StfsCreateDevice`: it mounts a memory device at the device name and refuses the call with `OBJECT_NAME_COLLISION` when the name is already mounted. Crackdown mounts `\Device\cache0` on a host folder (`user_data\4D5307DC\cache`, `src/cache_device.cpp`) before the title runs, so the title's cache device would fail. A host folder mount at the device name now serves as the device, and the format that a zero descriptor asks for keeps its files. Memory devices behave as upstream. A unit test covers it; no class layout or interface version changes |
 | `0185-filesystem-open-checks-the-nodes-own-parent.patch` | shared | `FileSystem::OpenFrom` asked the folder of the requested path whether the resolved node had vanished. For a link to a file of another mount that folder belongs to another provider, so `HasChildVanished` read the node's backing path through the wrong layers, dropped the backings of a node the other mount still serves and answered not found while `Stat` succeeded (and indexed a layer the folder's provider may not have). The node's own parent makes the check. Found when `crackdown_localization_runtime_tests` linked for the first time on v0.14: the Brazilian Portuguese and Free-For-All links read English. |
+| `0186-command-processor-wait-cancellation.patch` | shared | `CommandProcessor::Shutdown` clears `worker_running_` and a `WAIT_REG_MEM` still waiting for the guest returns false so the worker can end; the primary ring, indirect buffer and packet loops reported that as a failed packet and asserted. The abandoned wait now marks the packet cancelled and logs what it polled, the loops classify the outcome and log a cancellation as information without the assert, and no later packet runs; a failure keeps the error and the assert. One worker-thread flag is added to the class; no packet result or interface version changes |
 
 ## API and ABI
 
@@ -230,7 +231,7 @@ Crackdown class implements one of the changed interfaces.
 | Memory mounts for `Harddisk0\Partition0`, `Cache0` and `Cache1` | 6ee998d | Separate from `\Device\cache0`; no effect. |
 | `StfsCreateDevice` and `StfsControlDevice` | dd8edce | 0184. |
 | STFS (content) reads and writes return pending | 05e0dbd | Composed with 0172 and 0173. Saves and DLC are on STFS-flagged content mounts. |
-| Every file error returns a failure status | 5db99ad | 0066 applies unchanged. |
+| Every file error returns a failure status | 5db99ad | 0066 applies, and now also treats the folder and mount statuses v0.14 returns as expected misses. |
 | Critical section and auto-reset event handoff to the queued waiter | 8585745 | Kernel internal; composes with 0026 (the idle spin takes a section only when it is free). |
 | `hid.background_input` | c2ffbd0 | Replaces 0159; pinned off at the title layer. |
 | A modifier key alone as a binding | 6899cb1 | Composed with 0179. The binding editor's own rules are unchanged. |
@@ -277,7 +278,7 @@ These are computed from the stack, the baseline and the toolchain; the same comp
 
 ## Windows and Linux
 
-- Both series apply to a pristine `v0.14.0` checkout: Windows 126 patches, Linux 112.
+- Both series apply to a pristine `v0.14.0` checkout: Windows 127 patches, Linux 113.
 - The Linux scripts read the selector and `baseline.env`; no version is hardcoded in them.
 - Windows needs Clang 22 or newer (bbc23cc). Linux keeps `clang++-20`, Ubuntu 20.04, the glibc 2.31 floor,
   `-march=x86-64-v2` and the AppImage packaging.
@@ -304,6 +305,7 @@ Headless only. Nothing that opens a window, plays audio or launches the game was
 | Check | Result |
 | :--- | :--- |
 | Both series apply to pristine `v0.14.0`, trees identical to the resolved branches | Passed |
+| `rexglue-active-candidate` (`tools\test.ps1 -Group patches`): strict replay of both series on the pinned commit with the patched submodules staged, final tree checks, ledger counts, runtime fingerprint inputs | Passed |
 | Base and TU6 codegen with the v0.14 codegen tool | Passed: 0 written, generated code unchanged |
 | The 154 Crackdown translation units against the patched v0.14 headers, production warning flags (`-fsyntax-only`) | Passed, 0 diagnostics |
 | `lote17_5_migration_ledger_tests` (v0.13 and v0.14 ledgers) | Passed, 6270 checks |

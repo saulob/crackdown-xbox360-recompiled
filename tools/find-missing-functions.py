@@ -8,8 +8,8 @@ writes the HIGH-confidence ones to config/discovered-functions.toml.
   python tools/find-missing-functions.py --explain ADDR ...   detail one address
   python tools/find-missing-functions.py --selftest
 
-Needs a codegen run (generated/default) and game/extracted/default_image.bin, which the
-crackdown_dump_image target writes: dump_image game/assets Default.xex game/extracted/default_image.bin.
+Needs a codegen run (generated/default) and out/tu6/tu0_image.bin, which the
+crackdown_dump_image target writes: dump_image game/assets Default.xex out/tu6/tu0_image.bin.
 Section layout and paths are read from the image and the manifest, not assumed.
 """
 import bisect
@@ -24,8 +24,10 @@ from dataclasses import dataclass, field
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 MANIFEST = os.path.join(ROOT, 'crackdown_manifest.toml')
-IMAGE_PATH = os.path.join(ROOT, 'game', 'extracted', 'default_image.bin')
-IMAGE_SHA256 = 'e2e74dd9905dbbb73e9a6769b78726fba8e8abc508149d51a6c7c983f92575f5'
+IMAGE_PATH = os.path.join(ROOT, 'out', 'tu6', 'tu0_image.bin')
+# The static decode of Default.xex and the crackdown_dump_image snapshot, which differ in ten loader-written import words.
+IMAGE_SHA256 = ('e2e74dd9905dbbb73e9a6769b78726fba8e8abc508149d51a6c7c983f92575f5',
+                '4788d2d74b2f671cc8e1095f5f31f91703aa4a539e5eb91ca754c14793493b11')
 IMAGE_BASE = 0x82000000
 IMAGE_SIZE = 0x1670000
 OVERRIDES = os.path.join(ROOT, 'config', 'overrides.toml')
@@ -35,7 +37,7 @@ if '--build=tu6' in sys.argv:
     # The Title Update 6 image: out/tu6/game/default.xex patched with Default.xexp (tools/codegen-tu6.ps1).
     MANIFEST = os.path.join(ROOT, 'crackdown_tu6_manifest.toml')
     IMAGE_PATH = os.path.join(ROOT, 'out', 'tu6', 'default_image.bin')
-    IMAGE_SHA256 = 'c5fa7e119b08981aac05e3cc43779a1b4d1efc49cc132ff6bb6bae20d102e872'
+    IMAGE_SHA256 = ('c5fa7e119b08981aac05e3cc43779a1b4d1efc49cc132ff6bb6bae20d102e872',)
     IMAGE_SIZE = 0x16C0000
     OVERRIDES = os.path.join(ROOT, 'config', 'tu6', 'overrides.toml')
     DISCOVERED = os.path.join(ROOT, 'config', 'tu6', 'discovered-functions.toml')
@@ -824,7 +826,7 @@ def main(argv):
     IMG = open(IMAGE_PATH, 'rb').read()
     if len(IMG) != IMAGE_SIZE:
         sys.exit(f'{IMAGE_PATH}: unexpected size 0x{len(IMG):X}')
-    if hashlib.sha256(IMG).hexdigest() != IMAGE_SHA256:
+    if hashlib.sha256(IMG).hexdigest() not in IMAGE_SHA256:
         sys.exit(f'{IMAGE_PATH}: not the supported image dump')
     LAYOUT = build_layout(parse_sections(IMG))
     CODE_STARTS = [s for s, _ in LAYOUT.code]

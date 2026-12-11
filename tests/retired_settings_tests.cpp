@@ -115,6 +115,34 @@ void TestLauncherLanguageLineDropped() {
   CHECK(!MigratePlayerSettings(file, DropRetiredLauncherLanguage));
 }
 
+void TestDeadUpscalerSettingsDropped() {
+  std::printf("the retired upscaler settings are removed once and nothing else changes\n");
+  CHECK(DropDeadSettingNames("") == "");
+  CHECK(DropDeadSettingNames("crackdown_upscaler = \"fsr3\"\ncrackdown_upscale_quality = 3\n"
+                             "present_fsr_quality_mode = \"balanced\"\nvsync = true\n") == "vsync = true\n");
+  CHECK(DropDeadSettingNames("  crackdown_upscaler\t=\t\"dlss\"\r\nx = 1") == "x = 1");
+  // A value that is not valid TOML still goes: the line is matched by its name, not parsed.
+  CHECK(DropDeadSettingNames("crackdown_upscaler = [\nx = 1\n") == "x = 1\n");
+  const std::string kept = "# crackdown_upscaler = \"fsr3\"\ncrackdown_upscaler_extra = 1\nunknown_setting = 2\n"
+                           "[gpu]\ncrackdown_upscaler = 4\npresent_fsr_quality_mode = 5\n";
+  CHECK(DropDeadSettingNames(kept) == kept);
+
+  check::TempDir dir;
+  const auto file = dir.path() / "settings.toml";
+  const std::string original = "crackdown_language = \"en-US\"\ncrackdown_upscaler = \"fsr3\"\n"
+                               "present_fsr_quality_mode = \"quality\"\nmy_note = 1\ncrackdown_upscale_quality = 2\n";
+  check::WriteText(file, original);
+  // A temp file left by an interrupted write must not change the result.
+  check::WriteText(dir.path() / "settings.toml.tmp", "half written");
+  CHECK(MigratePlayerSettings(file, DropDeadSettingNames));
+  CHECK(check::ReadText(file) == "crackdown_language = \"en-US\"\nmy_note = 1\n");
+  CHECK(check::ReadText(dir.path() / "settings.toml.bak") == original);
+  CHECK(!std::filesystem::exists(dir.path() / "settings.toml.tmp"));
+  CHECK(!MigratePlayerSettings(file, DropDeadSettingNames));
+  CHECK(check::ReadText(dir.path() / "settings.toml.bak") == original);
+  CHECK(check::ReadText(file) == "crackdown_language = \"en-US\"\nmy_note = 1\n");
+}
+
 }  // namespace
 
 int main() {
@@ -125,5 +153,6 @@ int main() {
   TestIdempotentFileMigration();
   TestCurrentFilesUntouched();
   TestLauncherLanguageLineDropped();
+  TestDeadUpscalerSettingsDropped();
   return check::Finish("retired_settings_tests");
 }

@@ -11,7 +11,8 @@
 #     match the patch directories.
 #   patches/rexglue-sdk-stack.env selects the one active stack and its baseline.
 # Nothing here needs the SDK sources. The replay of the candidate on the pinned tree and the checks of the final
-# trees are in the `rexglue-v012-candidate` step (Test-RexglueV012Candidate in tools/_test_runner.ps1).
+# trees are in the `rexglue-active-candidate` step (the active stack) and the `rexglue-v012-candidate` step (the historical
+# v0.12.0 stack in its own workspace), both Test-RexglueCandidate in tools/_test_runner.ps1.
 # Counts come from the patch directories and from the ledger; none is a literal.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

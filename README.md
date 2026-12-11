@@ -72,7 +72,7 @@ The translation needs further runtime validation after its latest corrections, s
 ## Performance
 
 - **Frame rates**: 30 (Original), 60 (Recommended, the default), 90, 120, 144, 165, 240 and **Unlimited**. Game speed stays the same at every rate.
-- **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, no speed build-up running down stairs and slopes, fewer characters stuck in walls, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
+- **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, no speed build-up running down stairs and slopes, fewer characters stuck in walls, walking and panicked running citizens no longer get faster with the frame rate, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Frame pacing**: at 30 and 60 FPS the game catches up when the PC misses a frame, so game time keeps its normal speed. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a dip keeps the game at normal speed without upsetting its physics.
 - **Lower CPU overhead and better scaling** at high frame rates, with improved performance in demanding city scenes and better use of modern CPUs.
 - **Faster graphics command processing**, with less repeated GPU state work, fewer redundant memory uploads, and less render-target and texture-sampler work per draw. Compiled shaders are cached in `user_data`, so they are not rebuilt at every start.

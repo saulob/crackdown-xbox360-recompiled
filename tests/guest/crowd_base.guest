@@ -1,0 +1,25 @@
+# Base guest: kind role symbol
+run crowd_update sub_82338220
+run crowd_steer sub_823376C8
+run crowd_neighbors sub_82337AB0
+run crowd_avoid sub_82338A68
+run crowd_push sub_823414C0
+run crowd_apply sub_82341740
+run crowd_alloc sub_823315E0
+run crowd_integrate sub_82331198
+run crowd_clip_reset sub_823401D0
+run crowd_ground sub_82343008
+run crowd_touched sub_82343480
+run crowd_collide sub_82344A78
+run crowd_threat sub_82338938
+host crowd_path_check sub_82337E80
+host crowd_zone sub_82335C80
+host crowd_ground_ray sub_82495FE0
+host crowd_ray_begin sub_829887F8
+host crowd_ray_cast sub_82981E40
+host crowd_ray_end_a sub_82981F68
+host crowd_ray_end_b sub_829880B0
+host crowd_event sub_82340870
+host crowd_arrival_a sub_82331228
+host crowd_arrival_b sub_82330E08
+value kTitleUpdate6 0

@@ -104,6 +104,31 @@ registers = ["f0"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x8236D92C
+name = "crackdown_crowd_move_step"
+registers = ["f0"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8236DAA8
+name = "crackdown_crowd_smoothing_step"
+registers = ["ctx"]
+after_instruction = true
+
+# The crowd's pedestrian pool hands a slot to a new pedestrian here (r3): per-pedestrian timing state starts clean.
+[[midasm_hook]]
+address = 0x82366814
+name = "crackdown_crowd_ped_spawn"
+registers = ["r3"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82366368
+name = "crackdown_crowd_integrate_step"
+registers = ["ctx"]
+after_instruction = true
+
+[[midasm_hook]]
 address = 0x8244D8D4
 name = "crackdown_cosmetic_timer_step"
 registers = ["f13"]

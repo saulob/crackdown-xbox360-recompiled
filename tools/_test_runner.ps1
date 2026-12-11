@@ -357,6 +357,33 @@ function Test-PatchSeriesApplication(
             return $result
         }
         $env:GIT_CEILING_DIRECTORIES = (Resolve-Path -LiteralPath $TempRoot).Path
+        # git archive leaves submodules empty; the ones a patch of the series touches are staged at their pinned commit.
+        $patched = @($Patches | ForEach-Object { Select-String -LiteralPath $_.Path -Pattern '^diff --git a/\S+ b/(\S+)$' } |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        foreach ($entry in @(& git @sourceArgs ls-tree -r $head 2>&1)) {
+            if ("$entry" -notmatch '^160000 commit ([0-9a-f]{40})\t(.+)$') { continue }
+            $subSha = $Matches[1]
+            $subPath = $Matches[2]
+            if (-not @($patched | Where-Object { $_.StartsWith("$subPath/") })) { continue }
+            $subRepo = Join-Path $SourceRepo $subPath
+            $subTar = Assert-SafeIsolatedPath (Join-Path $TempRoot "$stageId-sub.tar") $TempRoot $RepoRoot
+            $subDir = Assert-SafeIsolatedPath (Join-Path $stageDir $subPath) $stageDir $RepoRoot
+            if (-not (Test-Path -LiteralPath (Join-Path $subRepo '.git'))) {
+                $result.Code = 78
+                $result.Detail = "BLOCKED: submodule $subPath is not checked out in '$SourceRepo'; cannot stage the $Platform series"
+                return $result
+            }
+            New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+            $subOut = & git -C $subRepo archive --format=tar --output $subTar $subSha 2>&1
+            if ($LASTEXITCODE -eq 0) { $subOut = & tar -xf $subTar -C $subDir 2>&1 }
+            $subExit = $LASTEXITCODE
+            if (Test-Path -LiteralPath $subTar) { Remove-Item -LiteralPath $subTar -Force }
+            if ($subExit -ne 0) {
+                $result.Code = 1
+                $result.Detail = "FAIL: staging submodule $subPath for $Platform failed: $($subOut -join ' ')"
+                return $result
+            }
+        }
         foreach ($p in $Patches) {
             $checkOut = & git @applyArgs --check $p.Path 2>&1
             if ($LASTEXITCODE -ne 0) {
@@ -522,16 +549,41 @@ function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Re
     return [pscustomobject]@{ Code = $(if ($failures -gt 0) { 1 } else { 0 }); Skip = ''; Lines = $lines.ToArray(); Hidden = @(); Shown = $lines.ToArray() }
 }
 
-function Test-RexglueV012Candidate([string]$RepoRoot, [string]$SourceRepo) {
+# The source workspace a stack is pinned to, whatever stack is active: the default folder under out\ named by the stack's
+# own baseline, ready at its commit, or an empty string. Overrides of the active workspace never apply to it.
+function Get-RexglueStackWorkspace([string]$RepoRoot, [string]$Stack) {
+    $pinned = (Get-RexglueLayout $RepoRoot 'Release' $Stack).Baseline
+    $path = Join-Path $RepoRoot (Join-Path 'out' (Get-SdkWorkspaceFolderName $pinned))
+    Assert-SdkWorkspaceSafe $RepoRoot $path
+    if ((Get-SdkWorkspaceState $path $pinned).State -eq 'ready') { return $path }
+    return ''
+}
+
+# Replays one patch stack on its pinned upstream commit for both platforms and checks the final trees. $SourceRepo must be
+# the workspace pinned by that stack's baseline.env; a workspace at another commit fails instead of being used.
+function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$SourceRepo) {
     $lines = [Collections.Generic.List[string]]::new()
     $code = 0
+    if (-not (Get-RexglueLayout $RepoRoot 'Release' $Stack).Modular) {
+        return [pscustomobject]@{ Code = 0; Skip = "$Stack is the two-library rollback stack; Test-RexgluePatchSeries covers it"; Lines = @(); Hidden = @(); Shown = @() }
+    }
     if (-not $SourceRepo) {
         $code = 78
-        $lines.Add('No SDK source workspace at the pinned commit was found; tools\build.ps1 fetches it.')
+        $lines.Add("No SDK source workspace for $Stack at its pinned commit was found; tools\build.ps1 fetches the active one.")
     } else {
-        $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk-v0.12'
-        $baseline = '80d48f47ea2e68a5edcc8aec8ba758d8de07fefe'
+        $patchDir = Join-Path $RepoRoot "patches\$Stack"
+        $pinned = (Get-RexglueLayout $RepoRoot 'Release' $Stack).Baseline
+        $baseline = $pinned['SDK_COMMIT']
+        $version = $pinned['SDK_VERSION']
+        $ledgerFile = Join-Path $RepoRoot ('docs\rexglue-' + ($Stack -replace '^rexglue-sdk-', '') + '-migration-ledger.md')
+        $lines.Add("$Stack pins ReXGlue $version at $baseline")
+        $unpinned = $baseline -notmatch '^[0-9a-f]{40}$' -or $pinned['SDK_TAG'] -ne "v$version"
+        if ($unpinned) {
+            $code = 1
+            $lines.Add("FAIL: $Stack baseline.env does not pin a full commit and the tag v$version")
+        }
         foreach ($platform in 'windows', 'linux') {
+            if ($unpinned) { break }
             try {
                 $patches = @(Get-PlatformPatches $patchDir $platform)
                 $touched = @{}
@@ -543,10 +595,21 @@ function Test-RexglueV012Candidate([string]$RepoRoot, [string]$SourceRepo) {
                     }
                 }
                 $overlaps = @($touched.Values | Where-Object { $_ -gt 1 }).Count
-                $lines.Add("$platform candidate has $overlaps source files touched by multiple patches")
-                $ledger = Read-RexgluePatchLedger (Join-Path $RepoRoot 'docs\rexglue-v0.12-migration-ledger.md')
+                $lines.Add("$platform series has $overlaps source files touched by multiple patches")
+                $ledger = Read-RexgluePatchLedger $ledgerFile
+                $final = [regex]::Match([IO.File]::ReadAllText($ledgerFile), '\*\*Final inventory\*\*: `(\d+)` patches \(`(\d+)` Windows, `(\d+)` Linux\)')
+                if ($final.Success) {
+                    $stated = [int]$final.Groups[$(if ($platform -eq 'windows') { 2 } else { 3 })].Value
+                    if ($stated -ne $patches.Count) {
+                        throw "The ledger states $stated $platform patches in the final inventory, the series has $($patches.Count)"
+                    }
+                }
                 $verify = {
                     param($Tree, $Platform)
+                    $cmake = [IO.File]::ReadAllText((Join-Path $Tree 'CMakeLists.txt'))
+                    if ($cmake -notmatch ('(?m)^\s*VERSION\s+' + [regex]::Escape($version) + '\s*$')) {
+                        throw "The pinned tree is not ReXGlue $version"
+                    }
                     $inventory = [IO.File]::ReadAllText((Join-Path $Tree 'cmake/rexglue_export_targets.cmake'))
                     $sdk = [IO.File]::ReadAllText((Join-Path $Tree 'cmake/rexglue_sdk.cmake'))
                     foreach ($target in 'rexbase', 'rexppc', 'rexkernel', 'rexapp', 'rexfilesystem',
@@ -654,6 +717,21 @@ function Test-RexglueV012Candidate([string]$RepoRoot, [string]$SourceRepo) {
                 $code = 1
                 $lines.Add("FAIL: $platform candidate validation: $($_.Exception.Message)")
             }
+        }
+        if (-not $unpinned) {
+            $inputs = Get-RexglueRuntimeInputs (Get-RexglueLayout $RepoRoot 'Release' $Stack) 'patched'
+            $reference = Get-RexglueInputsSha256 $inputs
+            $lastPatch = @($inputs.Keys | Where-Object { $_ -like 'patch.0*' })[-1]
+            foreach ($changed in @('baseline.SDK_COMMIT', $lastPatch)) {
+                $mutated = [ordered]@{}
+                foreach ($k in $inputs.Keys) { $mutated[$k] = $inputs[$k] }
+                $mutated[$changed] = '0' * 64
+                if ((Get-RexglueInputsSha256 $mutated) -eq $reference) {
+                    $code = 1
+                    $lines.Add("FAIL: changing $changed did not change the $Stack runtime fingerprint")
+                }
+            }
+            $lines.Add("$Stack runtime fingerprint $($reference.Substring(0, 12)) follows the pinned commit and every patch hash")
         }
     }
     $hidden = if ($code -ne 0) { $lines.ToArray() } else { @() }

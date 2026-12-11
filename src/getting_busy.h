@@ -10,6 +10,7 @@
 namespace crackdown {
 
 inline constexpr char kGettingBusySetting[] = "crackdown_getting_busy_enabled";
+inline constexpr char kStoredGettingBusySetting[] = "crackdown.getting_busy_enabled";
 
 // The player's settings file, loaded over the shipped crackdown.toml.
 inline std::filesystem::path PlayerSettingsPath(const std::filesystem::path& user_data_root) {
@@ -22,7 +23,7 @@ inline bool ParseGettingBusy(std::string_view text) {
 }
 
 // The choice stored in the player's settings file, on when it has none. The file is read as the launcher writes it: one
-// `crackdown_getting_busy_enabled = value` line at the top level.
+// `crackdown.getting_busy_enabled = value` line at the top level, or the v0.10 name of it in a file not yet migrated.
 inline bool ReadSavedGettingBusy(const std::filesystem::path& settings_file) {
   constexpr uintmax_t kMaxBytes = 1u << 20;
   std::error_code ec;
@@ -45,7 +46,7 @@ inline bool ReadSavedGettingBusy(const std::filesystem::path& settings_file) {
       return s;
     };
     const size_t equals = text.find('=');
-    if (equals == std::string_view::npos || trim(text.substr(0, equals)) != kGettingBusySetting) {
+    if (equals == std::string_view::npos || (trim(text.substr(0, equals)) != kGettingBusySetting && trim(text.substr(0, equals)) != kStoredGettingBusySetting)) {
       continue;
     }
     std::string_view value = trim(text.substr(equals + 1));

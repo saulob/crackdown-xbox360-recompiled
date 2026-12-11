@@ -117,6 +117,9 @@ void MigrateRendererSetting(const std::filesystem::path& file);
 // Renames the flat setting names ReXGlue retired in `file` (retired_settings.h), keeping the original as a .bak.
 void MigrateRetiredSettings(const std::filesystem::path& file);
 
+// Moves `file` to the current setting names and drops the settings nothing reads, keeping the original as a .bak.
+void MigrateStoredSettings(const std::filesystem::path& file);
+
 // Sets gpu.xenos.native_2x_msaa and gpu.xenos.single_sample_surfaces from the launcher's Multisampling choice.
 void ApplyMultisampling(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 

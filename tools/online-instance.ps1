@@ -67,11 +67,40 @@ $user = Join-Path $instance 'user_data'
 $settingsFile = Join-Path $user 'settings.toml'
 
 # The window placement, the online choices and the logging choice are the instance's own; the rest is copied once.
-$OwnKeys = '^\s*crackdown_(launcher_(x|y|width|height|maximized|fullscreen)|online_(enabled|name|lobby_visible|ping_display|connection_test)|detailed_logging)\s*='
-$NameKey = 'crackdown_online_name'
+$OwnSettings = '^crackdown\.(launcher_(x|y|width|height|maximized|fullscreen)|online_(enabled|name|lobby_visible|ping_display|connection_test)|detailed_logging)$'
+$NameSetting = 'crackdown.online_name'
 
-function Set-SettingLine([string[]]$Lines, [string]$Key, [string]$Value) {
-    @($Lines | Where-Object { $_ -notmatch ('^\s*' + [regex]::Escape($Key) + '\s*=') }) + "$Key = $Value"
+# The current name of the setting a line stores (flat crackdown.x, the v0.10 crackdown_x, or x inside [crackdown]),
+# or an empty string for any other line.
+function Get-SettingEntries([string[]]$Lines) {
+    $table = ''
+    foreach ($line in $Lines) {
+        $name = ''
+        if ($line -match '^\s*\[\[?\s*([^\]\s]+)\s*\]') {
+            $table = $Matches[1]
+        } elseif ($line -match '^\s*([A-Za-z0-9_.-]+)\s*=') {
+            $name = if ($table -eq '') { $Matches[1] } elseif ($table -eq 'crackdown') { 'crackdown.' + $Matches[1] } else { '' }
+            $name = $name -replace '^crackdown_', 'crackdown.'
+        }
+        [pscustomobject]@{ Line = $line; Name = $name }
+    }
+}
+
+# Replaces the setting. A file with a [crackdown] table keeps it there, because a flat crackdown.x key beside the table is
+# not valid TOML; otherwise it is a flat key above the first table, because below one it would belong to that table.
+function Set-Setting([string[]]$Lines, [string]$Name, [string]$Value) {
+    $kept = [Collections.Generic.List[string]]::new()
+    foreach ($entry in (Get-SettingEntries $Lines)) { if ($entry.Name -ne $Name) { $kept.Add($entry.Line) } }
+    $header = $kept.FindIndex([Predicate[string]]{ param($l) $l -match '^\s*\[crackdown\]\s*(#.*)?$' })
+    if ($header -ge 0) {
+        $kept.Insert($header + 1, ($Name -replace '^crackdown\.', '') + " = $Value")
+        return $kept.ToArray()
+    }
+    $at = $kept.FindIndex([Predicate[string]]{ param($l) $l -match '^\s*\[' })
+    if ($at -lt 0) { $at = $kept.Count }
+    while ($at -gt 0 -and $kept[$at - 1].Trim() -eq '') { $at-- }
+    $kept.Insert($at, "$Name = $Value")
+    return $kept.ToArray()
 }
 
 $fresh = -not (Test-Path -LiteralPath $user)
@@ -80,13 +109,14 @@ if ($fresh) {
     $lines = @('# Crackdown: online test instance settings.')
     $source = Join-Path $CopyFrom 'settings.toml'
     if (Test-Path -LiteralPath $source -PathType Leaf) {
-        $lines = @(Get-Content -LiteralPath $source | Where-Object { $_ -notmatch $OwnKeys })
+        $lines = @(Get-SettingEntries (Get-Content -LiteralPath $source) | Where-Object { $_.Name -notmatch $OwnSettings } |
+            ForEach-Object { $_.Line })
     }
-    $lines = Set-SettingLine $lines $NameKey ('"' + $OnlineName + '"')
-    $lines = Set-SettingLine $lines 'crackdown_detailed_logging' 'true'
+    $lines = Set-Setting $lines $NameSetting ('"' + $OnlineName + '"')
+    $lines = Set-Setting $lines 'crackdown.detailed_logging' 'true'
     Set-Content -LiteralPath $settingsFile -Value $lines -Encoding utf8
-} elseif (-not (Select-String -LiteralPath $settingsFile -Pattern ('^\s*' + $NameKey + '\s*=') -Quiet)) {
-    Add-Content -LiteralPath $settingsFile -Value "$NameKey = `"$OnlineName`"" -Encoding utf8
+} elseif (-not (@(Get-SettingEntries (Get-Content -LiteralPath $settingsFile)) | Where-Object { $_.Name -eq $NameSetting })) {
+    Set-Content -LiteralPath $settingsFile -Value (Set-Setting (Get-Content -LiteralPath $settingsFile) $NameSetting ('"' + $OnlineName + '"')) -Encoding utf8
 }
 
 # The game holds online_instance.lock for the life of the process; a second process on the folder would not share the
@@ -110,7 +140,8 @@ Write-Host "Online test instance $($label.ToUpperInvariant())$(if ($fresh) { ' (
 Write-Host "  user folder:    $user"
 Write-Host "  settings:       $settingsFile"
 Write-Host "  identity:       $(Join-Path $user 'online_identity.ini') (made on first use; this instance has its own friend code)"
-Write-Host "  online name:    $OnlineName"
+$storedName = @(Get-SettingEntries (Get-Content -LiteralPath $settingsFile) | Where-Object { $_.Name -eq $NameSetting })[0]
+Write-Host "  online name:    $($storedName.Line -replace '^[^=]*=\s*"?([^"]*)"?.*$', '$1')"
 Write-Host "  gameplay port:  first free of UDP 7001-7004, then any free port"
 Write-Host "  online service: wss://crackdown.saulobenigno.workers.dev"
 Write-Host "  command:        & `"$Executable`" --game_data_root=`"$GameData`" --user_data_root=`"$user`""

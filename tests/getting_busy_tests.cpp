@@ -436,7 +436,7 @@ void TestSourcesUseTheSharedPlumbing() {
   std::printf("the setting is registered as a restart-bound game setting\n");
   const fs::path src = fs::path(CRACKDOWN_SRC_DIR);
   CHECK(check::ReadText(src / "settings.h").find("getting_busy_enabled") != std::string::npos);
-  CHECK(check::ReadText(src / "setting_access.cpp").find("crackdown_getting_busy_enabled") != std::string::npos);
+  CHECK(check::ReadText(src / "setting_names.h").find("crackdown_getting_busy_enabled") != std::string::npos);
   CHECK(check::ReadText(src / "settings.cpp").find("kGettingBusySetting") != std::string::npos);
   CHECK(check::ReadText(src / "crackdown_app.h").find("getting_busy") != std::string::npos);
 }

@@ -1,0 +1,1 @@
+crackdown_add_test(crowd_move_step_tests SOURCES crowd_move_step_tests.cpp)

@@ -142,6 +142,15 @@ constexpr float ScalePerOriginalStep(float per_step, double steps) {
   return steps > 0.0 ? float(double(per_step) * steps) : per_step;
 }
 
+// A per-update blend factor the title sized for its 1/30 s step: the factor that, applied once, closes as much of the
+// gap to a steady target as the original factor applied `steps` times. Exactly the original at one step.
+inline float BlendPerOriginalStep(float alpha, double steps) {
+  if (steps == 1.0 || !(steps > 0.0) || !(alpha > 0.0f) || !(alpha < 1.0f)) {
+    return alpha;
+  }
+  return float(-std::expm1(steps * std::log1p(-double(alpha))));
+}
+
 // A frame's whole milliseconds for the title's integer frame-time sites, never 0: the camera divides by its time step.
 // A frame shorter than a millisecond takes one and the next frames pay it back, so the total stays exact.
 inline constexpr double kMaxFrameMsDebt = 2.0;

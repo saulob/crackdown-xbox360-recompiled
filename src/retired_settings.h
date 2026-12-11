@@ -36,10 +36,14 @@ inline std::string_view RetiredSettingTarget(std::string_view key) {
   return {};
 }
 
-// Renames the retired keys of the top-level `name = value` lines. When the file already sets the new name, that line
-// wins and the retired one is dropped. Lines under a [table] header, comments and every other byte stay as they are, so
-// a second run changes nothing.
-inline std::string MigrateRetiredSettingNames(const std::string& text) {
+// Renames top-level keys that `target` maps to another name; an existing new name wins and the old line is dropped.
+// Everything else stays byte for byte.
+template <typename Target>
+std::string RenameTopLevelSettings(const std::string& text, Target&& target_of) {
+  const auto target_for = [&](std::string_view key) -> std::string {
+    std::string target = key.empty() ? std::string() : std::string(target_of(key));
+    return target == key ? std::string() : target;
+  };
   struct Key {
     std::string_view name;
     size_t begin = 0;
@@ -81,7 +85,7 @@ inline std::string MigrateRetiredSettingNames(const std::string& text) {
   bool any_retired = false;
   std::set<std::string, std::less<>> set_names;
   for_each_line([&](std::string_view, const Key& key) {
-    if (!RetiredSettingTarget(key.name).empty()) {
+    if (!target_for(key.name).empty()) {
       any_retired = true;
     } else if (!key.name.empty()) {
       set_names.emplace(key.name);
@@ -94,7 +98,7 @@ inline std::string MigrateRetiredSettingNames(const std::string& text) {
   std::string migrated;
   migrated.reserve(text.size());
   for_each_line([&](std::string_view line, const Key& key) {
-    const std::string_view target = RetiredSettingTarget(key.name);
+    const std::string target = target_for(key.name);
     if (target.empty()) {
       migrated.append(line);
       return;
@@ -107,6 +111,10 @@ inline std::string MigrateRetiredSettingNames(const std::string& text) {
     migrated.append(line.substr(key.end));
   });
   return migrated;
+}
+
+inline std::string MigrateRetiredSettingNames(const std::string& text) {
+  return RenameTopLevelSettings(text, RetiredSettingTarget);
 }
 
 // The launcher once had its own language; the game language setting now decides it. The old line is dropped so it can
@@ -144,6 +152,66 @@ inline std::string DropRetiredLauncherLanguage(const std::string& text) {
     out.append(line);
   }
   return out;
+}
+
+// Settings nothing reads any more; only these exact top-level names are dropped.
+inline constexpr std::array<std::string_view, 6> kDeadSettingNames = {
+    "crackdown_upscaler", "crackdown_upscale_quality", "present_fsr_quality_mode", "gpu_plugin", "present_effect",
+    "log_max_files",
+};
+
+inline std::string DropDeadSettingNames(const std::string& text) {
+  const auto trimmed = [](std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
+      s.remove_prefix(1);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+      s.remove_suffix(1);
+    }
+    return s;
+  };
+  std::string out;
+  out.reserve(text.size());
+  bool top_level = true;
+  for (size_t start = 0; start < text.size();) {
+    const size_t end = text.find('\n', start);
+    const size_t next = end == std::string::npos ? text.size() : end + 1;
+    const std::string_view line(text.data() + start, next - start);
+    start = next;
+    const std::string_view content = trimmed(line);
+    if (content.starts_with('[')) {
+      top_level = false;
+    } else if (top_level && !content.starts_with('#')) {
+      const size_t eq = content.find('=');
+      if (eq != std::string_view::npos) {
+        const std::string_view key = trimmed(content.substr(0, eq));
+        bool dead = false;
+        for (const std::string_view name : kDeadSettingNames) {
+          dead = dead || key == name;
+        }
+        if (dead) {
+          continue;
+        }
+      }
+    }
+    out.append(line);
+  }
+  return out;
+}
+
+// Drops dead settings and renames stored names through `stored_name`; a rename that would make the file invalid TOML
+// (a flat `crackdown.x` beside a [crackdown] table) is not applied.
+template <typename StoredName, typename IsValid>
+std::string MigrateStoredSettingNames(const std::string& text, StoredName&& stored_name, IsValid&& is_valid) {
+  const std::string pruned = DropDeadSettingNames(text);
+  const std::string renamed = RenameTopLevelSettings(pruned, stored_name);
+  const bool was_valid = is_valid(text);
+  for (const std::string* candidate : {&renamed, &pruned}) {
+    if (!was_valid || is_valid(*candidate)) {
+      return *candidate;
+    }
+  }
+  return text;
 }
 
 }  // namespace crackdown
