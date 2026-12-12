@@ -3,18 +3,25 @@
   "game": "Crackdown",
   "system": "Xbox 360",
   "type": "recomp",
-  "original": {
-    "revision": "1.0"
-  },
+  "original": [
+    {
+      "revision": "Original (TU0)",
+      "serial": "4D5307DC"
+    },
+    {
+      "revision": "Title Update 6 (0.0.6.1)",
+      "serial": "4D5307DC"
+    }
+  ],
   "project": "Crackdown Recompiled",
   "status": "released",
   "targets": [
-    "Windows",
-    "Linux",
+    "Windows x64",
+    "Linux x86-64",
     "Steam Deck"
   ],
-  "toolchain": "Rexglue",
-  "approach": "Static recompilation of the original Xbox 360 retail version to native PC code using ReXGlue",
+  "toolchain": "ReXGlue SDK 0.14.0",
+  "approach": "Static recompilation of the original Xbox 360 game code, Base and Title Update 6, to native PC code using ReXGlue",
   "maintainers": [
     {
       "name": "saulob",
@@ -27,15 +34,32 @@
       "url": "https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest"
     },
     {
+      "label": "Release v1.0.0",
+      "url": "https://github.com/saulob/crackdown-xbox360-recompiled/releases/tag/v1.0.0"
+    },
+    {
       "label": "Reddit announcement",
       "url": "https://www.reddit.com/r/recomps/comments/1x7z5r0/crackdown_recompiled_for_pc_native_windows/"
     }
   ],
   "tags": [
     "launcher",
-    "high-fps",
-    "ultrawide",
-    "achievements"
+    "Online Co-op",
+    "Native HD interface",
+    "Free Aim",
+    "Keyboard and mouse",
+    "Cheats",
+    "High FPS",
+    "Ultrawide",
+    "Achievements",
+    "Brazilian Portuguese",
+    "Korean",
+    "Traditional Chinese",
+    "Linux",
+    "Steam Deck",
+    "DLC support",
+    "Title Update 6",
+    "ReXGlue SDK 0.14.0"
   ],
-  "notes": "Public native Windows release with experimental Linux/Steam Deck AppImage support. Includes the TRG launcher, rendering up to 4x resolution, frame rates up to 240 FPS and Unlimited, native ultrawide and super ultrawide aspect ratios, internal render resolution scaling, offline achievements, language selection, Skip Intro, GPU selection on Windows, and portable user data."
+  "notes": "Public native Windows x64 release 1.0.0, the primary platform. Experimental native Linux x86-64 and Steam Deck support through a Vulkan AppImage, not Proton or Wine, not yet validated on real hardware. Runs the original disc version (Title ID 4D5307DC, TU0) and Title Update 6 in the same program, with saves kept apart for each. Features: two-player online campaign co-op through the port's own service (Quick Match, Custom Match, Join Friend, Invite and Host), where Base and Title Update 6 players never meet; native HD interface drawn at the render resolution, with render resolutions up to 4x the original 1280x720; 30 to 240 FPS and Unlimited; native 21:9 and 32:9 ultrawide support; Free Aim with the game's own over-the-shoulder camera; keyboard and mouse controls with remappable keys; in-game and launcher cheats; offline achievements with original icons and Gamerscore; an exclusive Brazilian Portuguese translation with the original English voices; 13 language options, with Korean and Traditional Chinese as text only; DLC support for the Four-Play Pack and Free-For-All Pack installed from your own packages; and the TRG launcher with portable user data. You need your own Crackdown disc. No game files are included."
 }
