@@ -755,6 +755,11 @@ void TestPipelineWaitAndPerformanceSummary() {
   CHECK(shared.find("src/gpu/xenos/pipeline_creation.h") != std::string::npos);
   CHECK(shared.find("src/gpu/xenos/performance_summary.h") != std::string::npos);
   CHECK(shared.find("d3d12/") == std::string::npos);
+  CHECK(ChangedLinesContain(shared, "+    return Bottleneck::kFrameLimit;"));
+  CHECK(ChangedLinesContain(shared, "+      ++totals_.budget_skipped;"));
+  CHECK(ChangedLinesContain(shared, "+f64 XenosGraphicsDriverBase::GetVblankIntervalMs() const {"));
+  CHECK(ChangedLinesContain(shared, "+        slot.first_draw_share_sum += std::min(1.0, double(slot.first_draw) / draws);"));
+  CHECK(shared.find("native_scale") == std::string::npos);
 
   const std::string d3d12 = ReadPatch("0188-");
   CHECK(ChangedLinesContain(d3d12, "+      !pipeline_wait_.Wait([this, pipeline_handle](PipelineWaitBudget::Clock::time_point deadline) {"));

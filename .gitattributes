@@ -17,3 +17,6 @@ patches/appimage-runtime/* text eol=lf
 
 # The TRG Launcher patches are applied to a build-tree copy; keep them byte-stable across checkouts.
 patches/trg-launcher/* text eol=lf
+
+# A blank source line is a single-space context line in a unified diff; it is not trailing whitespace in a patch.
+patches/**/*.patch whitespace=-trailing-space

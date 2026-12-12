@@ -13,6 +13,7 @@
   .\tools\build-patched-rexruntime.ps1           # build and install the patched files
   .\tools\build-patched-rexruntime.ps1 -Check    # report whether the installed files are current
   .\tools\build-patched-rexruntime.ps1 -Check -Staged build   # also require the DLLs in a build folder to be those files
+  .\tools\build-patched-rexruntime.ps1 -Check -Staged "$PWD\build" -Reconcile   # first remove other configurations' DLLs and restage
   .\tools\build-patched-rexruntime.ps1 -Restore  # put the stock release files back
   .\tools\build-patched-rexruntime.ps1 -Codegen  # build the codegen tool from the codegen patches (tools\codegen.ps1 runs this)
 #>
@@ -20,6 +21,7 @@ param(
     [string]$WorkDir,  # ReXGlue source and build folder; default: out\rexglue-sdk-<version>-<commit>, fetched by the build
     [switch]$Check,
     [string]$Staged,  # with -Check: a build folder whose DLLs must be the installed ones
+    [switch]$Reconcile,  # with -Check -Staged: first delete the other configurations' runtime DLLs there and restage the installed ones
     [switch]$Restore,
     [switch]$Codegen,
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
@@ -188,8 +190,12 @@ function Install-RexglueRuntime($Layout, [string]$Src, $Built, $Inputs) {
 }
 
 if ($Check) {
+    if ($Reconcile -and -not $Staged) { throw '-Reconcile needs -Staged' }
     $problems = @(Get-RexglueInstallProblems $Layout)
-    if ($Staged) { $problems += @(Get-RexglueStagingProblems $Layout $Staged $Config) }
+    if ($Staged) {
+        if ($Reconcile -and -not $problems.Count) { Update-RexglueStaging $Layout $Staged $Config }
+        $problems += @(Get-RexglueStagingProblems $Layout $Staged $Config)
+    }
     foreach ($problem in $problems) { Write-Host "  $problem" -ForegroundColor Red }
     if ($problems.Count) { exit 1 }
     Write-Host "ReXGlue patches: current ($(Get-RexglueSummary $Layout))"

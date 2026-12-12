@@ -8,6 +8,7 @@
 #
 #   tools/build-patched-rexruntime.sh SDK_DIR [WORK_DIR]    build and install (network needed the first time)
 #   tools/build-patched-rexruntime.sh --check SDK_DIR [--config CONFIG] [--staged DIR]   verify only
+#   tools/build-patched-rexruntime.sh --reconcile-staged SDK_DIR CONFIG DIR [--root ROOT]   remove other configurations' libraries, restage
 #   tools/build-patched-rexruntime.sh --list                print the patches applied here, in order, and the fingerprint
 #   tools/build-patched-rexruntime.sh --stress SDK_DIR BUILD_DIR   run the allocator stress test (see below)
 #   tools/build-patched-rexruntime.sh --loader-test SDK_DIR BUILD_DIR   run the RenderDoc detection test (see below)
@@ -270,6 +271,40 @@ check_staged() {  # SDK_DIR CONFIG DIR: DIR holds the SDK's runtime libraries of
   return "$problems"
 }
 
+reconcile_staged() {  # SDK_DIR CONFIG DIR ROOT: DIR keeps the program and its settings; only the runtime libraries change
+  local sdk="$1" config="$2" dir="$3" root="$4" real realroot realsdk rel expected other name
+  [ -n "$dir" ] || fail "refusing to reconcile the staging folder: the path is empty"
+  case "$dir" in /*) ;; *) fail "refusing to reconcile the staging folder: the path is not absolute: $dir" ;; esac
+  real="$(realpath -e -- "$dir" 2>/dev/null)" || fail "refusing to reconcile a missing folder: $dir"
+  [ "$real" = "$(realpath -sm -- "$dir")" ] || fail "refusing to reconcile a folder behind a link: $dir"
+  realroot="$(realpath -e -- "$root" 2>/dev/null)" || fail "refusing to reconcile: the repository root is missing: $root"
+  [ "$realroot" != / ] || fail "refusing to reconcile: the repository root is /"
+  case "$real/" in "$realroot"/?*) ;; *) fail "refusing to reconcile the staging folder outside the repository: $real" ;; esac
+  rel="${real#"$realroot"/}"
+  case "/$rel/" in */.git/* | */.claude/*) fail "refusing to reconcile a protected folder: $real" ;; esac
+  realsdk="$(realpath -sm -- "$sdk")"
+  case "$real/" in "$realsdk"/*) fail "refusing to reconcile the SDK folder: $real" ;; esac
+  case "$realsdk/" in "$real"/*) fail "refusing to reconcile an ancestor of the SDK folder: $real" ;; esac
+  [ -f "$real/CMakeCache.txt" ] || fail "refusing to reconcile a folder that is not a CMake build folder: $real"
+  expected="$(rexglue_staged_names "$BASELINE_FILE" "$config")" || fail "unknown configuration '$config'"
+  for other in Debug RelWithDebInfo Release; do
+    [ "$other" != "$config" ] || continue
+    for name in $(rexglue_staged_names "$BASELINE_FILE" "$other"); do
+      case " $(echo $expected) " in *" $name "*) continue ;; esac
+      if [ -L "$real/$name" ] || [ -f "$real/$name" ]; then
+        rm -f -- "$real/$name" || fail "could not remove $real/$name"
+        echo "Removed $name ($other runtime) from the $config output"
+      elif [ -e "$real/$name" ]; then
+        fail "refusing to remove $real/$name, which is not a regular file"
+      fi
+    done
+  done
+  for name in $expected; do
+    [ -f "$sdk/lib/$name" ] || continue
+    cmp -s "$sdk/lib/$name" "$real/$name" || { cp -L -- "$sdk/lib/$name" "$real/$name"; echo "Restaged $name from the SDK"; }
+  done
+}
+
 stock_zip() { echo "$(dirname "$1")/rexglue-sdk-$SDK_VERSION-linux-amd64.zip"; }
 stock_file() {  # SDK_DIR LEAF OUT_FILE: one stock release file, from the SDK download kept beside SDK_DIR
   local zip
@@ -293,6 +328,13 @@ stage_runtime() {  # SDK_DIR STAGE_DIR: the Release runtime libraries, as the SD
   local name
   for name in $(rexglue_staged_names "$BASELINE_FILE" Release); do cp -L "$1/lib/$name" "$2/"; done
 }
+
+if [ "${1:-}" = --reconcile-staged ]; then
+  [ $# -eq 4 ] || [ $# -eq 6 ] || fail "usage: $0 --reconcile-staged SDK_DIR CONFIG DIR [--root ROOT]"
+  [ $# -eq 4 ] || [ "$5" = --root ] || fail "usage: $0 --reconcile-staged SDK_DIR CONFIG DIR [--root ROOT]"
+  reconcile_staged "$2" "$3" "$4" "${6:-$ROOT}"
+  exit 0
+fi
 
 if [ "${1:-}" = --list ]; then
   printf '%s\n' "${PATCHES[@]}"

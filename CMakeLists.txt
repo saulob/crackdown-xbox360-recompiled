@@ -353,19 +353,32 @@ if(WIN32)
     set(CRACKDOWN_REXGLUE_CHECK "${CMAKE_COMMAND}" -E env --unset=PSModulePath
         "${CRACKDOWN_WINDOWS_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.ps1" -Check -Config $<CONFIG>)
-    set(CRACKDOWN_REXGLUE_STAGED -Staged)
+    set(CRACKDOWN_REXGLUE_STAGED -Reconcile -Staged)
+    set(CRACKDOWN_REXGLUE_RECONCILE "")
 else()
     find_program(CRACKDOWN_BASH bash REQUIRED)
     set(CRACKDOWN_REXGLUE_CHECK "${CRACKDOWN_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.sh"
         --check "${CRACKDOWN_SDK_DIR}" --config $<CONFIG>)
     set(CRACKDOWN_REXGLUE_STAGED --staged)
+    set(CRACKDOWN_REXGLUE_RECONCILE "${CRACKDOWN_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.sh"
+        --reconcile-staged "${CRACKDOWN_SDK_DIR}" $<CONFIG> "$<TARGET_FILE_DIR:crackdown>")
 endif()
 add_custom_target(crackdown_rexglue_check COMMAND ${CRACKDOWN_REXGLUE_CHECK} VERBATIM)
 add_dependencies(crackdown crackdown_rexglue_check)
-add_custom_target(crackdown_rexglue_staging ALL
-    COMMAND ${CRACKDOWN_REXGLUE_CHECK} ${CRACKDOWN_REXGLUE_STAGED} "$<TARGET_FILE_DIR:crackdown>"
-    VERBATIM
-)
+# The program folder is reconciled (runtime libraries of other configurations removed, installed ones restaged) and then
+# held to the same check as before; a build folder that was used for another configuration needs no clean build.
+if(CRACKDOWN_REXGLUE_RECONCILE)
+    add_custom_target(crackdown_rexglue_staging ALL
+        COMMAND ${CRACKDOWN_REXGLUE_RECONCILE}
+        COMMAND ${CRACKDOWN_REXGLUE_CHECK} ${CRACKDOWN_REXGLUE_STAGED} "$<TARGET_FILE_DIR:crackdown>"
+        VERBATIM
+    )
+else()
+    add_custom_target(crackdown_rexglue_staging ALL
+        COMMAND ${CRACKDOWN_REXGLUE_CHECK} ${CRACKDOWN_REXGLUE_STAGED} "$<TARGET_FILE_DIR:crackdown>"
+        VERBATIM
+    )
+endif()
 add_dependencies(crackdown_rexglue_staging crackdown)
 
 set(CRACKDOWN_LAUNCHER_STAGED_DIR "$<TARGET_FILE_DIR:crackdown>/assets/launcher")

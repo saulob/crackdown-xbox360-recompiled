@@ -334,6 +334,8 @@ function Build-TestCatalog {
         -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8', 'lote16') -Key 'build_prereq_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'Lote 16 incremental CMake/Ninja, PCH, runtime stamp and codegen isolation tests' `
         -Script 'tests\lote16_incremental_build_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'lote16_incremental_build_tests' -Quiet -Nominal 12))
+    $catalog.Add((Test-Step 'build staging reconciliation tests (Release and RelWithDebInfo in one build folder, stale DLLs, safe cleanup)' `
+        -Script 'tests\build_staging_reconcile_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'build_staging_reconcile_tests' -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 16 release scanner, SHA-256 and packaging transaction safety tests' `
         -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'SDK source workspace resolution and automatic runtime rebuild selection tests' `

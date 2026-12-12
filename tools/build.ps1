@@ -133,7 +133,7 @@ try {
     & $Toolchain.CMake --build $BuildDir @targets @parallel
     if ($LASTEXITCODE) { throw "Build failed ($LASTEXITCODE)" }
 
-    Sync-RexglueStaging $Layout $BuildDir $Config
+    Update-RexglueStaging $Layout $BuildDir $Config
     $problems = @(Get-CrackdownOutputProblems) + @(Get-RexglueStagingProblems $Layout $BuildDir $Config)
     if ($problems.Count) { throw "Build output is not usable: $($problems -join '; ')" }
     Write-Host 'Runtime staging: current'

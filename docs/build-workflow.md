@@ -36,6 +36,12 @@ Only the requested `-Config` is built and installed (default: `RelWithDebInfo`),
 `rexgpu-xenos`. Debug and Release keep separate runtime stamps; all configurations use the same patch set.
 Pass the same `-Config` to manual `-Check` or `-Restore` commands.
 
+One build folder can be built as Release and as RelWithDebInfo in turn. After each build the staging step deletes the
+runtime DLLs of the other configurations next to `crackdown.exe` (names from the baseline, never anything else) and
+restages the installed ones, then runs the unchanged mixed-configuration and SHA-256 checks. It refuses any folder that
+is not a CMake build folder strictly inside the repository, outside `tools\rexglue`, with no link in its path. Packaging
+and `-Run` keep the strict check. Linux does the same through `tools/build-patched-rexruntime.sh --reconcile-staged`.
+
 Toolchain detection restores `.EXE` to `PATHEXT` when missing before invoking `vswhere.exe`. This is needed when
 a Windows PowerShell process inherits an incomplete environment from WSL; builds still use native Windows paths
 and Visual Studio's Clang, LLD, CMake, Ninja and x64 SDK environment.

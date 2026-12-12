@@ -382,6 +382,19 @@ function Get-RexglueStagedNames([string]$Config, $Layout = $null) {
     return $names
 }
 
+# The DLLs of the other configurations that must not sit next to crackdown.exe of $Config, with their configuration.
+function Get-RexglueMixedStagedNames($Layout, [string]$Config) {
+    $expected = @(Get-RexglueStagedNames $Config $Layout)
+    $mixed = [ordered]@{}
+    foreach ($other in @('Debug', 'RelWithDebInfo', 'Release')) {
+        if ($other -eq $Config) { continue }
+        foreach ($name in @(Get-RexglueStagedNames $other $Layout)) {
+            if ($expected -notcontains $name -and -not $mixed.Contains($name)) { $mixed[$name] = $other }
+        }
+    }
+    return $mixed
+}
+
 # What is wrong with the DLLs next to crackdown.exe; an empty list means they are the installed files.
 function Get-RexglueStagingProblems($Layout, [string]$BuildDir, [string]$Config) {
     $problems = New-Object System.Collections.Generic.List[string]
@@ -397,15 +410,10 @@ function Get-RexglueStagingProblems($Layout, [string]$BuildDir, [string]$Config)
             $problems.Add("$name next to crackdown.exe is not the installed file`n    expected: $installed`n    actual:   $staged`n    expected SHA-256: $expected`n    actual SHA-256:   $actual`n    reason: a stale copy from an earlier build")
         }
     }
-    # Reject mixed-configuration runtime DLLs sitting beside the requested config.
-    foreach ($otherConfig in @('Debug', 'RelWithDebInfo', 'Release')) {
-        if ($otherConfig -eq $Config) { continue }
-        foreach ($otherName in @(Get-RexglueStagedNames $otherConfig $Layout)) {
-            if ($expectedNames -contains $otherName) { continue }
-            $otherPath = Join-Path $BuildDir $otherName
-            if (Test-Path -LiteralPath $otherPath -PathType Leaf) {
-                $problems.Add("mixed configuration artifact in ${Config} output: $otherName ($otherConfig)")
-            }
+    $mixed = Get-RexglueMixedStagedNames $Layout $Config
+    foreach ($name in $mixed.Keys) {
+        if (Test-Path -LiteralPath (Join-Path $BuildDir $name) -PathType Leaf) {
+            $problems.Add("mixed configuration artifact in ${Config} output: $name ($($mixed[$name]))")
         }
     }
     return $problems.ToArray()
@@ -425,4 +433,57 @@ function Sync-RexglueStaging($Layout, [string]$BuildDir, [string]$Config) {
             throw "Could not replace $staged (is crackdown.exe still running?): $($_.Exception.Message)"
         }
     }
+}
+
+# Refuses every build folder that is not a CMake build folder strictly inside the repository, outside the SDK folder and
+# free of links; returns its canonical path.
+function Assert-RexglueStagingFolder($Layout, [string]$BuildDir) {
+    if ([string]::IsNullOrWhiteSpace($BuildDir)) { throw 'Refusing to reconcile the staging folder: the path is empty' }
+    if (-not [IO.Path]::IsPathRooted($BuildDir)) { throw "Refusing to reconcile the staging folder: the path is not absolute: $BuildDir" }
+    $root = Get-NormalizedPath $Layout.Root
+    $full = Get-NormalizedPath $BuildDir
+    if (-not (Test-PathUnder $full $root)) { throw "Refusing to reconcile the staging folder outside the repository: $full" }
+    foreach ($segment in $full.Substring($root.Length + 1).Split('\')) {
+        if ($segment -in @('.git', '.claude')) { throw "Refusing to reconcile a protected folder: $full" }
+    }
+    $sdk = Get-NormalizedPath $Layout.SdkDir
+    if ($full -ieq $sdk -or (Test-PathUnder $full $sdk) -or (Test-PathUnder $sdk $full)) {
+        throw "Refusing to reconcile the SDK folder or one of its ancestors: $full"
+    }
+    for ($dir = $full; $dir.Length -gt $root.Length; $dir = [IO.Path]::GetDirectoryName($dir)) {
+        if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to reconcile a folder behind a link: $dir"
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $full 'CMakeCache.txt') -PathType Leaf)) {
+        throw "Refusing to reconcile a folder that is not a CMake build folder: $full"
+    }
+    return $full
+}
+
+# Deletes the runtime DLLs of the other configurations next to crackdown.exe, and nothing else; returns their names.
+function Remove-RexglueMixedStaging($Layout, [string]$BuildDir, [string]$Config) {
+    $folder = Assert-RexglueStagingFolder $Layout $BuildDir
+    $mixed = Get-RexglueMixedStagedNames $Layout $Config
+    $removed = New-Object System.Collections.Generic.List[string]
+    foreach ($name in $mixed.Keys) {
+        if ($name -ne (Split-Path $name -Leaf)) { throw "Refusing to remove a runtime name that is not a file name: $name" }
+        $path = Join-Path $folder $name
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to remove $path, which is not a regular file"
+        }
+        try { Remove-Item -LiteralPath $path -Force }
+        catch { throw "Could not remove $path (is crackdown.exe still running?): $($_.Exception.Message)" }
+        Write-Host "Removed $name ($($mixed[$name]) runtime) from the $Config output"
+        $removed.Add($name)
+    }
+    return $removed.ToArray()
+}
+
+# Makes the folder next to crackdown.exe hold the installed DLLs of $Config and none of another configuration.
+function Update-RexglueStaging($Layout, [string]$BuildDir, [string]$Config) {
+    $null = Remove-RexglueMixedStaging $Layout $BuildDir $Config
+    Sync-RexglueStaging $Layout $BuildDir $Config
 }
