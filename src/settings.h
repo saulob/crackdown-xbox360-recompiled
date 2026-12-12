@@ -65,6 +65,8 @@ class CrackdownSettings : public rex::SettingOwner {
               "next start converts");
   REX_SETTING(bool, launcher_handoff, false, "Process was started via a launcher-to-game handoff");
   REX_SETTING(rex::i32, relaunch_attempt, 0, "Bounded relaunch attempt counter to prevent relaunch loops");
+  REX_SETTING(bool, sharp_hud_text, true,
+              "Redraw the HUD's Latin text from Arial at the render resolution; off enlarges the game's own glyphs");
   REX_SETTING(std::string, button_prompts, "auto", "Controller button prompts: auto, xbox or playstation",
               rex::Allowed("auto", "xbox", "playstation"));
   REX_SETTING(rex::i32, debug_frame_dips, 0, "Debug: milliseconds of artificial frame dips");

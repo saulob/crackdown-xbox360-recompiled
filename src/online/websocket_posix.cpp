@@ -119,14 +119,16 @@ int Connect(const WsUrl& url, int timeout_ms, std::string* error) {
     fd = socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, p->ai_protocol);
     if (fd < 0) continue;
     if (::connect(fd, p->ai_addr, p->ai_addrlen) != 0 && errno != EINPROGRESS) {
-      ::close(fd), fd = -1;
+      ::close(fd);
+      fd = -1;
       continue;
     }
     pollfd pfd{fd, POLLOUT, 0};
     int so_error = 0;
     socklen_t length = sizeof(so_error);
     if (PollRetrying(&pfd, timeout_ms) != 1 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &length) != 0 || so_error) {
-      ::close(fd), fd = -1;
+      ::close(fd);
+      fd = -1;
     }
   }
   freeaddrinfo(found);
@@ -176,7 +178,8 @@ public:
           continue;
         }
       }
-      p += n, size -= size_t(n);
+      p += n;
+      size -= size_t(n);
     }
     return true;
   }
@@ -193,12 +196,18 @@ public:
           n = Ssl().SSL_read(ssl_, out, int(size));
           if (n <= 0) e = Ssl().SSL_get_error(ssl_, n);
         }
-        if (n > 0) return got = size_t(n), true;
+        if (n > 0) {
+          got = size_t(n);
+          return true;
+        }
         if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) return false;
         if (!Wait(e == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, timeout_ms)) return false;
       } else {
         const ssize_t n = ::recv(fd_, out, size, 0);
-        if (n > 0) return got = size_t(n), true;
+        if (n > 0) {
+          got = size_t(n);
+          return true;
+        }
         if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) return false;
         if (!Wait(POLLIN, timeout_ms)) return false;
       }
@@ -216,7 +225,8 @@ public:
       const size_t take = std::min(size, pending_.size());
       std::memcpy(out, pending_.data(), take);
       pending_.erase(pending_.begin(), pending_.begin() + ptrdiff_t(take));
-      out += take, size -= take;
+      out += take;
+      size -= take;
     }
     return true;
   }

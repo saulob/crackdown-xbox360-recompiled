@@ -327,9 +327,11 @@ void TestLote7SdkPatchesPresent() {
   };
   const std::string cp = read_sdk("src/gpu/xenos/d3d12/command_processor.cpp");
   CHECK(cp.find("if (!fxaa_extreme_pipeline_) {") != std::string::npos);
+#if defined(_WIN32)  // The D3D12 scaled-extent patches are .windows.patch files; the Linux tree has none of them.
   const std::string tc = read_sdk("src/gpu/xenos/d3d12/texture_cache.cpp");
   CHECK(tc.find("auto ScaledExtent =") != std::string::npos);
   CHECK(tc.find("D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP") != std::string::npos);
+#endif
   const std::string layout = read_sdk("src/xenos/texture_layout.cpp");
   CHECK(layout.find("bool is_wide = log2_width > std::max(log2_height, static_cast<u32>(1));") != std::string::npos);
   const std::string pres = read_sdk("src/gpu/xenos/host/presenter.cpp");

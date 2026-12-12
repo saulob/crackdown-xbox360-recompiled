@@ -19,8 +19,11 @@ inline constexpr uint32_t kLatinAtlasWidth = 1024;
 inline constexpr uint32_t kLatinAtlasHeight = 2048;
 inline constexpr uint32_t kGlyphPadding = 2;
 
-// The first of these that exists: Arial on Windows, Liberation Sans (metric-compatible with Arial) on Linux.
-std::optional<std::filesystem::path> FindArialCompatibleFont();
+// Shipped in the program's fonts folder: metric-compatible with Arial, the atlases' font.
+inline constexpr char kBundledTextFont[] = "LiberationSans-Regular.ttf";
+
+// The system's Arial where there is one, otherwise the bundled Liberation Sans.
+std::optional<std::filesystem::path> FindArialCompatibleFont(const std::filesystem::path& bundled_folder);
 
 // Redraws every text glyph of a Latin atlas already upscaled by `scale` (metrics' rects scaled too) from the TrueType
 // font, so text is sharp instead of interpolated. Each redrawn glyph gets a new rect in the atlas's free rows, sized to

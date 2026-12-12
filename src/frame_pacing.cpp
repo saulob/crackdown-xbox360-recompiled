@@ -363,6 +363,25 @@ void crackdown_cosmetic_timer_step(PPCRegister& step) {
   step.f64 = double(crackdown::ScalePerOriginalStep(float(step.f64), g_original_steps.load(std::memory_order_relaxed)));
 }
 
+// Title Update 6 only, after the 1/30 load of an update that counts down a timer with it and passes it on as the dt.
+void crackdown_tu6_update_step(PPCRegister& step) {
+  step.f64 = double(crackdown::ScalePerOriginalStep(float(step.f64), g_original_steps.load(std::memory_order_relaxed)));
+}
+
+// Title Update 6 only, before the `cmpwi r11,30` of a height fade over 30 ticks: r11 = ticks since it began, f0 = its
+// 0.0 end. True skips the title's 1 - ticks/30.
+bool crackdown_tu6_tick_fade(PPCRegister& elapsed, PPCRegister& fade) {
+  constexpr int32_t kWindow = 30;
+  const double steps = g_original_steps.load(std::memory_order_relaxed);
+  if (steps == 1.0) {
+    return false;
+  }
+  if (const std::optional<float> value = crackdown::FadeOverOriginalTicks(int32_t(elapsed.u32), steps, kWindow)) {
+    fade.f64 = double(*value);
+  }
+  return true;
+}
+
 double crackdown::OriginalStepsPerUpdate() {
   return g_original_steps.load(std::memory_order_relaxed);
 }

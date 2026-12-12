@@ -1,6 +1,7 @@
 // Exit Game shutdown with the real UI loop, window and input drivers: a non-UI thread asks the idle loop to quit,
 // then App::Shutdown tears the drivers, window and modules down. Each case runs in a child process, as it can hang or crash.
-// Run: crackdown_shutdown_order_tests [runs]   (Linux needs a display, e.g. Xvfb, or SDL_VIDEO_DRIVER=offscreen)
+// Run: crackdown_shutdown_order_tests [runs]   (opens a real window; Linux needs a display, e.g. Xvfb)
+// CRACKDOWN_SHUTDOWN_HEADLESS builds the same sequence on SDL's offscreen video driver: a window object, no visible window.
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <string>
 #include <thread>
 
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
 
 #include <rex/app/app.h>
@@ -44,6 +46,10 @@ constexpr auto kIdleBeforeQuit = std::chrono::milliseconds(300);
 constexpr auto kQuitLimit = std::chrono::milliseconds(3500);
 constexpr auto kChildLimit = std::chrono::seconds(15);
 
+#if defined(CRACKDOWN_SHUTDOWN_HEADLESS)
+constexpr const char* kOffscreenDriver = "offscreen";
+#endif
+
 enum ChildExit { kOk = 0, kSetupFailed = 2, kQuitTooSlow = 3 };
 
 class ShutdownApp final : public rex::app::App {
@@ -62,10 +68,20 @@ class ShutdownApp final : public rex::app::App {
 // One Exit Game shutdown. A non-UI thread requests the quit, App::Shutdown releases the input system, the window
 // and the modules. `modules_first` disconnects the modules before App::Shutdown, the reverse of its order.
 int RunChild(bool modules_first, bool pad_event) {
+#if defined(CRACKDOWN_SHUTDOWN_HEADLESS)
+  // A requested but unavailable driver fails SDL_Init instead of falling back to a visible window.
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, kOffscreenDriver);
+#endif
   ShutdownApp app;
   if (!app.Init(rex::CLIArgList::Parse(std::span<const std::string>{})) || !app.GetUI().HasWindow()) {
     return kSetupFailed;
   }
+#if defined(CRACKDOWN_SHUTDOWN_HEADLESS)
+  const char* driver = SDL_GetCurrentVideoDriver();
+  if (!driver || std::strcmp(driver, kOffscreenDriver) != 0) {
+    return kSetupFailed;
+  }
+#endif
 
   Clock::time_point quit_requested;
   std::thread module([&] {

@@ -67,7 +67,21 @@ function Start-SyntheticRun($Tests) {
 }
 
 try {
-    # 1. Path safety guards
+    # 0. Vulkan fix expectations follow the stack: Windows trees of the historical stacks have no Vulkan backend
+foreach ($stack in 'rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13') {
+    Check (-not (Test-VulkanFixesExpected $stack 'windows')) "$stack builds no Vulkan backend on Windows, so its Windows tree is not held to Vulkan fixes"
+    Check (Test-VulkanFixesExpected $stack 'linux') "$stack Linux tree is held to the Vulkan fixes"
+}
+foreach ($platform in 'windows', 'linux') {
+    Check (Test-VulkanFixesExpected 'rexglue-sdk-v0.14' $platform) "rexglue-sdk-v0.14 $platform tree is held to the Vulkan fixes"
+    Check (Test-VulkanFixesExpected 'rexglue-sdk-v0.15' $platform) "a stack after v0.14 is held to the Vulkan fixes on $platform until named historical"
+}
+$v014 = Join-Path $repoRoot 'patches\rexglue-sdk-v0.14'
+foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-draw-vertex-buffer-residency.patch') {
+    Check (@(Get-PlatformPatches $v014 'windows' | Where-Object { $_.Name -eq $name }).Count -eq 1) "the active stack applies $name on Windows"
+}
+
+# 1. Path safety guards
     foreach ($unsafe in @('', '   ', '.', '..', $repoRoot, (Split-Path $repoRoot -Parent), (Join-Path $work '.git\foo'), (Join-Path $work '.claude\bar'))) {
         $threw = $false
         try { $null = Assert-SafeIsolatedPath $unsafe $tempRoot $repoRoot } catch { $threw = $true }
@@ -191,8 +205,12 @@ try {
 
     # 6. Runtime test registration and graphical test exclusion in tests/CMakeLists.txt
     $testsCmake = [IO.File]::ReadAllText((Join-Path $repoRoot 'tests\CMakeLists.txt'))
-    foreach ($rt in @('crackdown_physical_heap_stress', 'crackdown_title_thread_shutdown_tests', 'crackdown_lote1_runtime_tests')) {
+    foreach ($rt in @('crackdown_physical_heap_stress', 'crackdown_title_thread_shutdown_tests')) {
         Check ($testsCmake.Contains($rt)) "headless runtime test '$rt' is registered in tests/CMakeLists.txt"
+    }
+    $internalCmake = [IO.File]::ReadAllText((Join-Path $repoRoot 'tests\sdk_internal\include.cmake'))
+    foreach ($rt in @('crackdown_lote1_runtime_tests', 'crackdown_lote3_audio_runtime_tests')) {
+        Check ($internalCmake.Contains($rt)) "SDK-internal runtime test '$rt' is defined in tests/sdk_internal/include.cmake"
     }
     Check (-not $testsCmake.Contains('crackdown_shutdown_order_tests')) 'graphical shutdown_order_tests is excluded from headless tests/CMakeLists.txt'
 
@@ -240,6 +258,30 @@ try {
     $badLinux = Test-PatchSeriesApplication $synRepo $synHead @($p1Obj, $pBadObj) 'linux' $tempRoot $repoRoot
     Equal $badLinux.Code 1 'failed Linux patch application reports failure (never false positive)'
     Check ($badLinux.Detail.Contains('linux') -and $badLinux.Detail.Contains('0003-bad-context.linux.patch')) 'failed Linux patch detail names platform and patch'
+
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    $posixTar = if ($gitCmd) { Join-Path (Split-Path (Split-Path $gitCmd.Source)) 'usr\bin\tar.exe' } else { '' }
+    if ($env:SystemRoot -and $posixTar -and (Test-Path -LiteralPath $posixTar)) {
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = "$(Split-Path $posixTar);$oldPath"
+            $posixFirst = Test-PatchSeriesApplication $synRepo $synHead @($p1Obj, $p2Obj) 'windows' $tempRoot $repoRoot
+        } finally { $env:PATH = $oldPath }
+        Equal $posixFirst.Code 0 "patch series staging extracts with Git's POSIX tar first on PATH ($($posixFirst.Detail))"
+    }
+
+    $pTrailPath = Join-Path $synPatches '0004-trailing-space.patch'
+    [IO.File]::WriteAllText($pTrailPath, "diff --git a/a.txt b/a.txt`n--- a/a.txt`n+++ b/a.txt`n@@ -1,3 +1,3 @@`n line1`n-line2`n+line2-ws  `n line3`n", (New-Object Text.UTF8Encoding $false))
+    $trailing = Test-PatchSeriesApplication $synRepo $synHead @([pscustomobject]@{ Name = '0004-trailing-space.patch'; Path = $pTrailPath }) 'windows' $tempRoot $repoRoot -Strict
+    Equal $trailing.Code 1 'strict series replay rejects a patch whose added line ends in whitespace'
+
+    $stackDir = 'patches/' + (Get-RexglueStackName $repoRoot)
+    $oldAttrEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $stackFiles = @(& git -C $repoRoot ls-files -- $stackDir 2>&1)
+    $notLf = @(& git -C $repoRoot check-attr eol -- @stackFiles 2>&1 | Where-Object { "$_" -notmatch ': eol: lf$' })
+    $ErrorActionPreference = $oldAttrEap
+    Check ($stackFiles.Count -gt 0 -and $notLf.Count -eq 0) "every file of the active patch stack checks out with LF, so its hashes match on every clone ($($notLf -join '; '))"
 
     $missingSrc = Test-PatchSeriesApplication (Join-Path $work 'does-not-exist') $synHead @($p1Obj) 'linux' $tempRoot $repoRoot
     Equal $missingSrc.Code 78 'missing SDK source reports BLOCKED (exit code 78)'

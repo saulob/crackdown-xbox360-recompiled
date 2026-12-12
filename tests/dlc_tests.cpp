@@ -424,6 +424,7 @@ void TestLinks() {
   }
   CHECK(env.Install(FourPlay()).status == ContentStatus::kUnsafeTarget);
   CHECK(Listing(outside) == std::set<std::string>{"keep.bin"});
+  fs::remove(env.user / kZero / kTitle);  // the temporary folder cleanup refuses to remove a tree holding a link
 }
 
 void TestFileNameCase() {

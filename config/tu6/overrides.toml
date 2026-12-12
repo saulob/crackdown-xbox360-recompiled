@@ -134,6 +134,19 @@ name = "crackdown_cosmetic_timer_step"
 registers = ["f13"]
 after_instruction = true
 
+[[midasm_hook]]
+address = 0x8254F810
+name = "crackdown_tu6_update_step"
+registers = ["f29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x825676E8
+name = "crackdown_tu6_tick_fade"
+registers = ["r11", "f0"]
+after_instruction = false
+jump_address_on_true = 0x82567714
+
 # Free Aim: the camera takes its aim view on the lock flag, which only a locked target raises.
 [[midasm_hook]]
 address = 0x822B1D94

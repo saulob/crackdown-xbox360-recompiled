@@ -115,5 +115,6 @@ and a header that fails verification or a pack without the capability is left as
 
 ## Known gaps
 
-- Three Title Update 6 functions use the exact 1/30 step with no base counterpart and are not scaled above 30 FPS:
-  8221e810, 8254f7d8 and 82567548. These need a runtime check at 60 and 120 FPS.
+- The two Title Update 6 routines that stepped with an exact 1/30 (8254f7d8 and 82567548) are scaled above 30 FPS by
+  `crackdown_tu6_update_step` and `crackdown_tu6_tick_fade`; the third (8221e810) uses 1/30 as a look-ahead and needs no
+  change. They still need a runtime check at 60 and 120 FPS.

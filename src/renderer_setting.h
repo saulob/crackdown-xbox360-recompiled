@@ -15,6 +15,22 @@ inline bool IsSupportedRendererName(std::string_view name, bool d3d12_available 
   return name == "any" || name == "vulkan" || (name == "d3d12" && d3d12_available);
 }
 
+// Whether the gpu setting starts the Vulkan backend: the SDK resolves "any" (or an unset value) to Direct3D 12 where it
+// exists, and a list starts with the first driver it names.
+inline bool SelectsVulkan(std::string_view driver, bool d3d12_available = kD3d12Available) {
+  driver = driver.substr(0, driver.find(','));
+  while (!driver.empty() && (driver.front() == ' ' || driver.front() == '\t')) {
+    driver.remove_prefix(1);
+  }
+  while (!driver.empty() && (driver.back() == ' ' || driver.back() == '\t')) {
+    driver.remove_suffix(1);
+  }
+  if (driver.empty() || driver == "any") {
+    return !d3d12_available;
+  }
+  return driver == "vulkan";
+}
+
 // A renderer name the runtime cannot select (empty, retired such as "xenos", or a backend this platform lacks) makes
 // the graphics module fail at startup. The line is dropped so the default renderer applies; every other byte is kept.
 inline std::string DropUnusableRendererSetting(const std::string& text, bool d3d12_available = kD3d12Available) {

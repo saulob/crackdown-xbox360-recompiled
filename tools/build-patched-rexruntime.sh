@@ -198,6 +198,21 @@ sdk_identity_problems() {  # SDK_DIR
   fi
 }
 
+# The imported SDL3::SDL3-shared target links the versioned file, and the stock archive holds that name and libSDL3.so as
+# copies of libSDL3.so.0, not links. They stay stock unless they follow the rebuilt libSDL3.so.0, and a stock one needs a
+# newer glibc than the one the runtime is built on.
+sdl3_aliases() {  # SDK_DIR: "ALIAS_PATH MAIN_LEAF" for every other name the SDK's SDL3 files carry
+  local sdk="$1" suffix path
+  [ "$MODULAR" = 1 ] || return 0
+  for suffix in "" rd; do
+    [ -f "$sdk/lib/libSDL3$suffix.so.0" ] || continue
+    for path in "$sdk/lib/libSDL3$suffix.so" "$sdk"/lib/libSDL3$suffix.so.[0-9]*.[0-9]*.[0-9]*; do
+      { [ -e "$path" ] || [ -L "$path" ]; } && echo "$path libSDL3$suffix.so.0"
+    done
+  done
+  return 0
+}
+
 check_stamp() {  # SDK_DIR
   local sdk="$1" stamp="$1/$STAMP_NAME" problems=0 lib actual line identity listed leaf
   command -v "$CXX" >/dev/null || { echo "  $CXX not found" >&2; return 1; }
@@ -233,6 +248,11 @@ check_stamp() {  # SDK_DIR
     fi
   done
   if [ "$MODULAR" = 1 ]; then
+    while read -r alias main; do
+      [ -n "$alias" ] || continue
+      [ "$(sha "$alias")" = "$(sha "$sdk/lib/$main")" ] ||
+        { echo "  ${alias#"$sdk"/} is not the rebuilt $main (run tools/build-patched-rexruntime.sh $sdk)" >&2; problems=1; }
+    done < <(sdl3_aliases "$sdk")
     for leaf in $(header_leaves); do
       grep -q "^[0-9a-f]\{64\}  $leaf\$" "$stamp" || { echo "  header $leaf is not in $STAMP_NAME" >&2; problems=1; continue; }
       [ -f "$sdk/$leaf" ] || { echo "  missing header: $leaf" >&2; problems=1; continue; }
@@ -509,6 +529,9 @@ done
 rm -f "$SDK/$STAMP_NAME"
 # --remove-destination replaces the symbolic links the SDK archive holds instead of writing through them.
 for lib in "${LIBS[@]}"; do cp --remove-destination "$(built_lib "$lib")" "$SDK/$lib"; done
+while read -r alias main; do
+  [ -z "$alias" ] || ln -sf "$main" "$alias"
+done < <(sdl3_aliases "$SDK")
 # The headers the patches change, so the project compiles against what the runtime was built with.
 for leaf in $(header_leaves); do
   [ -f "$SRC/$leaf" ] || fail "the patched header is missing in the source tree: $leaf"

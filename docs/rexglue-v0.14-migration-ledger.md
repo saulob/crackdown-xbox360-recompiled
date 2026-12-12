@@ -8,7 +8,7 @@
   `C4F7B96A4BCAC0694C6DCCE1C7023AD9252B609C93E438F0C637D8353BBD0D48`; both match the digests GitHub publishes for the
   release. Every runtime file hash in `baseline.env` comes from these two archives.
 - **Original inventory**: `146` patches (`125` Windows, `111` Linux)
-- **Final inventory**: `150` patches (`129` Windows, `114` Linux), 0186 to 0188 included (see Patches added during and
+- **Final inventory**: `149` patches (`143` Windows, `114` Linux), 0186 to 0188 included (see Patches added during and
   after the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.14`. `patches/rexglue-sdk-v0.13`, `patches/rexglue-sdk-v0.12`
   and `patches/rexglue-sdk` (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
@@ -22,9 +22,9 @@ ccache update. None of them touches a file Crackdown builds or a patched line.
 | :--- | ---: |
 | Fully absorbed | 1 |
 | Partially absorbed | 2 |
-| Still required without changes | 133 |
-| Still required with adaptation | 10 |
-| Obsolete with evidence | 0 |
+| Still required without changes | 131 |
+| Still required with adaptation | 11 |
+| Obsolete with evidence | 1 |
 | **Total** | **146** |
 
 "Without changes" means the added and removed lines of the patch are identical to the v0.13 patch: only the hunk positions,
@@ -74,27 +74,27 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0035-d3d12-render-target-transfers.windows.patch` | windows | Still required without changes | `0035-d3d12-render-target-transfers.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0036-d3d12-stencil-regions.windows.patch` | windows | Still required without changes | `0036-d3d12-stencil-regions.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0037-d3d12-edram-dump-dirty-tiles.windows.patch` | windows | Still required without changes | `0037-d3d12-edram-dump-dirty-tiles.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0038-vulkan-submissions-and-occlusion.linux.patch` | linux | Still required without changes | `0038-vulkan-submissions-and-occlusion.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0039-vulkan-render-target-transfers.linux.patch` | linux | Still required without changes | `0039-vulkan-render-target-transfers.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0040-vulkan-edram-dump-dirty-tiles.linux.patch` | linux | Still required without changes | `0040-vulkan-edram-dump-dirty-tiles.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0038-vulkan-submissions-and-occlusion.linux.patch` | linux | Still required without changes | `0038-vulkan-submissions-and-occlusion.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0039-vulkan-render-target-transfers.linux.patch` | linux | Still required without changes | `0039-vulkan-render-target-transfers.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0040-vulkan-edram-dump-dirty-tiles.linux.patch` | linux | Still required without changes | `0040-vulkan-edram-dump-dirty-tiles.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0041-resolve-copy-into-textures.patch` | shared | Still required without changes | `0041-resolve-copy-into-textures.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0042-d3d12-resolve-copy-into-textures.windows.patch` | windows | Still required without changes | `0042-d3d12-resolve-copy-into-textures.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0043-vulkan-resolve-copy-into-textures.linux.patch` | linux | Still required without changes | `0043-vulkan-resolve-copy-into-textures.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0043-vulkan-resolve-copy-into-textures.linux.patch` | linux | Still required without changes | `0043-vulkan-resolve-copy-into-textures.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0044-resolve-deferred-writeback.patch` | shared | Still required without changes | `0044-resolve-deferred-writeback.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0045-d3d12-resolve-deferred-writeback.windows.patch` | windows | Still required without changes | `0045-d3d12-resolve-deferred-writeback.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0046-vulkan-resolve-deferred-writeback.linux.patch` | linux | Still required without changes | `0046-vulkan-resolve-deferred-writeback.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0046-vulkan-resolve-deferred-writeback.linux.patch` | linux | Still required without changes | `0046-vulkan-resolve-deferred-writeback.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0047-internal-render-scale.patch` | shared | Still required with adaptation | `0047-internal-render-scale.patch` | 469b8c8 keeps negative window offsets as signed `i32`; the quarter scale now floors the start and rounds the end up on signed values, and the integer path multiplies the signed offset |
 | `0048-d3d12-internal-render-scale.windows.patch` | windows | Still required without changes | `0048-d3d12-internal-render-scale.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0049-vulkan-internal-render-scale.linux.patch` | linux | Still required without changes | `0049-vulkan-internal-render-scale.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0049-vulkan-internal-render-scale.linux.patch` | linux | Still required without changes | `0049-vulkan-internal-render-scale.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0050-xma-context-loop-layout-acquire-loads.patch` | shared | Still required without changes | `0050-xma-context-loop-layout-acquire-loads.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0051-audio-callback-pacing.patch` | shared | Still required without changes | `0051-audio-callback-pacing.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0052-vrsqrtefp-bit-exact-estimate.patch` | shared | Still required without changes | `0052-vrsqrtefp-bit-exact-estimate.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0053-vulkan-occlusion-query-results.linux.patch` | linux | Still required without changes | `0053-vulkan-occlusion-query-results.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0053-vulkan-occlusion-query-results.linux.patch` | linux | Still required without changes | `0053-vulkan-occlusion-query-results.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0054-input-mnk-keystrokes-from-keybinds.patch` | shared | Still required without changes | `0054-input-mnk-keystrokes-from-keybinds.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0055-input-mnk-mouse-look-speed.patch` | shared | Still required without changes | `0055-input-mnk-mouse-look-speed.patch` | Only its include block met 6899cb1's includes; both include lists are kept |
 | `0056-readback-resolve-max-bytes.patch` | shared | Still required without changes | `0056-readback-resolve-max-bytes.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0057-d3d12-readback-resolve-max-bytes.windows.patch` | windows | Still required without changes | `0057-d3d12-readback-resolve-max-bytes.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0058-vulkan-readback-resolve-max-bytes.linux.patch` | linux | Still required without changes | `0058-vulkan-readback-resolve-max-bytes.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0058-vulkan-readback-resolve-max-bytes.linux.patch` | linux | Still required without changes | `0058-vulkan-readback-resolve-max-bytes.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0059-save-recovery-lazy-zero-page.patch` | shared | Still required without changes | `0059-save-recovery-lazy-zero-page.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0062-resolve-sample-select-log-once.patch` | shared | Still required without changes | `0062-resolve-sample-select-log-once.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0063-guest-fault-region-diagnostic.patch` | shared | Still required without changes | `0063-guest-fault-region-diagnostic.patch` | No upstream change to the patched lines; rebased onto the new context |
@@ -147,11 +147,11 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0134-d3d12-per-draw-vertex-buffer-residency.windows.patch` | windows | Still required without changes | `0134-d3d12-per-draw-vertex-buffer-residency.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0135-gpu-streamed-dynamic-pages.patch` | shared | Still required without changes | `0135-gpu-streamed-dynamic-pages.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0136-d3d12-streamed-dynamic-pages.windows.patch` | windows | Still required without changes | `0136-d3d12-streamed-dynamic-pages.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0137-vulkan-per-draw-vertex-buffer-residency.linux.patch` | linux | Still required without changes | `0137-vulkan-per-draw-vertex-buffer-residency.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0138-vulkan-streamed-dynamic-pages.linux.patch` | linux | Still required without changes | `0138-vulkan-streamed-dynamic-pages.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0139-vulkan-unchanged-constant-writes.linux.patch` | linux | Still required without changes | `0139-vulkan-unchanged-constant-writes.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0140-vulkan-float-constant-runs.linux.patch` | linux | Still required without changes | `0140-vulkan-float-constant-runs.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0141-vulkan-index-buffer-binding-memo.linux.patch` | linux | Still required without changes | `0141-vulkan-index-buffer-binding-memo.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0137-vulkan-per-draw-vertex-buffer-residency.linux.patch` | linux | Still required without changes | `0137-vulkan-per-draw-vertex-buffer-residency.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0138-vulkan-streamed-dynamic-pages.linux.patch` | linux | Still required without changes | `0138-vulkan-streamed-dynamic-pages.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0139-vulkan-unchanged-constant-writes.linux.patch` | linux | Still required without changes | `0139-vulkan-unchanged-constant-writes.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0140-vulkan-float-constant-runs.linux.patch` | linux | Still required without changes | `0140-vulkan-float-constant-runs.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
+| `0141-vulkan-index-buffer-binding-memo.linux.patch` | linux | Still required without changes | `0141-vulkan-index-buffer-binding-memo.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0142-gpu-plugin-thinlto.linux.patch` | linux | Still required without changes | `0142-gpu-plugin-thinlto.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0143-texture-mip-layout.patch` | shared | Still required without changes | `0143-texture-mip-layout.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0144-d3d12-scaled-buffer-and-view-size-guards.windows.patch` | windows | Still required without changes | `0144-d3d12-scaled-buffer-and-view-size-guards.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
@@ -164,7 +164,7 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0152-xam-offline-live-services.patch` | shared | Still required without changes | `0152-xam-offline-live-services.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0153-inline-bit-scan-forward.linux.patch` | linux | Still required without changes | `0153-inline-bit-scan-forward.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0154-texture-cache-resolve-target-index.linux.patch` | linux | Still required without changes | `0154-texture-cache-resolve-target-index.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0155-vulkan-draw-state-memo.linux.patch` | linux | Still required without changes | `0155-vulkan-draw-state-memo.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0155-vulkan-draw-state-memo.linux.patch` | linux | Still required without changes | `0155-vulkan-draw-state-memo.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0156-settings-legacy-aliases.patch` | shared | Still required without changes | `0156-settings-legacy-aliases.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0157-d3d12-settings-legacy-aliases.windows.patch` | windows | Still required without changes | `0157-d3d12-settings-legacy-aliases.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0158-hid-mouse-lock-suspend.patch` | shared | Still required with adaptation | `0158-hid-mouse-lock-suspend.patch` | Stock `IInputSystem` is version 9 in v0.14 (c2ffbd0, 6899cb1); the patched interface moves to 10 |
@@ -185,12 +185,12 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | `0173-nt-file-io-reports-pending-on-async-handles.patch` | shared | Still required with adaptation | `0173-nt-file-io-reports-pending-on-async-handles.patch` | 05e0dbd makes every STFS request pending and, elsewhere, only an unbuffered success; the patch makes every successful asynchronous request pending, as v0.10.0 did, and keeps the STFS rule |
 | `0174-single-sample-surfaces.patch` | shared | Still required without changes | `0174-single-sample-surfaces.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0175-d3d12-single-sample-surfaces.windows.patch` | windows | Still required without changes | `0175-d3d12-single-sample-surfaces.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0176-vulkan-single-sample-surfaces.windows.patch` | windows | Still required without changes | `0176-vulkan-single-sample-surfaces.windows.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0177-vulkan-single-sample-surfaces.linux.patch` | linux | Still required without changes | `0177-vulkan-single-sample-surfaces.linux.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0176-vulkan-single-sample-surfaces.windows.patch` | windows | Obsolete with evidence | none | Windows now applies 0049, so the common 0177 form (`IsHostSingleSample() || AreHostRenderTargetsReduced()`) replaces this copy |
+| `0177-vulkan-single-sample-surfaces.linux.patch` | linux | Still required without changes | `0177-vulkan-single-sample-surfaces.patch` | No upstream change to the patched lines; now common, the Windows Vulkan backend builds the same sources |
 | `0178-ui-no-sdk-developer-overlays.patch` | shared | Still required without changes | `0178-ui-no-sdk-developer-overlays.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0179-input-mnk-wheel-pulses-and-keyboard-layer.patch` | shared | Still required with adaptation | `0179-input-mnk-wheel-pulses-and-keyboard-layer.patch` | 6899cb1 lets a modifier key alone be a binding (`ChordFires`, `plain_modifiers_`); the keyboard layer and the latched presses use `ChordFires` and skip claimed chords; interface 10 to 11 on top of 0158 |
 | `0180-ui-achievement-toast-heading.patch` | shared | Still required without changes | `0180-ui-achievement-toast-heading.patch` | No upstream change to the patched lines; rebased onto the new context |
-| `0181-ui-vector-font-and-framebuffer-scale.patch` | shared | Still required without changes | `0181-ui-vector-font-and-framebuffer-scale.patch` | No upstream change to the patched lines; rebased onto the new context |
+| `0181-ui-vector-font-and-framebuffer-scale.patch` | shared | Still required with adaptation | `0181-ui-vector-font-and-framebuffer-scale.patch` | No upstream change to the patched lines; the release ships its fonts, so Liberation Sans from `fonts` follows the system fonts and a bundled Noto Sans CJK subset replaces the Windows-only MS Gothic merge |
 | `0182-native-ui-hd-telemetry.patch` | shared | Still required without changes | `0182-native-ui-hd-telemetry.patch` | No upstream change to the patched lines; rebased onto the new context |
 | `0183-xam-wsa-wait-all-maps-to-wait-type.patch` | shared | Still required without changes | `0183-xam-wsa-wait-all-maps-to-wait-type.patch` | No upstream change to the patched lines; rebased onto the new context |
 
@@ -319,5 +319,11 @@ Headless only. Nothing that opens a window, plays audio or launches the game was
 | `lote17_5_migration_ledger_tests` (v0.13 and v0.14 ledgers) | Passed, 6270 checks |
 | `pure` group (`tools\test.ps1`), 125 targets | Passed, 0 compiler warnings |
 | Worker unit tests (`node --test`) | 503 passed |
-| `runtime` group and `-Online` (link the patched v0.14 runtime) | Not executed: the runtime is not built |
-| v0.14 runtime build, Linux build, AppImage, manual tests | Not executed |
+| `tools\test.ps1 -Group all` on the built v0.14 runtime (2026-12-12) | 169 passed, 0 failed, 2 skipped (Linux-only TLS client; real-window shutdown test) |
+| `runtime` group on the RelWithDebInfo runtime (2026-12-12) | 23 passed, 0 failed, 1 manual |
+| Linux patched runtime and Release build on Ubuntu 20.04 (glibc 2.31), `tools/test.sh`, both SDK-internal tests (2026-12-12) | Passed; highest glibc symbol needed 2.30 |
+| AppImage, manual tests | Not executed |
+
+`PhysicalHeap::Protect` in v0.14 notifies watchers before it validates a writable request, so a rejected writable
+`Protect` can fire a write watch once and drop it. A rejected read-only request never does. The early notification only
+causes a redundant re-upload; `crackdown_lote1_runtime_tests` checks this contract instead of the v0.12 one.

@@ -184,7 +184,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
 
     const std::filesystem::path port_folder = crackdown::PortFolder();
     REX_TRY_VOID(root.SetText(rex::SettingLayer::kTitle, crackdown::Utf8(port_folder)));
-    shipped_config_ = port_folder / "crackdown.toml";
+    shipped_config_ = crackdown::ShippedConfigFile();
     if (const auto inherited = crackdown::TakeInheritedSessionLog()) {
       inherited_log_ = *inherited;
       crackdown::InstallCrashReports(inherited_log_);
@@ -381,6 +381,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
 
   void OnShutdown() override {
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kShutdown);
+    crackdown::StopHangWatchdog();
     crackdown::StopOnlineNetwork();
     TeardownTitleUi();
     crackdown::input_context::Uninstall();
@@ -521,7 +522,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   // runtime is up and before the title creates its pipeline workers.
   void ApplyPipelineWorkerLimit() {
     constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
-    const char* worker_setting = crackdown::PipelineWorkerCvarName();
+    const char* worker_setting = crackdown::PipelineWorkerCvarName(crackdown::UsesVulkan());
     const crackdown::PhysicalMemoryInfo mem = crackdown::QueryPhysicalMemory();
     const uint64_t total_ram_mib = mem.total_bytes / (1024ull * 1024ull);
     const int cpus = crackdown::LogicalProcessorCount();

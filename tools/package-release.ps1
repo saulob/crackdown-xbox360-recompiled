@@ -16,7 +16,7 @@
   .\tools\package-release.ps1              # incremental Release build, then package
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
-  .\tools\package-release.ps1 -VerifyOnly dist\Crackdown-v0.6.2-windows-x64.zip   # check a staged folder or a ZIP
+  .\tools\package-release.ps1 -VerifyOnly dist\Crackdown-v1.0.0-windows-x64.zip   # check a staged folder or a ZIP
 #>
 param(
     [switch]$Clean,
@@ -39,6 +39,7 @@ $RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe') + $RuntimeFiles + @('
 $OptionalRootFiles = @('LICENSE')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $GlyphFiles = @('button_glyphs.dds', 'button_glyphs.toml')
+$FontFiles = @('LiberationSans-Regular.ttf', 'LICENSE-LiberationSans.txt', 'NotoSansCJKjp-Regular-Subset.otf', 'LICENSE-NotoSansCJK.txt')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\launcher\sponsor-heart.png')
 # Names that mean game data, saves, settings, caches or logs, and the retired second executable (both guests are in crackdown.exe).
 $ForbiddenNames = @('crackdown_tu6.exe', 'save-versions', 'default.xex', 'Default.xexp', 'GameStrings_DLC.str', 'game', 'game-install-temp', 'game-install-backup',
@@ -91,7 +92,7 @@ function Test-ReleaseFolder([string]$Dir) {
         $parts = $relative -split '\\'
         if ($parts.Count -eq 1) {
             if ($item.PSIsContainer) {
-                if (@('licenses', 'glyphs', 'assets') -notcontains $item.Name) { $problems.Add("unexpected folder: $relative") }
+                if (@('licenses', 'glyphs', 'fonts', 'assets') -notcontains $item.Name) { $problems.Add("unexpected folder: $relative") }
             }
             elseif ($allowedRoot -notcontains $item.Name) { $problems.Add("unexpected file: $relative") }
         } elseif ($parts[0] -eq 'assets') {
@@ -102,7 +103,8 @@ function Test-ReleaseFolder([string]$Dir) {
             }
         } elseif ($parts.Count -gt 2 -or $item.PSIsContainer -or
                   -not (($parts[0] -eq 'licenses' -and $LicenseFiles -contains $item.Name) -or
-                        ($parts[0] -eq 'glyphs' -and $GlyphFiles -contains $item.Name))) {
+                        ($parts[0] -eq 'glyphs' -and $GlyphFiles -contains $item.Name) -or
+                        ($parts[0] -eq 'fonts' -and $FontFiles -contains $item.Name))) {
             $problems.Add("unexpected item: $relative")
         }
     }
@@ -114,6 +116,9 @@ function Test-ReleaseFolder([string]$Dir) {
     }
     foreach ($leaf in $GlyphFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base "glyphs\$leaf") -PathType Leaf)) { $problems.Add("missing: glyphs\$leaf") }
+    }
+    foreach ($leaf in $FontFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $base "fonts\$leaf") -PathType Leaf)) { $problems.Add("missing: fonts\$leaf") }
     }
     foreach ($asset in $AssetFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base $asset) -PathType Leaf)) { $problems.Add("missing: $asset") }
@@ -211,7 +216,8 @@ if ($newer.Count) { throw "$Updater is older than $($newer[0].FullName) (run wit
 
 New-Item -ItemType Directory -Force $Dist | Out-Null
 foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
-New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), (Join-Path $Stage 'glyphs'), $Symbols | Out-Null
+New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), (Join-Path $Stage 'glyphs'), (Join-Path $Stage 'fonts'), $Symbols |
+    Out-Null
 Copy-Item -LiteralPath $UpdaterDebug $Symbols
 
 foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles) {
@@ -220,6 +226,9 @@ foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles) {
 Copy-Item -LiteralPath $Updater $Stage
 foreach ($leaf in $GlyphFiles) {
     Copy-Item (Join-Path $ReleaseBuild "glyphs\$leaf") (Join-Path $Stage 'glyphs')
+}
+foreach ($leaf in $FontFiles) {
+    Copy-Item -LiteralPath (Join-Path $Root "packaging\fonts\$leaf") (Join-Path $Stage 'fonts')
 }
 $AssetDir = Join-Path $Stage 'assets\launcher'
 New-Item -ItemType Directory -Force $AssetDir | Out-Null

@@ -4,7 +4,7 @@
 # cmake/crackdown_guests.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(crackdown VERSION 0.6.2 LANGUAGES C CXX)
+project(crackdown VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -329,6 +329,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CRACKDOWN_SDK_STAGE_ARGS EXCLUDE TracyClient)
 endif()
 rexglue_setup_host_target(crackdown ${CRACKDOWN_SDK_STAGE_ARGS})
+if(UNIX AND NOT APPLE)
+    # The AppImage's usr/lib holds a fallback C++ runtime that only AppRun may select.
+    set_target_properties(crackdown PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
 target_link_libraries(crackdown PRIVATE trg::launcher SDL3::SDL3-shared crackdown::rexhid crackdown::rexui crackdown::rexfilesystem)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
@@ -341,7 +345,9 @@ target_compile_definitions(crackdown PRIVATE
 if(WIN32)
     target_link_libraries(crackdown PRIVATE shcore synchronization dxgi dbghelp winhttp ws2_32 bcrypt iphlpapi)
 else()
-    target_link_libraries(crackdown PRIVATE ${CMAKE_DL_LIBS})
+    # glibc before 2.34 keeps pthread_create and the clock waits in libpthread, which the Release runtime is built against.
+    find_package(Threads REQUIRED)
+    target_link_libraries(crackdown PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 # Every build checks that tools/rexglue holds the runtime built from the patches of the active stack, and that the
@@ -474,6 +480,16 @@ add_custom_command(TARGET crackdown POST_BUILD
     VERBATIM
 )
 
+# The bundled fonts in <exe dir>/fonts: the HUD text redraw and the overlays' CJK text (src/font_rerender.cpp, SDK ImGui).
+set(CRACKDOWN_FONT_FILES
+    LiberationSans-Regular.ttf LICENSE-LiberationSans.txt NotoSansCJKjp-Regular-Subset.otf LICENSE-NotoSansCJK.txt)
+list(TRANSFORM CRACKDOWN_FONT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/packaging/fonts/" OUTPUT_VARIABLE _crackdown_fonts)
+add_custom_command(TARGET crackdown POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:crackdown>/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_crackdown_fonts} "$<TARGET_FILE_DIR:crackdown>/fonts"
+    VERBATIM
+)
+
 # Runtime-linked tests, not part of the default build. Each gets the runtime next to itself; tools/test.ps1 runs the
 # pure-logic tests in tests/ without the runtime.
 function(crackdown_add_runtime_test name source)
@@ -489,11 +505,6 @@ crackdown_add_runtime_test(crackdown_title_memory_budget_tests title_memory_budg
 target_include_directories(crackdown_title_memory_budget_tests PRIVATE src)
 crackdown_add_runtime_test(crackdown_title_thread_shutdown_tests title_thread_shutdown_tests.cpp)
 crackdown_add_runtime_test(crackdown_shutdown_order_tests shutdown_order_tests.cpp)
-crackdown_add_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
-crackdown_add_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
-if(CRACKDOWN_SDK_SRC_DIR)
-    target_include_directories(crackdown_lote3_audio_runtime_tests BEFORE PRIVATE "${CRACKDOWN_SDK_SRC_DIR}/include")
-endif()
 
 # Log file selection and the Detailed logging filter need the runtime's logger registry.
 function(crackdown_add_logging_test name)

@@ -300,6 +300,15 @@ function Write-RunReport([bool]$Finished) {
     if ($script:History.Problem) { Write-Host "Timing history: the file was $($script:History.Problem), so this run started without it ($($script:History.Path))" -ForegroundColor Yellow }
 }
 
+# The Windows tar: a POSIX tar first on PATH (Git Bash) reads "E:" in the archive path as a remote host.
+function Get-ArchiveTar {
+    if ($env:SystemRoot) {
+        $windowsTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        if (Test-Path -LiteralPath $windowsTar) { return $windowsTar }
+    }
+    return 'tar'
+}
+
 # Validates Windows and Linux ReXGlue patch series and ensures Lote 1 (0105-0112) and Lote 2 (0113-0118) patches are present.
 function Test-PatchSeriesApplication(
     [string]$SourceRepo,
@@ -350,7 +359,8 @@ function Test-PatchSeriesApplication(
             $result.Detail = "FAIL: git archive failed for $Platform staging: $($archiveOut -join ' ')"
             return $result
         }
-        $tarOut = & tar -xf $tarFile -C $stageDir 2>&1
+        $tar = Get-ArchiveTar
+        $tarOut = & $tar -xf $tarFile -C $stageDir 2>&1
         if ($LASTEXITCODE -ne 0) {
             $result.Code = 1
             $result.Detail = "FAIL: tar extract failed for $Platform staging: $($tarOut -join ' ')"
@@ -375,7 +385,7 @@ function Test-PatchSeriesApplication(
             }
             New-Item -ItemType Directory -Force -Path $subDir | Out-Null
             $subOut = & git -C $subRepo archive --format=tar --output $subTar $subSha 2>&1
-            if ($LASTEXITCODE -eq 0) { $subOut = & tar -xf $subTar -C $subDir 2>&1 }
+            if ($LASTEXITCODE -eq 0) { $subOut = & $tar -xf $subTar -C $subDir 2>&1 }
             $subExit = $LASTEXITCODE
             if (Test-Path -LiteralPath $subTar) { Remove-Item -LiteralPath $subTar -Force }
             if ($subExit -ne 0) {
@@ -559,6 +569,13 @@ function Get-RexglueStackWorkspace([string]$RepoRoot, [string]$Stack) {
     return ''
 }
 
+# The stacks up to v0.13 build the Vulkan backend on Linux only, so their Windows tree has none of its fixes. Every
+# later stack builds it on both platforms and must carry them in both trees.
+function Test-VulkanFixesExpected([string]$Stack, [string]$Platform) {
+    if ($Platform -eq 'linux') { return $true }
+    return $Stack -notin 'rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13'
+}
+
 # Replays one patch stack on its pinned upstream commit for both platforms and checks the final trees. $SourceRepo must be
 # the workspace pinned by that stack's baseline.env; a workspace at another commit fails instead of being used.
 function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$SourceRepo) {
@@ -604,6 +621,7 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                         throw "The ledger states $stated $platform patches in the final inventory, the series has $($patches.Count)"
                     }
                 }
+                $vulkanExpected = Test-VulkanFixesExpected $Stack $platform
                 $verify = {
                     param($Tree, $Platform)
                     $cmake = [IO.File]::ReadAllText((Join-Path $Tree 'CMakeLists.txt'))
@@ -695,7 +713,8 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                             throw 'D3D12 occlusion query index reuse no longer awaits the pending result'
                         }
                         if ($d3d12 -match 'vertex_buffers_in_sync_') { throw 'D3D12 draws use the cross draw vertex buffer residency cache again' }
-                    } else {
+                    }
+                    if ($vulkanExpected) {
                         $vulkan = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/vulkan/command_processor.cpp'))
                         if ($vulkan -notmatch '(?s)bool VulkanCommandProcessor::BeginGuestOcclusionQuery\(.+?CompleteOcclusionQueries\(true\).+?AcquireOcclusionQueryIndex') {
                             throw 'Vulkan occlusion query index reuse no longer awaits results still in flight'

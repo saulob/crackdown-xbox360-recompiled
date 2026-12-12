@@ -1,13 +1,20 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 
 namespace crackdown {
 
-// Which scripts the in-game notice font draws: Latin-1 always, Japanese when the runtime merged a Japanese system font.
+// The bundled fonts the runtime's overlays merge (SDK ImGui host): Latin Extended-A from the text font, and Japanese,
+// Korean and Chinese from the CJK subset, which tools/make-cjk-font.py builds to hold every character of this table.
+inline constexpr char kNoticeTextFont[] = "LiberationSans-Regular.ttf";
+inline constexpr char kNoticeCjkFont[] = "NotoSansCJKjp-Regular-Subset.otf";
+
+// Which scripts the in-game notice font draws beyond Latin-1.
 struct NoticeFont {
-  bool japanese = false;
+  bool latin_extended = false;
+  bool cjk = false;
 };
 
 // Whether the font can draw every character of the UTF-8 text.
@@ -43,6 +50,9 @@ std::string InviteRefusalNotice(std::string_view code, std::string_view language
 // Shows the notice of a refused invitation. A permanent refusal is always shown: the title does not resend it, so each is
 // a new attempt; a transient one at most once per friend and reason in a row.
 void ShowInviteRefusal(std::string_view player, std::string_view code);
+
+// The notice font the runtime builds from the fonts in `folder`.
+NoticeFont NoticeFontIn(const std::filesystem::path& folder);
 
 // The notice font of this machine, as the runtime builds it.
 NoticeFont CurrentNoticeFont();

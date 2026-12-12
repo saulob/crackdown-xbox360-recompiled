@@ -942,6 +942,7 @@ void ShowNotice(const std::string& text) {
   std::lock_guard<std::mutex> lock(g_notice_mutex);
   g_notices.push_back(text);
 }
+std::filesystem::path BundledFontFolder() { return {}; }
 void WriteOnlineLog(LogBudget&, std::string_view prefix, std::string_view text, OnlineLogKind) {
   g.log.push_back(std::string(prefix) + " " + std::string(text));
 }

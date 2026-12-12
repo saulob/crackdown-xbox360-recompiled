@@ -291,6 +291,23 @@ void TestPerOriginalStep() {
   CHECK(ScalePerOriginalStep(kAnimStep, 0.0) == kAnimStep);
 }
 
+// The Title Update 6 tick fade lasts one second at every rate and matches the title's 1 - ticks/30 at 30.
+void TestFadeOverOriginalTicks() {
+  for (int32_t ticks = 0; ticks < 30; ++ticks) {
+    const std::optional<float> fade = FadeOverOriginalTicks(ticks, 1.0, 30);
+    CHECK(fade && std::fabs(*fade - (1.0f - float(ticks) * (1.0f / 30.0f))) < 1e-6f);
+  }
+  CHECK(!FadeOverOriginalTicks(30, 1.0, 30));
+  for (const int rate : {60, 120, 240}) {
+    const FrameStep step = FixedFrameStep(rate);
+    CHECK(FadeOverOriginalTicks(rate - 1, step.original_steps, 30).has_value());
+    CHECK(!FadeOverOriginalTicks(rate, step.original_steps, 30));
+    const std::optional<float> half = FadeOverOriginalTicks(rate / 2, step.original_steps, 30);
+    CHECK(half && std::fabs(*half - 0.5f) < 1e-6f);
+  }
+  CHECK(FadeOverOriginalTicks(15, 0.0, 30) == FadeOverOriginalTicks(15, 1.0, 30));
+}
+
 }  // namespace
 
 int main() {
@@ -308,5 +325,6 @@ int main() {
   TestFrameMs();
   TestPacedFrameMsNeverZero();
   TestPerOriginalStep();
+  TestFadeOverOriginalTicks();
   return check::Finish("frame_timing_tests");
 }

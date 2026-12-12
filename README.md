@@ -2,7 +2,7 @@
 
 # Crackdown - PC Port
 
-### Crackdown for Xbox 360, running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with the TRG launcher and modern PC options
+### Crackdown for Xbox 360, running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with online co-op, the TRG launcher and modern PC options
 
 [![Latest release](https://img.shields.io/github/v/release/saulob/crackdown-xbox360-recompiled?style=for-the-badge&label=release&color=40a6f2&labelColor=07101f&include_prereleases&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/saulob/crackdown-xbox360-recompiled/total.svg?style=for-the-badge&color=1565c0&labelColor=07101f&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases)
@@ -15,15 +15,17 @@
 <img width="2133" height="1147" alt="2026-10-16_23-35" src="https://github.com/user-attachments/assets/b5b7f3d7-1a8d-419c-8339-43b244cda1e2" />
 
 
-Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with substantial enhancements beyond the original Xbox 360 release. The game's own code is translated to native PC code, not emulated, and comes with high frame rates, high-resolution rendering, true ultrawide support, keyboard and mouse controls, an exclusive Brazilian Portuguese translation, offline achievements, DLC support and a full launcher. It runs natively on Windows, with experimental Linux and Steam Deck support.
+Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with substantial enhancements beyond the original Xbox 360 release. The game's own code is translated to native PC code, not emulated, and comes with the game's original online co-op restored, high frame rates, high-resolution rendering, true ultrawide support, keyboard and mouse controls, an exclusive Brazilian Portuguese translation, offline achievements, DLC support and a full launcher. It runs natively on Windows, with experimental Linux and Steam Deck support.
 
 ## Highlights
 
+- **Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE ([details](#online-co-op-multiplayer)).
 - **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
 - **True Ultrawide and Super Ultrawide Support**: 21:9 and 32:9, plus Auto. The game renders extra scene to the sides instead of stretching a 16:9 image.
 - **Properly Scaled HUD and Menus**: the HUD, menus, text, circular minimap and markers keep their proportions, and backgrounds, videos and fades cover the full frame.
+- **Native HD Interface**: menus, HUD figures and text are drawn at the render resolution instead of being stretched up from 1280x720, and the game's font atlas follows the render height.
 - **Free Aim with Native Over-the-Shoulder Camera**: optional aiming without target lock-on, using the game's own aim camera. The original lock-on stays when Free Aim is off.
 - **Enhanced Keyboard and Mouse Controls**: direct mouse aiming, adjustable sensitivity, several inputs per action, remappable keys, mouse wheel weapon switching and mouse buttons.
 - **PC-style Driving Controls**: optional driving keys that only drive while you are in a vehicle.
@@ -33,13 +35,31 @@ Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with 
 - **13 Game Language Options**: twelve from your own game files plus the exclusive Português Brasil.
 - **Offline Achievements**: original icons and Gamerscore, unlock notifications and an in-game list on **F7**.
 - **Collectible Orb Tracking**: optional agility and hidden orb markers on the minimap and the pause menu's map.
-- **Built-in Cheats**: nine optional cheats on the launcher and an in-game menu on **F10**.
+- **Built-in Cheats**: ten optional cheats on the launcher and an in-game menu on **F10**.
 - **Modern PC Launcher**: game and content installer, display, graphics, gameplay and controls pages, achievements, and bug reports.
 - **Automatic Updates**: the launcher checks for new releases and installs one only when you choose.
 - **Native Windows Support**: a native Direct3D 12 build, not an emulator.
 - **Experimental Native Linux and Steam Deck Support**: a native Vulkan AppImage, not Proton or Wine. Not yet validated on real Linux PCs or Steam Deck hardware.
 
 Also included: a **Skip intro** option, an **FPS counter** and the frame rate and render resolution in the window title, a portable `user_data` folder, graphics card selection, MSAA Off/2x/4x, texture filtering, and detailed logs with crash and hang reports.
+
+## Online co-op multiplayer
+
+Crackdown's original online campaign co-op is back. The game's own menus host, find and join sessions, and the game's own network code runs the match. The port replaces only what Xbox LIVE provided (identity, friends, sessions, invites and connecting the two PCs) with its own online service. Microsoft's services are never contacted.
+
+- **What works**: two-player campaign co-op with **Quick Match**, **Custom Match**, **Join Friend**, **Invite** and **Host**, session privacy (anyone, friends only, invited only) and joining a city that is already running. With Title Update 6 and the Free-For-All Pack, Street Race is also available in co-op, and with Getting Busy on, the mini games too.
+- **Base game and Title Update 6**: both versions play online, each with its own players. A Base player and a Title Update 6 player never meet.
+- **Matching content**: both players need the same DLC, and the same Getting Busy setting on Title Update 6. The launcher and the game say what differs when a session cannot be joined.
+- **Windows and Linux** players share the same player pools; the renderer, resolution and language of each player are not compared.
+
+### How to play with a friend
+
+1. Open the launcher's **Online** page, turn **Online play** on and run the **Connection test**. A connection that needs the relay still works, so strict NATs are fine.
+2. On the **Friends** tab, add your friend by their friend code and have them accept the request, or the other way around.
+3. Press **PLAY**. One player hosts from the game's multiplayer menu; the other uses **Join Friend**, or accepts the host's **Invite** in the in-game overlay that replaces the Xbox Guide.
+4. Press **F3** in the game to show the ping to your partner.
+
+The **Lobby** tab lists the players and sessions the service advertises. One player per PC; there is no split screen, no voice chat and no System Link. While Online play is on, the port's cheats are off. Details and limits are in [docs/online.md](docs/online.md).
 
 ## Exclusive Brazilian Portuguese Translation (pt-BR)
 
@@ -66,13 +86,13 @@ The translation needs further runtime validation after its latest corrections, s
 - **Graphics card selection**: choose which compatible GPU renders the game (Direct3D 12 adapters on Windows, Vulkan devices on Linux).
 - **Anti-aliasing**: Off, FXAA or FXAA Extreme. **Multisampling**: 2x MSAA (default), Off (single-sample, for performance) or 4x MSAA (Compatibility) if 2x shows graphics problems on your GPU or driver.
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x.
-- **Modern button prompts**: the HUD's old Xbox 360 button glyphs are replaced by sharp modern ones, and the HUD text is redrawn from the system's Arial (the game's own typeface) at twice the original atlas resolution.
+- **Modern button prompts**: the HUD's old Xbox 360 button glyphs are replaced by sharp modern ones, and the HUD text is redrawn from Arial (the game's own typeface) at twice the original atlas resolution. Where Arial is not installed, the bundled Liberation Sans, which has the same letter widths, is used. **Sharp HUD text** on the Graphics page turns this off and keeps the game's own lettering.
 - **Corrected exposure and brightness**: scenes where the exposure stayed stale or wrong now adapt properly, without the frame rate cost of a full readback.
 
 ## Performance
 
 - **Frame rates**: 30 (Original), 60 (Recommended, the default), 90, 120, 144, 165, 240 and **Unlimited**. Game speed stays the same at every rate.
-- **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, no speed build-up running down stairs and slopes, fewer characters stuck in walls, walking and panicked running citizens no longer get faster with the frame rate, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
+- **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, fewer characters stuck in walls, walking and panicked running citizens no longer get faster with the frame rate, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Frame pacing**: at 30 and 60 FPS the game catches up when the PC misses a frame, so game time keeps its normal speed. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a dip keeps the game at normal speed without upsetting its physics.
 - **Lower CPU overhead and better scaling** at high frame rates, with improved performance in demanding city scenes and better use of modern CPUs.
 - **Faster graphics command processing**, with less repeated GPU state work, fewer redundant memory uploads, and less render-target and texture-sampler work per draw. Compiled shaders are cached in `user_data`, so they are not rebuilt at every start.
@@ -126,7 +146,7 @@ Chinese (Traditional) still needs runtime confirmation, and Português Brasil ne
 ## Quality of life
 
 - **Offline achievements** with the original icons and Gamerscore. See [Offline achievements](#offline-achievements).
-- **Cheats**: nine optional cheats, set on the launcher's **Cheats** page and changed for the session with **F10** in the game. See [Cheats](#cheats).
+- **Cheats**: ten optional cheats, set on the launcher's **Cheats** page and changed for the session with **F10** in the game. See [Cheats](#cheats).
 - **Orb markers**: agility and hidden orbs you have not collected appear on the minimap and, if you choose, on the pause menu's city and district maps, with the correct marker visibility.
 - **Skip intro**: starts directly at the title screen, without the startup videos. Off by default.
 - **FPS counter** in the corner (**F2**), and the frame rate and render resolution in the window title.
@@ -188,6 +208,7 @@ If the system cannot mount AppImages with FUSE, the AppImage unpacks itself into
 | **F7** | Open the achievements list |
 | **F10** | Open the Cheats menu (single player) |
 | **F2** | Show or hide the FPS counter |
+| **F3** | Show or hide the ping to your co-op partner |
 | **Shift** (held while starting) | Bring the launcher back |
 
 ## The launcher
@@ -218,6 +239,7 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 - **Anti-aliasing**: Off, FXAA or FXAA Extreme
 - **Multisampling**: 2x MSAA (default), Off, or 4x MSAA (Compatibility). Applies at the next start
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x
+- **Sharp HUD text**: On (default) redraws the HUD's text in Arial at the render resolution; Off enlarges the game's own lettering
 
 ### Gameplay
 - **Language**: the one language setting for the game, the launcher and the port's own screens. See [Languages](#languages). The launcher switches as soon as you choose; the game uses the language when it starts.
@@ -242,6 +264,11 @@ Optional gameplay modifiers, all off by default. They start with the values save
 - **Keyboard and mouse**: on or off (off by default), and **Mouse sensitivity**
 - **Keyboard controls**: every control takes several inputs (keys, mouse buttons and the mouse wheel), and can be replaced or added to. **Reset to defaults** restores them.
 - **Vehicle controls**: **PC-style driving** on or off, and the accelerate, brake and reverse, and steering keys
+
+### Online
+- **Settings**: Online play, Online name, Show me in Lobby, Ping display and the Connection test
+- **Friends**: add friends by friend code, accept or decline requests, and see who is online
+- **Lobby**: the players and sessions the service advertises. Joining happens in the game's own menu.
 
 ### Achievements
 - Every achievement with its icon, description, Gamerscore and unlock status. It shows the same progress as the in-game **F7** list.
@@ -272,6 +299,9 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 - Português Brasil needs further runtime validation after its latest corrections, and Chinese (Traditional) needs runtime confirmation.
 - Online co-op multiplayer is new and has not been validated in a real match yet. See [docs/online.md](docs/online.md).
 - Linux and Steam Deck are experimental and have not been validated on real hardware.
+- At high frame rates the character can still speed up going downhill (#18) and sometimes ends up inside a wall after grabbing a ledge (#37).
+- The chance-of-success notice can sit off screen or be cut off at some resolutions (#20, #35), and water surfaces can show texture seams (#36).
+- Not yet checked in game: Title Update 6's two timer and fade routines that now follow the frame rate ([docs/title-update-6.md](docs/title-update-6.md)), the **Sharp HUD text** setting, and Japanese, Korean and Chinese online notices drawn from the bundled Noto Sans CJK font.
 
 ## Screenshots
 
@@ -286,7 +316,8 @@ The launcher's **Bug Report** page builds a report from a problem description an
 If the game does not start or crashes, you can also open an [issue](https://github.com/saulob/crackdown-xbox360-recompiled/issues). Attach the newest `crackdown_*.log` file from the `logs` folder next to the program (next to the AppImage on Linux), and say what you were doing when the problem happened. The launcher's **About** page opens that folder. **Detailed logging** is on by default; turned off, a normal session still writes a shorter log but discards it on exit, while a crash keeps it.
 
 - **Crash (Windows)**: the session log ends with a `CRASH REPORT` section, and a paired minidump (`<log name>.dmp`) is written next to it. The dump stays on your PC unless you choose to attach it to a bug report.
-- **Freeze (Windows)**: when the game stops responding, the hang watchdog appends a delimited hang report with every thread's call stack to the same session log. There is no separate hang file.
+- **Crash (Linux)**: the session log ends with a `CRASH REPORT` section. No dump file is written.
+- **Freeze**: when the game stops producing frames, the hang watchdog appends a delimited hang report to the same session log; on Windows it holds every thread's call stack. There is no separate hang file.
 
 For Linux reports, please also say your distribution and graphics card, and whether you start the AppImage from Steam.
 
@@ -303,7 +334,7 @@ In an existing clone, run `git submodule update --init --recursive`.
 1. Install Visual Studio with the C++ and LLVM/Clang components (Clang 22 or newer).
 2. Extract the files of your disc into `game\assets`, so that `game\assets\Default.xex` exists.
 3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.14.0, checks `Default.xex` and generates the base game's C++ into `generated\default`. For Title Update 6, run `.\tools\codegen-tu6.ps1` (it takes your Title Update 6 package with `-UpdatePackage`) to generate `generated\tu6`; without it the build carries the base game only.
-4. `.\tools\build.ps1` builds `build\crackdown.exe`, one executable with both guests. It first checks, by content hash, that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk-v0.13`, selected by `patches\rexglue-sdk-stack.env`) and rebuilds them from the SDK source when they were not (network access the first time). It rebuilds incrementally, does not regenerate the C++, and says when that is stale.
+4. `.\tools\build.ps1` builds `build\crackdown.exe`, one executable with both guests. It first checks, by content hash, that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk-v0.14`, selected by `patches\rexglue-sdk-stack.env`) and rebuilds them from the SDK source when they were not (network access the first time). It rebuilds incrementally, does not regenerate the C++, and says when that is stale.
 5. `.\tools\package-release.ps1` makes the release ZIP in `dist\`. It builds the same way, builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`), refuses to package a runtime that does not match the patches, and publishes nothing.
 6. `.\tools\test.ps1` builds and runs the tests that need no game files.
 
@@ -324,6 +355,7 @@ Crackdown Recompiled is maintained and developed in my free time. If you enjoy t
 - Crackdown by Realtime Worlds, published by Microsoft Game Studios (2007). This is an unofficial fan-made PC port. It is not affiliated with or endorsed by Microsoft or Realtime Worlds, and it contains none of their files.
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) for the recompiler and runtime (BSD 3-Clause)
 - [TRG Launcher](https://github.com/TekRantGaming/trg-launcher), the launcher interface, pinned at v1.1.0, licensed under the MIT License
+- [Liberation Sans](https://github.com/liberationfonts/liberation-fonts) 2.1.5 and a subset of [Noto Sans CJK JP](https://github.com/notofonts/noto-cjk) 2.004, both under the SIL Open Font License 1.1, ship in the `fonts` folder with their license texts
 - The licenses of the libraries the release includes are in the `licenses` folder of the ZIP and in the AppImage
 
 ## AI disclosure

@@ -45,4 +45,39 @@ std::string ExtractHangBlocks(std::string_view log_text, size_t max_blocks, size
 // thread is blocked.
 bool AppendToLogFile(const std::filesystem::path& file, std::string_view text);
 
+// Decides when the title has produced no frame for `stall_ms`. A minimized or background window may legitimately stop
+// the title, so an inactive poll restarts the wait. One report per stall, at most `max_reports` per run.
+class FrameStallDetector {
+ public:
+  FrameStallDetector(uint64_t stall_ms, int max_reports) : stall_ms_(stall_ms), max_reports_(max_reports) {}
+
+  bool Poll(uint64_t frames, bool window_active, uint64_t now_ms) {
+    if (!started_ || frames != last_frames_ || !window_active) {
+      started_ = true;
+      last_frames_ = frames;
+      changed_ms_ = now_ms;
+      stalled_ = false;
+      return false;
+    }
+    if (frames == 0 || stalled_ || exhausted() || now_ms - changed_ms_ < stall_ms_) {
+      return false;
+    }
+    stalled_ = true;
+    ++reports_;
+    return true;
+  }
+
+  uint64_t unchanged_ms(uint64_t now_ms) const { return now_ms - changed_ms_; }
+  bool exhausted() const { return reports_ >= max_reports_; }
+
+ private:
+  uint64_t stall_ms_;
+  int max_reports_;
+  bool started_ = false;
+  uint64_t last_frames_ = 0;
+  uint64_t changed_ms_ = 0;
+  bool stalled_ = false;
+  int reports_ = 0;
+};
+
 }  // namespace crackdown

@@ -39,6 +39,7 @@ Keys
 ----
   F11    toggle fullscreen / windowed
   F2     show or hide the frame counter
+  F3     show or hide the ping to your co-op partner
   F7     achievements
   F10    cheats menu (settings are on the launcher's Cheats page)
 
@@ -49,6 +50,13 @@ without setup. For an unmapped controller, check the log for
 "Controller: unmapped joystick:" and add an SDL GameControllerDB line for its
 GUID to user_data\gamecontrollerdb.txt (or next to crackdown.exe; user_data
 takes precedence), then restart.
+
+Online co-op
+------------
+Turn on Online play on the launcher's Online page, run the Connection test and
+add your friend by friend code. Then host from the game's multiplayer menu;
+your friend uses Join Friend or accepts your Invite. Both players need the same
+game version and DLC. The port's cheats are off while Online play is on.
 
 Needs
 -----

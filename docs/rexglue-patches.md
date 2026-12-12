@@ -5,8 +5,9 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 93 patches are common, 36 are Windows only and
-21 are Linux only, so 129 apply on Windows and 114 apply on Linux. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 108 patches are common, 35 are Windows only and
+6 are Linux only, so 143 apply on Windows and 114 apply on Linux. The Vulkan patches are common because the Windows
+runtime builds the same Vulkan backend; the launcher still offers only Direct3D 12 on Windows. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
 
@@ -44,19 +45,19 @@ and the GPU plugin.
 | 0033 | all | command processor guest memory writes wake `WaitOnAddress`/futex waiters; `src/gpu_fence_wait.cpp` is the waiter |
 | 0034 | windows | early submission only while fewer than three are in flight, `PollBackgroundWork` finishes pending occlusion queries, no `direct_host_resolve` preflight |
 | 0035-0037 | windows | D3D12 halves of 0030-0032 |
-| 0038-0040 | linux | Vulkan halves of 0030-0032, submissions and occlusion queries |
-| 0041-0043 | all, windows, linux | resolves copied straight into the textures that sample them (`resolve_copy_into_textures`) |
-| 0044-0046 | all, windows, linux | above Original resolution, a resolve kept only in its texture is written back to memory when needed (`resolve_defer_writeback`) |
-| 0047-0049 | all, windows, linux | `internal_render_scale` 100/75/50: host render targets below the render resolution |
+| 0038-0040 | all | Vulkan halves of 0030-0032, submissions and occlusion queries |
+| 0041-0043 | all, windows, all | resolves copied straight into the textures that sample them (`resolve_copy_into_textures`) |
+| 0044-0046 | all, windows, all | above Original resolution, a resolve kept only in its texture is written back to memory when needed (`resolve_defer_writeback`) |
+| 0047-0049 | all, windows, all | `internal_render_scale` 100/75/50: host render targets below the render resolution |
 | 0050 | all | XMA context loop layout acquire loads |
 | 0051 | all | audio callbacks paced at the hardware's steady rate (`audio_callback_pacing`) |
 | 0052 | all | codegen: bit-exact `vrsqrtefp` estimate instead of an exact 1/sqrt; the helper is emitted into the generated `crackdown_pch.h` because the game compiles against the stock SDK headers; regenerate with `tools\codegen.ps1` |
-| 0053 | linux | Vulkan occlusion query results, the counterpart of 0006: the guest's begin and end blocks are separate, and the end block stays unfinished until the submission completes |
+| 0053 | all | Vulkan occlusion query results, the counterpart of 0006: the guest's begin and end blocks are separate, and the end block stays unfinished until the submission completes |
 | 0054 | all | keyboard and mouse binds also reach `XInputGetKeystroke` (menus such as Press Start), with the SDL driver's repeat timing |
 | 0055 | all | mouse look sets the right stick from mouse speed (`mnk_mouse_scale`, `mnk_mouse_deadzone`), so slow movement still turns the camera; `mnk_mouse_stick` lets a title switch the mouse-derived stick off for its own mouse look |
 | 0056 | all | `readback_resolve_max_bytes`: with `readback_resolve` on, only resolves of at most this many bytes are copied back to guest memory; larger ones stay GPU-only and may defer their writes (`resolve_defer_writeback`) |
 | 0057 | windows | D3D12 half of 0056 |
-| 0058 | linux | Vulkan half of 0056 |
+| 0058 | all | Vulkan half of 0056 |
 | 0059 | all | a read fault on an uncommitted page in 0x70000000-0x70FFFFFF (save-load) maps one zeroed page, at most 8 pages, each logged as `[SAVE_RECOVERY]`; writes and other ranges are not recovered |
 | 0060 | all | `XamEnumerate` sets the item count to zero before any error return and no longer copies an uninitialised value (an unimplemented `XamCreateEnumeratorHandle` made the title walk off its stack) |
 | 0061 | all | `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` stubs warn on the first call only (the title calls them every frame) |
@@ -129,11 +130,11 @@ and the GPU plugin.
 | 0134 | windows | D3D12 per-draw vertex buffer residency: deduplicates vertex buffer `RequestRange` within one draw only, removing the cross-draw address/size cache so in-place CPU vertex rewrites always re-validate |
 | 0135 | all | `gpu_stream_dynamic_pages` (default false, opt-in) and `gpu_stream_skip_unchanged` (default true): streams vertex/index pages that fault in two consecutive frames without write-protecting them, with 64-upload/frame demotion, 600-frame periodic reset and CPU-side shadow comparison |
 | 0136 | windows | D3D12 half of 0135: uploads through `CopyPagesForUpload`, calls `OnGuestFrameEnd()` on swap and passes `allow_streamed = true` for vertex buffer fetches |
-| 0137 | linux | Vulkan half of 0134: per-draw vertex buffer residency deduplication |
-| 0138 | linux | Vulkan half of 0135: `CopyPagesForUpload`, `OnGuestFrameEnd()` on swap and streamed vertex buffer fetches |
-| 0139 | linux | Vulkan half of 0099: `gpu_skip_unchanged_constant_writes` (default true) with branchless `StoreSwappedRegisters` |
-| 0140 | linux | Vulkan half of 0101: `CopyUsedFloatConstants` copies contiguous runs of used float constants per `memcpy` |
-| 0141 | linux | Vulkan half of 0133: index buffer binding memoization with whole-buffer binding and `firstIndex` |
+| 0137 | all | Vulkan half of 0134: per-draw vertex buffer residency deduplication |
+| 0138 | all | Vulkan half of 0135: `CopyPagesForUpload`, `OnGuestFrameEnd()` on swap and streamed vertex buffer fetches |
+| 0139 | all | Vulkan half of 0099: `gpu_skip_unchanged_constant_writes` (default true) with branchless `StoreSwappedRegisters` |
+| 0140 | all | Vulkan half of 0101: `CopyUsedFloatConstants` copies contiguous runs of used float constants per `memcpy` |
+| 0141 | all | Vulkan half of 0133: index buffer binding memoization with whole-buffer binding and `firstIndex` |
 | 0142 | linux | Linux half of 0098: builds `rexgpu-xenos` with ThinLTO (`-flto=thin`) in Release on Clang |
 | 0143 | all | guest texture mip layout fixes from Xenia Canary (packed level 0 tail at `base_address`, separate base page with `mip_base_map`, 2x1 horizontal packing, 4-slice 2D array mip alignment, volume per-level depth, real-level 1x1 Z packing) |
 | 0144 | windows | D3D12 scaled texture load and resolve destination guards for the 2 GB scratch buffer limit and `2^27` typed UAV/SRV element limit |
@@ -147,8 +148,8 @@ and the GPU plugin.
 | 0152 | all | offline Xbox Live services: `XamUserCreateStatsEnumerator` initializes outputs and returns `X_ERROR_NOT_LOGGED_ON`; `XamShowMarketplaceUI` logs once, broadcasts `XN_SYS_UI(0)` and returns `X_ERROR_FUNCTION_FAILED`; `XamShowFriendsUI`, `XamShowGamerCardUIForXUID`, `XamUserGetMembershipTierFromXUID` and `XamUserGetOnlineCountryFromXUID` return clean offline results |
 | 0153 | linux | Linux counterpart of 0097: defines `rex::bit_scan_forward` inline in `include/rex/math.h` and removes the out-of-line definition in `src/core/math_gcc.cpp` |
 | 0154 | linux | Linux counterpart of 0100: indexes textures by base page (`textures_by_base_page_`) so `FindResolveCopyTargets` scans only textures on the resolve's page |
-| 0155 | linux | Vulkan counterpart of 0082 and 0101: skips `VulkanRenderTargetCache::PerformTransfersAndResolveClears` when `IsDrawStateMemoEnabled()` and there are no transfers or resolve clears, and reads/updates stencil tile bits in up to two contiguous runs |
-| 0181 | all | in-game ImGui loads a system vector font (Segoe UI or Arial; Noto Sans, DejaVu Sans or Liberation Sans on Linux) and sets `io.DisplayFramebufferScale` to the content scale so glyphs bake at the framebuffer density; the logical size is 14 px (it was 12); the bitmap font stays as the fallback |
+| 0155 | all | Vulkan counterpart of 0082 and 0101: skips `VulkanRenderTargetCache::PerformTransfersAndResolveClears` when `IsDrawStateMemoEnabled()` and there are no transfers or resolve clears, and reads/updates stencil tile bits in up to two contiguous runs |
+| 0181 | all | in-game ImGui loads a system vector font (Segoe UI or Arial; Noto Sans, DejaVu Sans or Liberation Sans on Linux; the bundled `fonts/LiberationSans-Regular.ttf` last), merges the bundled Noto Sans CJK subset for Japanese, Korean and Chinese on both platforms, and sets `io.DisplayFramebufferScale` to the content scale so glyphs bake at the framebuffer density; the logical size is 14 px (it was 12); the bitmap font stays as the fallback |
 | 0182 | all | `NATIVE_UI_HD` session log lines from shared GPU code: each distinct resolve (guest region, surface pitch, samples, draw resolution scale, host copy size, destination) up to 48, and each distinct 2D texture the draws bind (size, format, filters, tiling) up to 96 |
 | 0183 | all | `WSAWaitForMultipleEvents` waits for any event when the guest does not ask for all of them (the flag was passed as the kernel wait type, which inverts it); the native co-op connection thread waits on the stream and VDP events this way |
 | 0184 | all | `StfsCreateDevice` uses the host folder Crackdown mounts at `\Device\cache0` as the title's cache device and keeps its files when the title formats it; upstream (dd8edce) refused the call because the name was already mounted |
@@ -184,7 +185,11 @@ vertical visual smoothing (`0x822A2DB8`, `0x822A2E28`), the first gravity increm
 the hit-reaction and ragdoll tick windows (`0x822E191C`, `0x822BA48C`), the pose step of a restarted ragdoll
 (`0x822BA2E8`) and the projectile impact ray (`0x823672B0`). `crackdown_crowd_anim_step` (`0x823308DC`) and
 `crackdown_cosmetic_timer_step` (`0x823FF534`) scale two per-update constants, the crowd animation clock's 1/30 and a
-0.033 s timer, to the update's length. `crackdown_crowd_move_step` (`0x8233871C`, Title Update 6 `0x8236D92C`) scales
+0.033 s timer, to the update's length. Title Update 6 adds two routines with no base counterpart:
+`crackdown_tu6_update_step` (`0x8254F810`) scales the 1/30 an update counts a timer down with and passes on as its dt,
+and `crackdown_tu6_tick_fade` (`0x825676E8`) runs a 30-tick height fade in original steps so it lasts one second at any
+rate. The third Title Update 6 use of 1/30 (`0x8221E8B0`) is a look-ahead recomputed every update from the current
+speeds, so it is the same decision at any rate and stays as the title has it. `crackdown_crowd_move_step` (`0x8233871C`, Title Update 6 `0x8236D92C`) scales
 the ambient crowd's per-update displacement, so walking, running and panicked pedestrians do not gain world speed from
 the frame rate. `crackdown_crowd_smoothing_step` (`0x82338850`) and `crackdown_crowd_integrate_step` (`0x823311C0`) keep
 a velocity ratio and an arrival-count remainder per pedestrian; `crackdown_crowd_ped_spawn` (`0x82331650`, Title Update 6

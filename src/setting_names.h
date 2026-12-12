@@ -50,6 +50,7 @@ inline constexpr auto kAliases = std::to_array<SettingAlias>({
     {"crackdown_window_size_units", "crackdown.window_size_units"},
     {"crackdown_launcher_handoff", "crackdown.launcher_handoff"},
     {"crackdown_relaunch_attempt", "crackdown.relaunch_attempt"},
+    {"crackdown_sharp_hud_text", "crackdown.sharp_hud_text"},
     {"crackdown_button_prompts", "crackdown.button_prompts"},
     {"crackdown_debug_frame_dips", "crackdown.debug_frame_dips"},
     {"native_audio_mixer_priority", "crackdown.native_audio_mixer_priority"},

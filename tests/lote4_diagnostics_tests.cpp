@@ -46,10 +46,12 @@ bool Has(const std::string& text, std::string_view needle) {
   return text.find(needle) != std::string::npos;
 }
 
+#if defined(_WIN32)
 std::string ReadFile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
+#endif
 
 void WriteFile(const std::filesystem::path& path, const std::string& content) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);

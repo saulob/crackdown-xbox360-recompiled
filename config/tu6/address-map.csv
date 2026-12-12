@@ -84,6 +84,8 @@ site,crackdown_crowd_smoothing_step,82338850,8236DAA8,11A06A8C,11A06A8C,,,vspltw
 site,crackdown_crowd_integrate_step,823311C0,82366368,11A058C3,11A058C3,,,lvx128 v13 of the crowd integrator position, before its velocity load (same instruction in both builds)
 site,crackdown_crowd_ped_spawn,82331650,82366814,7C68382E,7C68382E,,,lwzx r3,r8,r7 of the crowd pedestrian pool allocator: r3 is the pedestrian handed out (same instruction in both builds)
 site,crackdown_cosmetic_timer_step,823FF534,8244D8D4,C1AAF2B4,C1AA27E0,,,lfs f13 of 0.033 (value verified)
+site,crackdown_tu6_update_step,,8254F810,,C3AB8084,,,TU6 only lfs f29 of 1/30: +340 countdown; +324 rate; dt at r1+132
+site,crackdown_tu6_tick_fade,,825676E8,,2F0B001E,,,TU6 only cmpwi r11 30 of the tick fade; bge target 82567714
 site,crackdown_free_aim_camera_lock,8228AACC,822B1D94,38C10050,38C10050,,,after the lock flag is decided; same function and state transitions
 site,crackdown_free_aim_camera_yaw,82290B0C,822B8A14,807F1640,807F1650,,,state 4 no-target path before the controller yaw is set; reached only from that path
 site,crackdown_free_aim_view_target,82290490,822B8398,C33BE528,C33BE404,,,state 4 after the GetTarget call; r3 chooses the target or no-target path

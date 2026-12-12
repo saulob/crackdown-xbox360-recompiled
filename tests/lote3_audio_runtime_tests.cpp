@@ -35,6 +35,7 @@
 #include "kernel/title_state.h"
 #include "kernel/xma/decoder.h"
 #include "setting_access.h"
+#include "object_app.h"
 
 namespace {
 
@@ -232,9 +233,9 @@ bool WaitUntil(const std::function<bool()>& pred, std::chrono::milliseconds time
   return true;
 }
 
-class HostApp final : public rex::app::App {
+class HostApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
-  HostApp() : App("crackdown_lote3_audio_runtime_tests") {}
+  HostApp() : ObjectApp("crackdown_lote3_audio_runtime_tests") {}
 };
 
 rex::ppc::PPCImage MakeImage() {
@@ -524,7 +525,11 @@ int main() {
   EXPECT(app.Init(rex::CLIArgList::Parse(std::vector<std::string>{root_argument})));
   EXPECT(crackdown::SetSettingText("title.entry", ""));
   auto runtime = std::make_unique<TitleRuntime>(MakeImage());
-  EXPECT(runtime->Load());
+  const auto loaded = runtime->Load();
+  if (!loaded) {
+    std::printf("title load failed: %s\n", loaded.error().message.c_str());
+  }
+  EXPECT(loaded);
   if (runtime->IsLoaded()) {
     TestAudioSystemLifecycleAndUnregister(*runtime);
     TestXmaDecoderLifecycleAndGuards(*runtime);

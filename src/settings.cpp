@@ -74,6 +74,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "anisotropic_override",
       "mnk_mode",
       "mnk_sensitivity",
+      "crackdown_sharp_hud_text",
       "crackdown_button_prompts",
       "cheat_infinite_health",
       "cheat_movement_speed",
@@ -619,21 +620,21 @@ void ApplyResolutionScale(rex::SettingLayer layer) {
 void ApplyInternalRenderPath(rex::SettingLayer layer) {
   const int scale = std::atoi(SettingText("internal_render_scale").c_str());
   const bool single_sample = SingleSampleSurfacesFor(ParseMultisampling(Settings().msaa_mode.Get()));
-#if defined(_WIN32)
+  if (UsesVulkan()) {
+    const std::optional<std::string_view> path =
+        RequiredVulkanRenderTargetPath(scale, SettingText("render_target_path_vulkan"), single_sample);
+    if (path && SetSettingText("render_target_path_vulkan", *path, layer)) {
+      REXLOG_INFO("Host render targets: Vulkan fbo path (internal render {}%, multisampling off: {})", scale,
+                  single_sample);
+    }
+    return;
+  }
   const std::optional<std::string_view> path =
       RequiredRenderTargetPath(scale, SettingText("render_target_path_d3d12"), single_sample);
   if (path && SetSettingText("render_target_path_d3d12", *path, layer)) {
     REXLOG_INFO("Host render targets: D3D12 rtv path (internal render {}%, multisampling off: {})", scale,
                 single_sample);
   }
-#else
-  const std::optional<std::string_view> path =
-      RequiredVulkanRenderTargetPath(scale, SettingText("render_target_path_vulkan"), single_sample);
-  if (path && SetSettingText("render_target_path_vulkan", *path, layer)) {
-    REXLOG_INFO("Host render targets: Vulkan fbo path (internal render {}%, multisampling off: {})", scale,
-                single_sample);
-  }
-#endif
 }
 
 void ApplyGraphicsAdapter(rex::SettingLayer layer) {

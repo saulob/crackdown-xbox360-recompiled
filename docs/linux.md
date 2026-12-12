@@ -20,6 +20,7 @@ automatically.
 - A Vulkan driver (Mesa RADV on a Steam Deck and most AMD and Intel PCs)
 - An X11 or Wayland desktop (the runtime loads `libX11`, `libX11-xcb`, `libxcb` and `libwayland-client`)
 - `zenity` or `kdialog` for the launcher's file picker, and `xdg-open` for its folder buttons
+- `curl` for the update check, update downloads and bug reports
 - Your own Crackdown disc image or its extracted files (see the README for the exact version)
 
 The AppImage carries the C++ runtime of its build machine (GCC 13 or newer). It is used only when the system's own copy
@@ -90,6 +91,8 @@ A build run outside an AppImage keeps `game`, `logs` and `user_data` next to the
 - **Crash reports.** Fatal POSIX signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) append a structured crash
   report block to the active session log via an alternate signal stack; Windows minidump (`.dmp`) attachments are
   Windows-only and are not fabricated on Linux.
+- **Hang reports.** When the game produces no frame for 10 seconds while its window is focused, a hang report block is
+  appended to the session log. Unlike on Windows, it carries no thread call stacks.
 - **Pipeline cache.** Writable Vulkan pipeline cache files stay under `user_data` outside the read-only AppImage and are
   never packaged into releases.
 

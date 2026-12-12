@@ -369,9 +369,9 @@ void TestMissingLanguageFileMatchesNamesIgnoringCase() {
                          {"Local/ko-KR/XUIFrontEnd/Scene.xzp", 7},
                          {"Local/en-US/GameStrings.str", 2}};
   const fs::path root = dir.path() / "game";
-  WriteSized(root / "local" / "KO-kr" / "CRACKDOWN_FONT.ABC", 3);
-  WriteSized(root / "LOCAL" / "ko-kr" / "gamestrings.STR", 5);
-  WriteSized(root / "Local" / "ko-KR" / "xuifrontend" / "SCENE.XZP", 7);
+  WriteSized(root / "LOCAL" / "KO-kr" / "CRACKDOWN_FONT.ABC", 3);
+  WriteSized(root / "LOCAL" / "KO-kr" / "gamestrings.STR", 5);
+  WriteSized(root / "LOCAL" / "KO-kr" / "xuifrontend" / "SCENE.XZP", 7);
   CHECK(MissingLanguageFile(root, "ko-KR", game).empty());
   CHECK(FindGameFile(root, "Local/ko-KR/GameStrings.str").has_value());
   CHECK(!FindGameFile(root, "Local/ko-KR/Subtitle.xzp").has_value());

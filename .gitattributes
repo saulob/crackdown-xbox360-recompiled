@@ -4,8 +4,8 @@ crackdown_tu6_manifest.toml text eol=lf
 
 # The runtime patches and baseline are hashed; their bytes must be the same on every checkout.
 patches/rexglue-sdk/* text eol=lf
-patches/rexglue-sdk-v0.12/*.patch text eol=lf
-patches/rexglue-sdk-v0.12/baseline.env text eol=lf
+patches/rexglue-sdk-v*/*.patch text eol=lf
+patches/rexglue-sdk-v*/baseline.env text eol=lf
 patches/rexglue-sdk-stack.env text eol=lf
 
 # Linux scripts and files run on Linux whatever the checkout's line endings.
@@ -19,4 +19,10 @@ patches/appimage-runtime/* text eol=lf
 patches/trg-launcher/* text eol=lf
 
 # A blank source line is a single-space context line in a unified diff; it is not trailing whitespace in a patch.
+# Added lines are still checked: the series replay applies every patch with git apply --whitespace=error.
 patches/**/*.patch whitespace=-trailing-space
+
+# Bundled fonts ship byte for byte as published, with their license texts.
+*.ttf binary
+*.otf binary
+packaging/fonts/*.txt text eol=lf

@@ -32,6 +32,7 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include "setting_access.h"
+#include "object_app.h"
 #include "xam/socket_object.h"
 
 #if defined(_WIN32)
@@ -84,9 +85,9 @@ std::pair<uint32_t, uint32_t> CountWatchHit(void*, uint32_t, uint32_t, bool) {
   return {0, UINT32_MAX};
 }
 
-class HostApp final : public rex::app::App {
+class HostApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
-  HostApp() : App("crackdown_lote1_runtime_tests") {}
+  HostApp() : ObjectApp("crackdown_lote1_runtime_tests") {}
 };
 
 rex::ppc::PPCImage MakeImage(const PPCFuncMapping* mappings) {
@@ -142,7 +143,7 @@ void TestPhysicalHeapReleaseAndProtect() {
   EXPECT(heap_a0->Release(addr, nullptr));
   EXPECT(!heap_a0->Release(addr, nullptr));
 
-  // PhysicalHeap::Protect with an invalid/uncommitted range must NOT clear active write watches.
+  // A Protect that only restricts access never notifies the watchers, rejected or not, so the watch survives it.
   uint32_t watched = 0;
   EXPECT(heap_a0->Alloc(0x10000, 0x10000, kReserveCommit, kReadWrite, false, &watched));
   void* cb = memory.RegisterPhysicalMemoryInvalidationCallback(CountWatchHit, nullptr);
@@ -150,16 +151,25 @@ void TestPhysicalHeapReleaseAndProtect() {
   const uint32_t phys = memory.GetPhysicalAddress(watched);
   memory.EnablePhysicalMemoryAccessCallbacks(phys, 0x10000, true, false);
 
-  // Spanning past the allocated region into uncommitted space must fail and preserve the watch.
-  EXPECT(!heap_a0->Protect(watched, 0x20000, kReadWrite));
+  constexpr uint32_t kReadOnly = rex::kernel::kMemoryProtectRead;
+  EXPECT(!heap_a0->Protect(watched, 0x20000, kReadOnly));
+  EXPECT(!heap_a0->Protect(watched, 0, kReadOnly));
   EXPECT(g_watch_hits.load() == 0);
 
-  // Zero size must fail and preserve the watch.
-  EXPECT(!heap_a0->Protect(watched, 0, kReadWrite));
-  EXPECT(g_watch_hits.load() == 0);
-
-  // Real write fault on the watched page must still trigger the invalidation callback.
+  // A real write fault on the watched page still triggers the invalidation callback.
   auto* phys_heap_a0 = static_cast<rex::kernel::PhysicalHeap*>(heap_a0);
+  EXPECT(phys_heap_a0->TriggerCallbacks(watched, 1, true, false));
+  EXPECT(g_watch_hits.load() == 1);
+
+  // A Protect that makes the range writable notifies the watchers before it validates the range, so a rejected one may
+  // fire the callback once and drops the watch; the watcher arms it again, and the next write fault is reported.
+  g_watch_hits.store(0);
+  memory.EnablePhysicalMemoryAccessCallbacks(phys, 0x10000, true, false);
+  EXPECT(!heap_a0->Protect(watched, 0x20000, kReadWrite));
+  EXPECT(!heap_a0->Protect(watched, 0, kReadWrite));
+  EXPECT(g_watch_hits.load() <= 1);
+  g_watch_hits.store(0);
+  memory.EnablePhysicalMemoryAccessCallbacks(phys, 0x10000, true, false);
   EXPECT(phys_heap_a0->TriggerCallbacks(watched, 1, true, false));
   EXPECT(g_watch_hits.load() == 1);
 

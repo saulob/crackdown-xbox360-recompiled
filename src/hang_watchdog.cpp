@@ -35,6 +35,24 @@
 #include "platform.h"
 #include "session_log.h"
 #include "system_info.h"
+#else
+#include <chrono>
+#include <condition_variable>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <rex/logging/logger.h>
+
+#include "active_log.h"
+#include "hang_report.h"
+#include "session_log.h"
+#include "system_info.h"
+#include "window_host.h"
 #endif
 
 namespace crackdown {
@@ -243,6 +261,64 @@ void Watch(HWND window, std::filesystem::path log_file) {
     }
   }
 }
+#else
+constexpr uint64_t kFrameStallMs = 10000;
+constexpr auto kPoll = std::chrono::seconds(1);
+constexpr int kMaxReports = 3;
+
+struct Watcher {
+  std::mutex mutex;
+  std::condition_variable stop_signal;
+  bool stop = false;
+  std::thread thread;
+};
+
+// Never destroyed: an exit() that skips OnShutdown must not destroy a joinable thread or a waited-on condition.
+Watcher& GetWatcher() {
+  static Watcher* watcher = new Watcher;
+  return *watcher;
+}
+
+uint64_t MonotonicMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void WriteStallReport(const std::filesystem::path& log_file, uint64_t unchanged_ms) {
+  HangReport report;
+  const std::time_t now = std::time(nullptr);
+  std::tm utc{};
+  gmtime_r(&now, &utc);
+  char timestamp[32] = {};
+  std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &utc);
+  report.timestamp = timestamp;
+  report.reason = "the title produced no frame for 10 s";
+  report.guest_frames = g_guest_frames.load();
+  report.uptime_ms = MonotonicMs();
+  report.session_id = CurrentSessionId();
+  report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.state = {std::format("frames_unchanged_ms={}", unchanged_ms), "thread stacks are not captured on this platform"};
+  report.outcome = "no recovery attempted; the process was left running";
+  const bool written = AppendToLogFile(log_file, FormatHangReport(report));
+  REXLOG_ERROR("[HANG] {}: report {}", report.reason, written ? "appended to the session log" : "NOT written");
+}
+
+void Watch(std::filesystem::path log_file) {
+  FrameStallDetector detector(kFrameStallMs, kMaxReports);
+  while (!detector.exhausted()) {
+    {
+      Watcher& watcher = GetWatcher();
+      std::unique_lock lock(watcher.mutex);
+      if (watcher.stop_signal.wait_for(lock, kPoll, [&watcher] { return watcher.stop; })) {
+        return;
+      }
+    }
+    const uint64_t now = MonotonicMs();
+    if (detector.Poll(g_guest_frames.load(), LocalInputAccepted() && !WindowMinimized(), now)) {
+      WriteStallReport(log_file, detector.unchanged_ms(now));
+    }
+  }
+}
 #endif
 
 }  // namespace
@@ -259,6 +335,27 @@ void StartHangWatchdog(void* native_window) {
   std::thread(Watch, static_cast<HWND>(native_window), ActiveLogFile()).detach();
 #else
   (void)native_window;
+  Watcher& watcher = GetWatcher();
+  if (watcher.thread.joinable()) {
+    return;
+  }
+  watcher.stop = false;
+  watcher.thread = std::thread(Watch, ActiveLogFile());
+#endif
+}
+
+void StopHangWatchdog() {
+#if !defined(_WIN32)
+  Watcher& watcher = GetWatcher();
+  if (!watcher.thread.joinable()) {
+    return;
+  }
+  {
+    std::lock_guard lock(watcher.mutex);
+    watcher.stop = true;
+  }
+  watcher.stop_signal.notify_all();
+  watcher.thread.join();
 #endif
 }
 

@@ -23,6 +23,12 @@ std::filesystem::path PathFromUtf8(const std::string& utf8);
 // The folder the player sees the program in: the executable's, or the AppImage's.
 std::filesystem::path PortFolder();
 
+// The crackdown.toml shipped with the program files: inside the AppImage's mount, not next to the AppImage.
+std::filesystem::path ShippedConfigFile();
+
+// The fonts shipped with the program files (packaging/fonts).
+std::filesystem::path BundledFontFolder();
+
 // The next free <name>_NNN.log in `folder`, which is created. Empty when it cannot be created.
 std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::string_view name);
 
@@ -35,6 +41,8 @@ void ShutdownCrashReports();
 // The architecture this build runs as ("x86-64", "arm64", ...), for the startup log line.
 const char* ArchitectureName();
 
+// Whether the gpu setting starts the Vulkan backend (always on Linux).
+bool UsesVulkan();
 // The graphics backend the xenos GPU plugin uses here.
 const char* GraphicsBackendName();
 

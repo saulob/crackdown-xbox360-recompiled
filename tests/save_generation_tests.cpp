@@ -442,6 +442,7 @@ void TestLinksAreRejected() {
   fs::create_symlink(target, SaveVersionsPath(root) / "base" / "profile" / "link", ec);
   CHECK(!ec && !BaseSaveRestorable(root));
   CHECK(PrepareSaveGeneration(root, Base()).status == SaveSwitchStatus::kSnapshotInvalid);
+  fs::remove(SaveVersionsPath(root) / "base" / "profile" / "link");  // cleanup refuses a tree holding a link
 }
 
 }  // namespace

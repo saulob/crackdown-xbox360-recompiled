@@ -1556,6 +1556,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
                {"4", "8\xC3\x97"},
                {"5", "16\xC3\x97"}},
               6);
+    ui.Toggle("Sharp HUD text",
+              "Redraws the game's text in Arial at the render resolution. Off enlarges the game's own lettering.",
+              "crackdown_sharp_hud_text", true, "Off", "On");
   }
 
   void PageGameplay(trg::Ui& ui) {
@@ -2673,6 +2676,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const std::filesystem::path candidates[] = {
         exe_dir / "THIRD-PARTY-LICENSES.txt",
         exe_dir / "licenses" / "THIRD-PARTY-LICENSES.txt",
+        exe_dir.parent_path() / "share" / "doc" / "crackdown" / "THIRD-PARTY-LICENSES.txt",
         exe_dir.parent_path() / "packaging" / "licenses" / "THIRD-PARTY-LICENSES.txt",
     };
     for (const std::filesystem::path& candidate : candidates) {

@@ -100,7 +100,7 @@ mkdir -p "$WORK/third_party" "$WORK/tools"
 for f in CMakeLists.txt CMakePresets.json crackdown_manifest.toml LICENSE tools/build-patched-rexruntime.sh tools/rexglue-stack.sh; do
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
-for d in assets cmake config src tests generated packaging patches third_party/trg-launcher tools/dump_image; do
+for d in assets cmake config localization src tests generated packaging patches third_party/tomlplusplus third_party/trg-launcher tools/dump_image; do
   mkdir -p "$WORK/$d"
   rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
 done
@@ -148,6 +148,9 @@ for f in "${RUNTIME_LIBS[@]}"; do cp -L "$BIN/$f" "$APPDIR/usr/bin/$f"; done
 cp "$BIN/crackdown" "$BIN/crackdown.toml" "$APPDIR/usr/bin/"
 mkdir -p "$APPDIR/usr/bin/glyphs"
 cp "$BIN/glyphs/button_glyphs.dds" "$BIN/glyphs/button_glyphs.toml" "$APPDIR/usr/bin/glyphs/"
+FONT_FILES=(LiberationSans-Regular.ttf LICENSE-LiberationSans.txt NotoSansCJKjp-Regular-Subset.otf LICENSE-NotoSansCJK.txt)
+mkdir -p "$APPDIR/usr/bin/fonts"
+for f in "${FONT_FILES[@]}"; do cp "$BIN/fonts/$f" "$APPDIR/usr/bin/fonts/"; done
 mkdir -p "$APPDIR/usr/bin/assets/launcher"
 cp "$BIN/assets/launcher/header-art.png" "$BIN/assets/launcher/sponsor-heart.png" "$APPDIR/usr/bin/assets/launcher/"
 # Debug sections carry the build machine's folders.
@@ -182,7 +185,7 @@ cp "$ICONS/app-icon-256.png" "$APPDIR/crackdown.png"
 cp "$ICONS/app-icon-256.png" "$APPDIR/.DirIcon"
 chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/crackdown"
 chmod 644 "$APPDIR/"*.desktop "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so* \
-  "$APPDIR/usr/bin/crackdown.toml" "$APPDIR/usr/bin/glyphs/"* "$APPDIR/usr/bin/assets/launcher/"* \
+  "$APPDIR/usr/bin/crackdown.toml" "$APPDIR/usr/bin/glyphs/"* "$APPDIR/usr/bin/fonts/"* "$APPDIR/usr/bin/assets/launcher/"* \
   "$APPDIR/usr/lib/"* "$DOC/"*
 find "$THEME" -type f -exec chmod 644 {} +
 bash "$PATCHED" --check "$SDK" --staged "$APPDIR/usr/bin" || fail "the AppDir does not hold the patched ReXGlue libraries"
@@ -209,7 +212,7 @@ while IFS= read -r -d '' item; do
       grep -qaF "$path" "$item" && problem "local path in file: $rel"
     done
     grep -qaF "DEBUG_SAULO" "$item" && problem "DEBUG_SAULO marker in file: $rel"
-    [ "$(head -c 2 "$item")" = MZ ] && problem "Windows binary: $rel"
+    [ "$(head -c 2 "$item" | tr -d '\0')" = MZ ] && problem "Windows binary: $rel"
   fi
 done < <(find "$APPDIR" -mindepth 1 -print0)
 EXPECTED=".DirIcon
@@ -222,6 +225,7 @@ usr/bin/crackdown
 usr/bin/crackdown.toml
 usr/bin/glyphs/button_glyphs.dds
 usr/bin/glyphs/button_glyphs.toml
+$(printf 'usr/bin/fonts/%s\n' "${FONT_FILES[@]}")
 $(printf 'usr/bin/%s\n' "${RUNTIME_LIBS[@]}")
 usr/lib/libgcc_s.so.1
 usr/lib/libstdc++.so.6

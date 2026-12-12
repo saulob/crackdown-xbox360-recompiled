@@ -80,8 +80,23 @@ compilation concurrency conservatively based on available physical RAM (`-Jobs` 
 `-Sequential` forces 1 job), runs tests sequentially, displays live progress with elapsed time and ETA, and persists
 per-group timing history in `out\test-history\timings.json`. Runtime tests validate the installed ReXGlue runtime
 fingerprint and stage the verified `rexruntime*.dll` before running. Tests that create windows or require graphics,
-audio, or interactive input (such as `crackdown_shutdown_order_tests`) are never executed automatically and are
-reported separately as `MANUAL/SKIPPED`.
+audio, or interactive input (the real-window `crackdown_shutdown_order_tests`) are never executed automatically and are
+reported separately as `MANUAL/SKIPPED`; `crackdown_shutdown_order_headless_tests` runs the same shutdown sequence on
+SDL's offscreen video driver and does run.
+
+`crackdown_lote1_runtime_tests` and `crackdown_lote3_audio_runtime_tests` need classes the ReXGlue modules do not export
+(`APU`, `XMADecoder`, `TitleState`, `SocketObject`). `tools\run-sdk-internal-test.ps1` builds each one inside the
+patched SDK build tree (`tests\sdk_internal\include.cmake`, injected through `CMAKE_PROJECT_INCLUDE` for that
+configure only) against the SDK's own module object files, the way the SDK's unit tests link them, so they test the
+sources the installed runtime was built from. The shared libraries stay unchanged and nothing is exported for the tests.
+The linker reports each `stbi_*` symbol that `rexxam` and `rexui` both define; the script counts and filters exactly
+those notices and fails on any other warning.
+
+On Linux, `tools/run-sdk-internal-test.sh <name> [Release|RelWithDebInfo]` does the same against the workspace
+`tools/build-patched-rexruntime.sh` built (`CRACKDOWN_SDK_SOURCE` selects another). `tools/test.sh` runs the pure-logic
+tests only. Run it as an ordinary user: the tests that simulate failures do not work as root. Its standalone
+`online_integration_tests` and `online_websocket_tls_tests` entries report skipped because they need a server; the
+`online_integration_loopback` and `online_websocket_tls_front` entries run the same binaries against one.
 
 ### Mandatory Testing Workflow for All Future Lotes
 

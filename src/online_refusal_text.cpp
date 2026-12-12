@@ -4,6 +4,7 @@
 #include "notice_overlay.h"
 #include "online/invite_refusal.h"
 #include "online/protocol.h"
+#include "platform.h"
 
 #include <array>
 #include <chrono>
@@ -139,8 +140,9 @@ bool NextCodePoint(std::string_view text, size_t& at, char32_t& out) {
   return true;
 }
 
-bool JapaneseRange(char32_t c) {
-  return (c >= 0x3000 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xFF00 && c <= 0xFFEF);
+bool CjkRange(char32_t c) {
+  return (c >= 0x3000 && c <= 0x30FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0x4E00 && c <= 0x9FFF) ||
+         (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xFF00 && c <= 0xFFEF);
 }
 
 }  // namespace
@@ -149,9 +151,8 @@ bool NoticeFontCovers(std::string_view utf8, const NoticeFont& font) {
   for (size_t at = 0; at < utf8.size();) {
     char32_t c = 0;
     if (!NextCodePoint(utf8, at, c)) return false;
-    if (c < 0x20 || c > 0xFF) {
-      if (!(font.japanese && JapaneseRange(c))) return false;
-    }
+    if (c >= 0x20 && c <= 0xFF) continue;
+    if (!(font.latin_extended && c >= 0x100 && c <= 0x17F) && !(font.cjk && CjkRange(c))) return false;
   }
   return true;
 }
@@ -205,13 +206,14 @@ void ShowInviteRefusal(std::string_view player, std::string_view code) {
   ShowNotice(InviteRefusalNotice(code, ActiveLanguageKey(), CurrentNoticeFont()));
 }
 
-NoticeFont CurrentNoticeFont() {
-  NoticeFont font;
-#if defined(_WIN32)
+NoticeFont NoticeFontIn(const std::filesystem::path& folder) {
   std::error_code ec;
-  font.japanese = std::filesystem::exists("C:/Windows/Fonts/msgothic.ttc", ec);
-#endif
+  NoticeFont font;
+  font.latin_extended = !folder.empty() && std::filesystem::is_regular_file(folder / kNoticeTextFont, ec);
+  font.cjk = !folder.empty() && std::filesystem::is_regular_file(folder / kNoticeCjkFont, ec);
   return font;
 }
+
+NoticeFont CurrentNoticeFont() { return NoticeFontIn(BundledFontFolder()); }
 
 }  // namespace crackdown

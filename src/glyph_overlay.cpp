@@ -253,7 +253,7 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
   // Latin text is redrawn from the vector font at the new size; other atlases keep the interpolated pixels.
   if (atlas->width == fa::kLatinAtlasWidth && atlas->height == fa::kLatinAtlasHeight && !text_font.empty()) {
     const uint32_t drawn = fa::RerenderTextGlyphs(image, *metrics, atlas_scale, text_font);
-    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the system font at {} px per em", drawn,
+    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the vector font at {} px per em", drawn,
                 uint32_t(fa::kAtlasEmPixels) * atlas_scale);
   }
 
@@ -319,7 +319,9 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   const auto dds = dds_path ? ReadFile(*dds_path) : std::nullopt;
   const auto manifest = ReadFile(sheet_folder / "button_glyphs.toml");
   const auto sheet_dds = ReadFile(sheet_folder / "button_glyphs.dds");
-  const auto font_path = fa::FindArialCompatibleFont();
+  const auto font_path = crackdown::SettingBool("crackdown_sharp_hud_text")
+                             ? fa::FindArialCompatibleFont(rex::platform::GetExecutableFolder() / "fonts")
+                             : std::nullopt;
   const std::vector<uint8_t> text_font = font_path ? ReadFile(*font_path).value_or(std::vector<uint8_t>{})
                                                    : std::vector<uint8_t>{};
   if (!abc || !dds || !manifest || !sheet_dds) {

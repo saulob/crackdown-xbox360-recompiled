@@ -35,7 +35,9 @@
 #include "launcher_transition.h"
 #include "log_path.h"
 #include "relaunch_command.h"
+#include "renderer_setting.h"
 #include "session_log.h"
+#include "setting_access.h"
 
 namespace crackdown {
 namespace {
@@ -222,6 +224,12 @@ std::filesystem::path PortFolder() {
   return rex::platform::GetExecutableFolder();
 }
 
+std::filesystem::path ShippedConfigFile() {
+  return rex::platform::GetExecutableFolder() / "crackdown.toml";
+}
+
+std::filesystem::path BundledFontFolder() { return rex::platform::GetExecutableFolder() / "fonts"; }
+
 std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::string_view name) {
   std::error_code ec;
   std::filesystem::create_directories(folder, ec);
@@ -251,12 +259,12 @@ const char* ArchitectureName() {
 #endif
 }
 
+bool UsesVulkan() {
+  return SelectsVulkan(SettingText("gpu"));
+}
+
 const char* GraphicsBackendName() {
-#if defined(_WIN32)
-  return "Direct3D 12";
-#else
-  return "Vulkan";
-#endif
+  return UsesVulkan() ? "Vulkan" : "Direct3D 12";
 }
 
 void InstallCrashReports(const std::filesystem::path& log_file) {

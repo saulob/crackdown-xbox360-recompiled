@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -140,6 +141,16 @@ constexpr uint32_t TakeWhole(double& total) {
 // A per-update increment the title sized for its 1/30 s step, scaled to the update's length in those steps.
 constexpr float ScalePerOriginalStep(float per_step, double steps) {
   return steps > 0.0 ? float(double(per_step) * steps) : per_step;
+}
+
+// A 1-to-0 fade the title runs over `window` of its 1/30 s updates, counted with the per-update tick: the updates
+// elapsed are converted to original steps so the fade lasts as long at any rate. Empty once the window has passed.
+inline std::optional<float> FadeOverOriginalTicks(int32_t elapsed_updates, double steps, int32_t window) {
+  const double elapsed = double(elapsed_updates) * (steps > 0.0 ? steps : 1.0);
+  if (elapsed >= double(window)) {
+    return std::nullopt;
+  }
+  return float(1.0 - elapsed / double(window));
 }
 
 // A per-update blend factor the title sized for its 1/30 s step: the factor that, applied once, closes as much of the

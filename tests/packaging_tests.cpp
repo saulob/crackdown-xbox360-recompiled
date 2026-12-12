@@ -191,6 +191,26 @@ void TestRelaunchStillStartsTheAppImage() {
   CHECK(Has(platform, "posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ)"));
 }
 
+void TestShippedConfigIsReadFromTheProgramFiles() {
+  std::printf("the shipped crackdown.toml is read beside the executable, inside the AppImage's mount\n");
+  const std::string platform = Read("src/platform.cpp");
+  CHECK(Has(platform, "return rex::platform::GetExecutableFolder() / \"crackdown.toml\";"));
+  const std::string app = Read("src/crackdown_app.h");
+  CHECK(Has(app, "shipped_config_ = crackdown::ShippedConfigFile();"));
+  CHECK(!Has(app, "port_folder / \"crackdown.toml\""));
+  const std::string package = Read("tools/package-linux.sh");
+  CHECK(Has(package, "cp \"$BIN/crackdown\" \"$BIN/crackdown.toml\" \"$APPDIR/usr/bin/\""));
+}
+
+void TestLauncherFindsTheAppImageLicenses() {
+  std::printf("the launcher's Licenses row finds the notices the AppImage ships in usr/share/doc/crackdown\n");
+  const std::string package = Read("tools/package-linux.sh");
+  CHECK(Has(package, "DOC=\"$APPDIR/usr/share/doc/crackdown\""));
+  CHECK(Has(package, "\"$WORK/packaging/licenses/THIRD-PARTY-LICENSES.txt\""));
+  const std::string launcher = Read("src/launcher.cpp");
+  CHECK(Has(launcher, "exe_dir.parent_path() / \"share\" / \"doc\" / \"crackdown\" / \"THIRD-PARTY-LICENSES.txt\""));
+}
+
 void TestGuestSwitchRelaunchesTheSameProgram() {
   std::printf("a guest switch after installing or removing the update relaunches this same program\n");
   const std::string platform = Read("src/platform.cpp");
@@ -228,6 +248,8 @@ int main() {
   TestBothGuestsLinkIntoOneExecutable();
   TestPersistentContentIsOutsideTheProgramFolder();
   TestRelaunchStillStartsTheAppImage();
+  TestShippedConfigIsReadFromTheProgramFiles();
+  TestLauncherFindsTheAppImageLicenses();
   TestGuestSwitchRelaunchesTheSameProgram();
   TestGuestNamesKeepTheirCase();
   return check::Finish("packaging_tests");

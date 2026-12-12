@@ -27,13 +27,10 @@ std::string ReadAllText(const std::filesystem::path& path) {
 }
 
 void TestConcurrencyLimitsAndResolution() {
-#if defined(_WIN32)
-  Check(std::string_view(crackdown::PipelineWorkerCvarName()) == "d3d12_pipeline_creation_threads",
-        "Windows targets d3d12_pipeline_creation_threads");
-#else
-  Check(std::string_view(crackdown::PipelineWorkerCvarName()) == "vulkan_pipeline_creation_threads",
-        "Linux targets vulkan_pipeline_creation_threads");
-#endif
+  Check(std::string_view(crackdown::PipelineWorkerCvarName(false)) == "d3d12_pipeline_creation_threads",
+        "Direct3D 12 targets d3d12_pipeline_creation_threads");
+  Check(std::string_view(crackdown::PipelineWorkerCvarName(true)) == "vulkan_pipeline_creation_threads",
+        "Vulkan, on Windows too, targets vulkan_pipeline_creation_threads");
 
   Check(crackdown::RecommendedPipelineWorkerCount(1, 16384, false) == 1u,
         "single-core host uses 1 worker");

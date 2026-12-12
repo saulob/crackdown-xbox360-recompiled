@@ -10,6 +10,9 @@ if(WIN32)
     set(_crackdown_sdk_platform win-amd64)
 else()
     set(_crackdown_sdk_platform linux-amd64)
+    # glibc before 2.34 keeps pthread_create in libpthread; every test target that starts a thread needs it.
+    find_package(Threads REQUIRED)
+    link_libraries(Threads::Threads)
 endif()
 set(CRACKDOWN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tools/rexglue/${_crackdown_sdk_platform}" CACHE PATH "Unpacked ReXGlue SDK")
 set(CRACKDOWN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src")
@@ -208,22 +211,18 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         endif()
     endforeach()
 
-    # These two use rex::kernel::APU, XMADecoder, StateOf/TitleState and rex::xam::SocketObject, which the v0.12 shared
-    # libraries do not export (no REX_*_API). They only link against a SDK build that exports them.
-    option(CRACKDOWN_SDK_PRIVATE_EXPORTS "SDK build exports APU, XMADecoder, TitleState and SocketObject" OFF)
-    if(CRACKDOWN_SDK_PRIVATE_EXPORTS)
-        crackdown_add_headless_runtime_test(crackdown_lote1_runtime_tests lote1_runtime_tests.cpp)
-        target_sources(crackdown_lote1_runtime_tests PRIVATE ../src/setting_access.cpp)
-        crackdown_add_headless_runtime_test(crackdown_lote3_audio_runtime_tests lote3_audio_runtime_tests.cpp)
-        target_sources(crackdown_lote3_audio_runtime_tests PRIVATE ../src/setting_access.cpp)
-    else()
-        message(STATUS "crackdown_lote1_runtime_tests and crackdown_lote3_audio_runtime_tests skipped: need CRACKDOWN_SDK_PRIVATE_EXPORTS (APU, XMADecoder, TitleState, SocketObject are not exported by ReXGlue ${CRACKDOWN_SDK_VERSION})")
-    endif()
+    # crackdown_lote1_runtime_tests and crackdown_lote3_audio_runtime_tests need hidden SDK classes (APU, XMADecoder,
+    # TitleState, SocketObject); they are built inside the patched SDK tree by tests/sdk_internal/include.cmake.
 
     crackdown_add_headless_runtime_test(crackdown_bug_report_imgui_tests bug_report_imgui_tests.cpp)
     target_sources(crackdown_bug_report_imgui_tests PRIVATE ../src/launcher_l10n.cpp ../src/setting_access.cpp)
     target_compile_definitions(crackdown_bug_report_imgui_tests PRIVATE CRACKDOWN_SRC_DIR="${CRACKDOWN_SRC_DIR}")
     target_link_libraries(crackdown_bug_report_imgui_tests PRIVATE trg::launcher)
+    # The graphical shutdown-order sequence on SDL's offscreen driver; it never shows a window.
+    crackdown_add_headless_runtime_test(crackdown_shutdown_order_headless_tests shutdown_order_tests.cpp)
+    target_compile_definitions(crackdown_shutdown_order_headless_tests PRIVATE CRACKDOWN_SHUTDOWN_HEADLESS)
+    target_link_libraries(crackdown_shutdown_order_headless_tests PRIVATE SDL3::SDL3-shared)
+
     crackdown_add_headless_runtime_test(crackdown_binding_editor_layout_tests binding_editor_layout_tests.cpp)
     target_sources(crackdown_binding_editor_layout_tests PRIVATE ../src/binding_editor.cpp ../src/launcher_l10n.cpp ../src/setting_access.cpp)
     target_link_libraries(crackdown_binding_editor_layout_tests PRIVATE trg::launcher SDL3::SDL3-shared)

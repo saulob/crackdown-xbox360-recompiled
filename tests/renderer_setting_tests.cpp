@@ -53,7 +53,20 @@ void TestInterruptedWriteLeavesOriginal() {
 
 }  // namespace
 
+void TestVulkanSelectionFollowsTheSdk() {
+  for (const char* driver : {"", "any", "d3d12", " d3d12 ", "d3d12,vulkan"}) {
+    CHECK(!SelectsVulkan(driver, true));
+  }
+  for (const char* driver : {"vulkan", " vulkan", "vulkan,any"}) {
+    CHECK(SelectsVulkan(driver, true));
+  }
+  for (const char* driver : {"", "any", "vulkan"}) {
+    CHECK(SelectsVulkan(driver, false));
+  }
+}
+
 int main() {
+  TestVulkanSelectionFollowsTheSdk();
   TestUsableChoicesAreKept();
   TestUnusableChoicesAreRemovedAndTheRestKept();
   TestControlChangesNeverTouchTheRenderer();

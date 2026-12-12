@@ -536,11 +536,11 @@ void TestLote6PatchesAndDefaults() {
   const std::string p134 = ReadPatch("0134-d3d12-per-draw-vertex-buffer-residency.windows.patch");
   const std::string p135 = ReadPatch("0135-gpu-streamed-dynamic-pages.patch");
   const std::string p136 = ReadPatch("0136-d3d12-streamed-dynamic-pages.windows.patch");
-  const std::string p137 = ReadPatch("0137-vulkan-per-draw-vertex-buffer-residency.linux.patch");
-  const std::string p138 = ReadPatch("0138-vulkan-streamed-dynamic-pages.linux.patch");
-  const std::string p139 = ReadPatch("0139-vulkan-unchanged-constant-writes.linux.patch");
-  const std::string p140 = ReadPatch("0140-vulkan-float-constant-runs.linux.patch");
-  const std::string p141 = ReadPatch("0141-vulkan-index-buffer-binding-memo.linux.patch");
+  const std::string p137 = ReadPatch("0137-vulkan-per-draw-vertex-buffer-residency.patch");
+  const std::string p138 = ReadPatch("0138-vulkan-streamed-dynamic-pages.patch");
+  const std::string p139 = ReadPatch("0139-vulkan-unchanged-constant-writes.patch");
+  const std::string p140 = ReadPatch("0140-vulkan-float-constant-runs.patch");
+  const std::string p141 = ReadPatch("0141-vulkan-index-buffer-binding-memo.patch");
   const std::string p142 = ReadPatch("0142-gpu-plugin-thinlto.linux.patch");
 
   CHECK(Has(p133, "current_index_buffer_view_") && Has(p133, "start_index = guest_index_base >> index_size_log2"));
@@ -556,17 +556,21 @@ void TestLote6PatchesAndDefaults() {
   CHECK(Has(p142, "-flto=thin"));
 
   // The pinned patched Windows SDK source keeps the Lote 6 state and the earlier defaults.
-  const std::string d3d12_cp = ReadSdkFile("src/gpu/xenos/d3d12/command_processor.cpp");
   const std::string xenos_settings = ReadSdkFile("src/gpu/xenos/xenos_settings.h");
-  const std::string d3d12_settings = ReadSdkFile("src/gpu/xenos/host/d3d12/d3d12_settings.h");
 
+#if defined(_WIN32)  // The D3D12 backend patches are .windows.patch files; the Linux tree keeps the stock backend.
+  const std::string d3d12_cp = ReadSdkFile("src/gpu/xenos/d3d12/command_processor.cpp");
+  const std::string d3d12_settings = ReadSdkFile("src/gpu/xenos/host/d3d12/d3d12_settings.h");
   CHECK(Has(d3d12_cp, "current_index_buffer_view_ = index_buffer_view;"));
   CHECK(Has(d3d12_cp, "u64 vertex_buffers_resident[2] = {};"));
   // Lote 2 size-0 kInvalidVertex 4 KiB backing preserved alongside allow_streamed=true!
   CHECK(Has(d3d12_cp, "vfetch_request_size = 4096;") &&
         Has(d3d12_cp, "shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size,"));
+#endif
   CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_skip_unchanged_constant_writes, true,"));
+#if defined(_WIN32)
   CHECK(Has(d3d12_settings, "REX_SETTING(bool, async_submission, true,"));
+#endif
   CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_stream_dynamic_pages, false,"));
   CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_stream_skip_unchanged, true,"));
   CHECK(Has(xenos_settings, "REX_SETTING(bool, clear_memory_page_state, false,"));

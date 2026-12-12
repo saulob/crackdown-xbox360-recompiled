@@ -445,6 +445,7 @@ void TestLinks() {
   CHECK(env.Install(Package(), update).status == ContentStatus::kUnsafeTarget);
   CHECK(RemoveTitleUpdate(env.user, env.game).status == ContentStatus::kUnsafeTarget);
   CHECK(Listing(outside) == std::set<std::string>{"keep.bin"});
+  fs::remove(TitleUpdateFolder(env.user));  // the temporary folder cleanup refuses to remove a tree holding a link
 }
 
 bool FileSystemIsCaseSensitive(const fs::path& dir) {

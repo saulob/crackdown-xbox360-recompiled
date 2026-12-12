@@ -8,12 +8,8 @@
 
 namespace crackdown {
 
-inline constexpr const char* PipelineWorkerCvarName() {
-#if defined(_WIN32)
-  return "d3d12_pipeline_creation_threads";
-#else
-  return "vulkan_pipeline_creation_threads";
-#endif
+inline constexpr const char* PipelineWorkerCvarName(bool vulkan) {
+  return vulkan ? "vulkan_pipeline_creation_threads" : "d3d12_pipeline_creation_threads";
 }
 
 inline bool IsSteamDeckOrHandheldHost() {

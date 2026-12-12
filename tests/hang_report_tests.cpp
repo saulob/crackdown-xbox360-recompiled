@@ -134,6 +134,32 @@ void TestTruncatedStackIsMarked() {
   EXPECT(Has(crackdown::FormatHangReport(report), "(stack truncated)"));
 }
 
+void TestFrameStallReportsOncePerStall() {
+  crackdown::FrameStallDetector d(10000, 3);
+  EXPECT(!d.Poll(0, true, 0));
+  EXPECT(!d.Poll(0, true, 20000));  // the title has not produced a frame yet: the launcher, not a hang
+  EXPECT(!d.Poll(5, true, 21000));
+  EXPECT(!d.Poll(5, true, 30999));
+  EXPECT(d.Poll(5, true, 31000));
+  EXPECT(d.unchanged_ms(31000) == 10000);
+  EXPECT(!d.Poll(5, true, 60000));  // the same stall is reported once
+  EXPECT(!d.Poll(6, true, 61000));
+  EXPECT(d.Poll(6, true, 71000));
+}
+
+void TestFrameStallIgnoresInactiveWindowAndCapsReports() {
+  crackdown::FrameStallDetector d(10000, 2);
+  EXPECT(!d.Poll(1, true, 0));
+  EXPECT(!d.Poll(1, false, 9000));  // minimized or in the background restarts the wait
+  EXPECT(!d.Poll(1, true, 15000));
+  EXPECT(d.Poll(1, true, 19000));
+  EXPECT(!d.Poll(2, true, 20000));
+  EXPECT(d.Poll(2, true, 30000));
+  EXPECT(d.exhausted());
+  EXPECT(!d.Poll(3, true, 31000));
+  EXPECT(!d.Poll(3, true, 90000));
+}
+
 }  // namespace
 
 int main() {
@@ -142,6 +168,8 @@ int main() {
   TestExtractDropsOldestWholeBlocksToFitTheBudget();
   TestAppendIsFlushedAndLargeStacksAreWhole();
   TestTruncatedStackIsMarked();
+  TestFrameStallReportsOncePerStall();
+  TestFrameStallIgnoresInactiveWindowAndCapsReports();
   if (g_failures != 0) {
     std::printf("hang_report_tests: %d failure(s)\n", g_failures);
     return 1;

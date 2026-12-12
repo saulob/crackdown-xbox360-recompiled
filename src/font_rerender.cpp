@@ -29,7 +29,7 @@
 
 namespace crackdown::font_atlas {
 
-std::optional<std::filesystem::path> FindArialCompatibleFont() {
+std::optional<std::filesystem::path> FindArialCompatibleFont(const std::filesystem::path& bundled_folder) {
   std::vector<std::filesystem::path> candidates;
 #if defined(_WIN32)
   wchar_t windows[MAX_PATH];
@@ -37,15 +37,9 @@ std::optional<std::filesystem::path> FindArialCompatibleFont() {
     candidates.push_back(std::filesystem::path(windows) / "Fonts" / "arial.ttf");
   }
 #else
-  for (const char* path : {"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                           "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-                           "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
-                           "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-                           "/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
-                           "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf"}) {
-    candidates.emplace_back(path);
-  }
+  candidates.emplace_back("/usr/share/fonts/truetype/msttcorefonts/Arial.ttf");
 #endif
+  candidates.push_back(bundled_folder / kBundledTextFont);
   for (const auto& path : candidates) {
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec)) {

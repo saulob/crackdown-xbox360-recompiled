@@ -134,8 +134,10 @@ void TestUnusedResolveCountersRemoved() {
   if (sdk.empty()) return;
   const std::string header = ReadSdkSource(sdk, "src/gpu/xenos/d3d12/render_target_cache.h");
   CHECK(header.find("direct_resolve_attempt_count_") != std::string::npos);
+#if defined(_WIN32)  // Patch 0090 is a .windows.patch: only the Windows tree drops the unused counters.
   CHECK(header.find("direct_resolve_success_count_") == std::string::npos);
   CHECK(header.find("direct_resolve_fallback_count_") == std::string::npos);
+#endif
 }
 
 void TestMakePacketType0SetsOneRegister() {
@@ -422,6 +424,33 @@ void TestHighFrameRateHooksAreWired() {
   }
 }
 
+// The two Title Update 6 routines that step with an unscaled 1/30, with their address map rows; the third (8221E810)
+// uses 1/30 as a fixed look-ahead recomputed every update and stays as the title has it.
+void TestTitleUpdate6StepHooksAreWired() {
+  const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
+  const std::string overrides = check::ReadText(root / "config/tu6/overrides.toml");
+  const std::string base_overrides = check::ReadText(root / "config/overrides.toml");
+  const std::string map = check::ReadText(root / "config/tu6/address-map.csv");
+  const std::string pacing = check::ReadText(root / "src/frame_pacing.cpp");
+  const MidasmHook hooks[] = {
+      {"0x8254F810", "crackdown_tu6_update_step", "[\"f29\"]", true},
+      {"0x825676E8", "crackdown_tu6_tick_fade", "[\"r11\", \"f0\"]", false},
+  };
+  for (const MidasmHook& hook : hooks) {
+    const std::string block = HookBlock(overrides, hook.address);
+    CHECK(block.find(std::string("name = \"") + hook.name + "\"") != std::string::npos);
+    CHECK(block.find(std::string("registers = ") + hook.registers) != std::string::npos);
+    CHECK(block.find(hook.after ? "after_instruction = true" : "after_instruction = false") != std::string::npos);
+    CHECK(base_overrides.find(hook.name) == std::string::npos);
+  }
+  CHECK(HookBlock(overrides, "0x825676E8").find("jump_address_on_true = 0x82567714") != std::string::npos);
+  CHECK(pacing.find("void crackdown_tu6_update_step(PPCRegister& step)") != std::string::npos);
+  CHECK(pacing.find("bool crackdown_tu6_tick_fade(PPCRegister& elapsed, PPCRegister& fade)") != std::string::npos);
+  CHECK(map.find("site,crackdown_tu6_update_step,,8254F810,,C3AB8084,") != std::string::npos);
+  CHECK(map.find("site,crackdown_tu6_tick_fade,,825676E8,,2F0B001E,") != std::string::npos);
+  CHECK(overrides.find("0x8221E8B0") == std::string::npos);
+}
+
 // One intentional hook per guest address: codegen would emit two calls at a repeated midasm address.
 void TestMidasmAddressesAreUnique() {
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
@@ -676,6 +705,12 @@ void TestOverlayFontIsVectorAtFramebufferDensity() {
   CHECK(ChangedLinesContain(patch, "io.Fonts->AddFontFromFileTTF(ui_font.string().c_str(), kUiFontSize"));
   CHECK(ChangedLinesContain(patch, "AddFontFromMemoryCompressedBase85TTF(kProggyTinyCompressedDataBase85"));
   CHECK(ChangedLinesContain(patch, "constexpr f32 kUiFontSize = 14.0f;"));
+  // The bundled fonts replace the Windows-only MS Gothic, so every platform draws Japanese, Korean and Chinese.
+  CHECK(ChangedLinesContain(patch, "return rex::platform::GetExecutableFolder() / \"fonts\" / name;"));
+  CHECK(ChangedLinesContain(patch, "BundledFont(\"LiberationSans-Regular.ttf\")};"));
+  CHECK(ChangedLinesContain(patch, "BundledFont(\"NotoSansCJKjp-Regular-Subset.otf\");"));
+  CHECK(ChangedLinesContain(patch, "-  const char* jp_font_path = \"C:\\\\Windows\\\\Fonts\\\\msgothic.ttc\";"));
+  CHECK(patch.find("+  const char* jp_font_path") == std::string::npos);
 }
 
 // 0182: production resolves and texture bindings are logged once per shape, in code both backends share.
@@ -800,6 +835,7 @@ int main() {
   TestMouseLookHooksAreWired();
   TestMouseLookPatchSuppressesStick();
   TestHighFrameRateHooksAreWired();
+  TestTitleUpdate6StepHooksAreWired();
   TestMidasmAddressesAreUnique();
   TestRawHooksAreUnique();
   TestFrameTimerNeverPublishesZero();

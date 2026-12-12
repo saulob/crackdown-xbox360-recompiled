@@ -1,5 +1,7 @@
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -20,6 +22,7 @@ using online::ContentVerdict;
 namespace crackdown {
 std::vector<std::string> g_notices;
 void ShowNotice(const std::string& text) { g_notices.push_back(text); }
+std::filesystem::path BundledFontFolder() { return {}; }
 }  // namespace crackdown
 
 namespace {
@@ -173,7 +176,7 @@ constexpr const char* kCodes[] = {"version_mismatch",      "content_missing", "c
 
 void TestNoticeCatalog() {
   CHECK(std::size(kLanguages) == 13);
-  const NoticeFont wide{true};
+  const NoticeFont wide{.latin_extended = true, .cjk = true};
   for (const char* code : kCodes) {
     const std::string english = RefusalNotice(code, "en-US", {});
     CHECK(!english.empty() && NoticeFontCovers(english, {}));
@@ -189,12 +192,15 @@ void TestNoticeCatalog() {
       if (language.latin1) CHECK(plain == own);
       const std::string with_japanese = RefusalNotice(code, language.key, wide);
       CHECK(with_japanese == (NoticeFontCovers(own, wide) ? own : english));
-      if (language.japanese) CHECK(NoticeFontCovers(own, wide) && !NoticeFontCovers(own, {}));
+      if (language.japanese) CHECK(!NoticeFontCovers(own, {}));
+      // With the bundled fonts every language shows its own text, on every platform.
+      CHECK(with_japanese == own);
       CHECK(NoticeFontCovers(plain, {}) && NoticeFontCovers(with_japanese, wide));
     }
   }
   // Japanese is drawn only when its font was merged.
-  CHECK(RefusalNotice("content_missing", "ja-JP", NoticeFont{true}) != RefusalNotice("content_missing", "en-US", {}));
+  CHECK(RefusalNotice("content_missing", "ja-JP", NoticeFont{.cjk = true}) !=
+        RefusalNotice("content_missing", "en-US", {}));
   CHECK(RefusalNotice("content_missing", "ja-JP", {}) == RefusalNotice("content_missing", "en-US", {}));
   CHECK(RefusalNotice("content_missing", "xx-XX", {}) == RefusalNotice("content_missing", "en-US", {}));
   CHECK(RefusalNotice("party_full", "en-US", {}).empty());
@@ -252,11 +258,15 @@ void TestFontCoverage() {
   CHECK(NoticeFontCovers("Getting Busy", {}));
   CHECK(NoticeFontCovers("n\xC3\xA3o \xC3\xA9", {}));
   CHECK(!NoticeFontCovers("hr\xC3\xA1\xC4\x8D", {}));
+  CHECK(NoticeFontCovers("hr\xC3\xA1\xC4\x8D", NoticeFont{.latin_extended = true}));
+  CHECK(!NoticeFontCovers("hr\xC3\xA1\xC4\x8D", NoticeFont{.cjk = true}));
   CHECK(!NoticeFontCovers("\xE6\x97\xA5\xE6\x9C\xAC", {}));
-  CHECK(NoticeFontCovers("\xE6\x97\xA5\xE6\x9C\xAC", NoticeFont{true}));
-  CHECK(!NoticeFontCovers("\xED\x95\x9C", NoticeFont{true}));
+  CHECK(NoticeFontCovers("\xE6\x97\xA5\xE6\x9C\xAC", NoticeFont{.cjk = true}));
+  CHECK(!NoticeFontCovers("\xED\x95\x9C", {}));
+  CHECK(NoticeFontCovers("\xED\x95\x9C", NoticeFont{.cjk = true}));
+  CHECK(!NoticeFontCovers("\xD0\x96", NoticeFont{.latin_extended = true, .cjk = true}));
   CHECK(!NoticeFontCovers("\xC3", {}));
-  CHECK(!NoticeFontCovers("\xE6\x97", NoticeFont{true}));
+  CHECK(!NoticeFontCovers("\xE6\x97", NoticeFont{.cjk = true}));
   CHECK(!NoticeFontCovers("a\xC3\x28", {}));
 }
 
@@ -289,6 +299,31 @@ void TestShowOnlineRefusal() {
 
 }  // namespace
 
+// The runtime's notice font follows the bundled fonts, not the operating system's.
+void TestNoticeFontFollowsBundledFonts() {
+  const std::filesystem::path folder = std::filesystem::temp_directory_path() / "crackdown-notice-font-test";
+  std::error_code ec;
+  std::filesystem::remove_all(folder, ec);
+  std::filesystem::create_directories(folder);
+  const NoticeFont none = NoticeFontIn(folder);
+  CHECK(!none.latin_extended && !none.cjk);
+  std::ofstream(folder / kNoticeTextFont) << "font";
+  std::ofstream(folder / kNoticeCjkFont) << "font";
+  const NoticeFont both = NoticeFontIn(folder);
+  CHECK(both.latin_extended && both.cjk);
+  CHECK(!NoticeFontIn({}).latin_extended && !NoticeFontIn({}).cjk);
+  std::filesystem::remove_all(folder, ec);
+}
+
+// The shipped subset is the one the notices are checked against.
+void TestBundledFontsAreShipped() {
+  const std::filesystem::path fonts = std::filesystem::path(CRACKDOWN_SRC_DIR) / ".." / "packaging" / "fonts";
+  CHECK(std::filesystem::is_regular_file(fonts / kNoticeTextFont));
+  CHECK(std::filesystem::is_regular_file(fonts / kNoticeCjkFont));
+  const NoticeFont shipped = NoticeFontIn(fonts);
+  CHECK(shipped.latin_extended && shipped.cjk);
+}
+
 int main(int argc, char** argv) {
   TestMatrix(argc > 1 && std::string_view(argv[1]) == "--matrix");
   TestEachDifference();
@@ -296,6 +331,8 @@ int main(int argc, char** argv) {
   TestMask();
   TestNoticeCatalog();
   TestFontCoverage();
+  TestNoticeFontFollowsBundledFonts();
+  TestBundledFontsAreShipped();
   TestActiveLanguage();
   TestShowOnlineRefusal();
   TestInviteRefusalNotices();

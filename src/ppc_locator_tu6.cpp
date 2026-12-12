@@ -61,6 +61,9 @@ std::vector<LocatorDescriptor> Tu6LocatorInventory() {
       {0x7D8802A6u, 0x48493675u, 0x3981FF88u, 0x48493CA1u, 0x9421FDC0u, 0x3D608207u, 0x7C7F1B78u, 0x3B6B0594u});
   add("Character step", "WalkVelocity", kExp, 0x8255ED88u,
       {0x7D8802A6u, 0x485E8795u, 0x3981FFA8u, 0x485E8DCDu, 0x9421FEA0u, 0x7C791B78u, 0xFFA00890u, 0x7CB82B78u});
+  add("Jump height", "crackdown_jump_launch_displacement", kExp, 0x8231EAA0u,
+      {0x7D6903A6u, 0x4E800421u, 0x817F0010u, 0x806B00FCu, 0x81630000u, 0x816B0150u, 0x7D6903A6u, 0x4E800421u,
+       0x7C6A1B78u, 0x39610060u, 0x813F0000u, 0x394A0030u});
   add("Infinite grenades", "crackdown_grenade_throw_decision", kExp, 0x8234353Cu,
       {0x2B0A0000u, 0x419A0020u, 0x817F0000u, 0x38800002u, 0x7FE3FB78u, 0x816B0428u, 0x7D6903A6u, 0x4E800421u});
   add("Vehicle action", "VehicleAction", kExp, 0x824F4600u,

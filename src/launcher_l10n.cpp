@@ -166,6 +166,9 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
       {"Anisotropic filtering keeps textures sharp at oblique angles. Game leaves it to the game.",
        "A filtragem anisotr\xC3\xB3pica mant\xC3\xA9m texturas n\xC3\xADtidas em \xC3\xA2ngulos obl\xC3\xADquos. Jogo deixa no padr\xC3\xA3o do jogo."},
       {"Game", "Jogo"},
+      {"Sharp HUD text", "Texto n\xC3\xADtido no HUD"},
+      {"Redraws the game's text in Arial at the render resolution. Off enlarges the game's own lettering.",
+       "Redesenha o texto do jogo em Arial na resolu\xC3\xA7\xC3\xA3o de renderiza\xC3\xA7\xC3\xA3o. Desligado amplia as letras originais do jogo."},
 
       // Gameplay page
       {"Language", "Idioma"},

@@ -44,12 +44,16 @@ function New-ValidReleaseFixture([string]$Name) {
     Write-Utf8 (Join-Path $dir 'trg-updater.exe') 'SYNTHETIC-UPDATER'
     foreach ($name in $runtimeFiles) { Write-Utf8 (Join-Path $dir $name) 'SYNTHETIC-RUNTIME' }
     Write-Utf8 (Join-Path $dir 'crackdown.toml') "# config`n"
-    Write-Utf8 (Join-Path $dir 'README.txt') "Crackdown 0.6.2`n"
+    Write-Utf8 (Join-Path $dir 'README.txt') "Crackdown 1.0.0`n"
     Write-Utf8 (Join-Path $dir 'LICENSE') "MIT`n"
     Write-Utf8 (Join-Path $dir 'licenses\ReXGlue-LICENSE.txt') "BSD`n"
     Write-Utf8 (Join-Path $dir 'licenses\THIRD-PARTY-LICENSES.txt') "Third party`n"
     Write-Utf8 (Join-Path $dir 'glyphs\button_glyphs.dds') 'DDS '
     Write-Utf8 (Join-Path $dir 'glyphs\button_glyphs.toml') "glyphs = []`n"
+    foreach ($font in @('LiberationSans-Regular.ttf', 'LICENSE-LiberationSans.txt', 'NotoSansCJKjp-Regular-Subset.otf',
+                        'LICENSE-NotoSansCJK.txt')) {
+        Write-Utf8 (Join-Path $dir "fonts\$font") 'FONT'
+    }
     Write-Utf8 (Join-Path $dir 'assets\launcher\header-art.png') 'PNG'
     Write-Utf8 (Join-Path $dir 'assets\launcher\sponsor-heart.png') 'PNG'
     return $dir
@@ -68,9 +72,9 @@ function Invoke-VerifyOnly([string]$Target) {
 }
 
 try {
-    # 1. Canonical version source of truth (0.6.2)
+    # 1. Canonical version source of truth (1.0.0)
     $cmakeText = [IO.File]::ReadAllText((Join-Path $repoRoot 'CMakeLists.txt'))
-    Check ($cmakeText -match '(?m)^\s*project\(\s*crackdown\s+VERSION\s+0\.6\.2\b') 'CMakeLists.txt pins canonical version 0.6.2'
+    Check ($cmakeText -match '(?m)^\s*project\(\s*crackdown\s+VERSION\s+1\.0\.0\b') 'CMakeLists.txt pins canonical version 1.0.0'
     $pkgLinuxText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\package-linux.sh'))
     Check ($pkgLinuxText -match 'CrackdownRecompiled-v\$VERSION-x86_64') 'package-linux.sh derives AppImage name from canonical VERSION'
     Check ($pkgLinuxText -match 'OUT_TMP=' -and $pkgLinuxText -match 'OUT_BAK=' -and $pkgLinuxText -match 'mv -f "\$OUT_BAK" "\$OUT"') 'package-linux.sh uses transactional AppImage+SHA256 swap with rollback'
@@ -85,13 +89,13 @@ try {
 
     # 3. Valid synthetic release ZIP passes
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $validZip = Join-Path $work 'Crackdown-v0.6.2-windows-x64.zip'
+    $validZip = Join-Path $work 'Crackdown-v1.0.0-windows-x64.zip'
     $stream = [IO.File]::Open($validZip, [IO.FileMode]::CreateNew)
     try {
         $arch = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
         try {
             foreach ($f in Get-ChildItem -LiteralPath $validDir -Recurse -File) {
-                $rel = 'Crackdown-v0.6.2-windows-x64/' + $f.FullName.Substring($validDir.Length + 1).Replace('\', '/')
+                $rel = 'Crackdown-v1.0.0-windows-x64/' + $f.FullName.Substring($validDir.Length + 1).Replace('\', '/')
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arch, $f.FullName, $rel)
             }
         } finally { $arch.Dispose() }

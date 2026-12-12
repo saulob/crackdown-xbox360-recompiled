@@ -224,7 +224,7 @@ void TestLinuxParityImplementationsInSources() {
   CHECK(!Has(http, "popen("));
 
   const std::string cmake = Read("CMakeLists.txt");
-  CHECK(Has(cmake, "target_link_libraries(crackdown PRIVATE ${CMAKE_DL_LIBS})"));
+  CHECK(Has(cmake, "target_link_libraries(crackdown PRIVATE Threads::Threads ${CMAKE_DL_LIBS})"));
 
   const std::string platform_src = Read("src/platform.cpp");
   CHECK(Has(platform_src, "#include <imgui.h>"));
