@@ -24,6 +24,10 @@ bool LiveNow();
 // The other participants of the party's session, with their synthetic addresses.
 std::vector<PeerRoute> ActiveRoutes();
 uint32_t ActiveSyntheticAddress(uint64_t xuid);
+// The co-op frame-rate cap the other member announced (30 or 60), 0 before its first probe.
+int PeerCoopFrameRate();
+// Whether the party has another member; without one there is no shared simulation to negotiate.
+bool CoopPeerPresent();
 
 // The game's online session, from its XSessionCreate to its XSessionDelete. Only TCP and VDP sockets created while it is
 // open are taken over.

@@ -203,7 +203,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             set(_target crackdown_session_${_guest}_runtime_tests)
             crackdown_add_headless_runtime_test(${_target} session_lifecycle_runtime_tests.cpp)
             target_sources(${_target} PRIVATE ../src/online_live_hooks.cpp ../src/online_net_hooks.cpp
-                ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
+                ../src/coop_sync_trace.cpp ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
                 ../src/player_match_net.cpp ../src/online_log.cpp ../src/setting_access.cpp
                 ../src/online_refusal_text.cpp ../src/launcher_l10n.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
             target_link_libraries(${_target} PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})

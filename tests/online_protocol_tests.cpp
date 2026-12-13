@@ -249,6 +249,7 @@ void TestPartialAndMalformedTextIsNotACode() {
 
 void TestVersionCompatibility() {
   CHECK(kLobbyProtocol == 1 && kMaxParty == 2);
+  CHECK(kOnlineBuild == 3);
   CHECK(GuestsCompatible(kGuestBase, 1, kGuestBase, 1));
   CHECK(GuestsCompatible(kGuestOther, 1, kGuestOther, 1));
   CHECK(!GuestsCompatible(kGuestBase, 1, kGuestOther, 1));

@@ -69,7 +69,7 @@ class MatchSession::Tap final : public netplay::DatagramTap {
       for (int s = 1; !slot && s <= netplay::kMaxSlot; ++s) {
         if (session_.direct_endpoints_[s].port && session_.direct_endpoints_[s] == from) slot = s;
       }
-      if (!slot || !session_.ping_.Take(slot, data, size, MonotonicMs(), answer)) return;
+      if (!slot || !session_.ping_.Take(slot, data, size, MonotonicMs(), answer, session_.LocalFrameRate())) return;
     }
     if (!answer.empty()) reply.Send(from, answer.data(), answer.size());
   }
@@ -618,7 +618,7 @@ void MatchSession::PumpPing(Link& link, double) {
   std::optional<std::vector<uint8_t>> probe;
   {
     std::lock_guard<std::mutex> lock(ping_mutex_);
-    probe = ping_.Due(link.slot, MonotonicMs());
+    probe = ping_.Due(link.slot, MonotonicMs(), LocalFrameRate());
   }
   if (probe) config_.socket->Send(to, probe->data(), probe->size());
 }
@@ -708,6 +708,7 @@ std::vector<PeerView> MatchSession::peers() const {
     {
       std::lock_guard<std::mutex> lock(ping_mutex_);
       view.rtt_ms = ping_.rtt_ms(link.slot);
+      view.frame_rate = ping_.peer_frame_rate(link.slot);
       view.ping = ping_.stats(link.slot);
     }
     if (config_.socket) view.traffic = config_.socket->peer_traffic(link.slot);

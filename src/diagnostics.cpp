@@ -207,7 +207,8 @@ std::vector<std::string> FormatSessionHeader(const SessionHardwareSummary& s) {
   lines.push_back(std::move(session));
 
   std::string build = "Build: Crackdown " + s.port_version + " (" + s.build_config + ", " +
-                      s.architecture + ") | guest=" + s.guest_variant +
+                      s.architecture + ") | code=" + (s.code_revision.empty() ? std::string("unknown") : s.code_revision) +
+                      " | guest=" + s.guest_variant +
                       " | ReXGlue SDK " + s.sdk_version +
                       " | runtime_fingerprint=" + s.runtime_fingerprint;
   lines.push_back(std::move(build));

@@ -14,10 +14,15 @@
   A start is refused while the instance's folder is in use: a process started with its --user_data_root, or a held
   online_instance.lock. Nothing is closed for you. The game gets CRACKDOWN_ONLINE_INSTANCE, so this instance keeps its own
   identity and friends and waits for the folder instead of playing under a temporary identity.
+  The summary names the executable, its build time, configuration and SHA-256, and the source revision. A start is
+  refused when the executable is older than src\ or CMakeLists.txt, so a stale build cannot be tested by accident;
+  pass -AllowStaleExecutable only when that is intentional.
   -PrepareOnly sets the folders up and prints the summary without starting the game.
 .EXAMPLE
   .\tools\online-instance.ps1 -Name a     # terminal 1
   .\tools\online-instance.ps1 -Name b     # terminal 2
+.EXAMPLE
+  .\tools\online-instance.ps1 -Name a -Executable .\build\crackdown.exe -PrepareOnly
 #>
 [CmdletBinding()]
 param(
@@ -27,7 +32,8 @@ param(
     [string]$Executable = '',
     [string]$GameData = '',
     [string]$InstanceRoot = '',
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [switch]$AllowStaleExecutable
 )
 $ErrorActionPreference = 'Stop'
 
@@ -36,10 +42,52 @@ function Get-Canonical([string]$path) { [IO.Path]::GetFullPath($path).TrimEnd('\
 function Test-Inside([string]$path, [string]$root) {
     $path -ieq $root -or $path.StartsWith($root + $separator, [StringComparison]::OrdinalIgnoreCase)
 }
+function Get-SourceRevision {
+    try {
+        $hash = (& git -C $Root rev-parse --short=12 HEAD 2>$null)
+        if (-not $hash) { return 'unknown' }
+        $dirty = @(& git -C $Root status --porcelain --untracked-files=no 2>$null).Count -gt 0
+        if ($dirty) { return "$hash-dirty" }
+        return $hash
+    } catch {
+        return 'unknown'
+    }
+}
+function Get-ExecutableFacts([string]$path) {
+    $item = Get-Item -LiteralPath $path -ErrorAction Stop
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    [pscustomobject]@{
+        Path = $item.FullName
+        Size = $item.Length
+        Written = $item.LastWriteTime
+        Sha256 = $hash
+        Config = (Get-BuildConfig $item.DirectoryName)
+    }
+}
+function Get-BuildConfig([string]$folder) {
+    $cache = Join-Path $folder 'CMakeCache.txt'
+    if (-not (Test-Path -LiteralPath $cache -PathType Leaf)) { return '' }
+    foreach ($line in [IO.File]::ReadAllLines($cache)) {
+        if ($line -match '^CMAKE_BUILD_TYPE:STRING=(.*)$') { return $Matches[1] }
+    }
+    return ''
+}
+function Test-ExecutableCurrent($facts) {
+    $newest = Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Include '*.cpp', '*.h' |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $cmake = Get-Item -LiteralPath (Join-Path $Root 'CMakeLists.txt')
+    $sourceTime = @($newest.LastWriteTime, $cmake.LastWriteTime) | Sort-Object -Descending | Select-Object -First 1
+    if ($facts.Written -lt $sourceTime) {
+        throw ("The selected executable is older than the sources it must contain: $($facts.Path) " +
+            "(built $($facts.Written.ToString('yyyy-MM-dd HH:mm:ss')), source $($sourceTime.ToString('yyyy-MM-dd HH:mm:ss'))). " +
+            'Rebuild it or pass -AllowStaleExecutable only when you know this is intentional.')
+    }
+}
 
 $Root = Get-Canonical (Split-Path $PSScriptRoot -Parent)
 $BuildDir = Join-Path $Root 'build'
 if (-not $Executable) { $Executable = Join-Path $BuildDir 'crackdown.exe' }
+$Executable = Get-Canonical $Executable
 if (-not $GameData) { $GameData = Join-Path $Root 'game\assets' }
 if (-not $CopyFrom) { $CopyFrom = Join-Path $BuildDir 'user_data' }
 $DefaultInstanceRoot = Join-Path $BuildDir 'online-instances'
@@ -144,6 +192,16 @@ $storedName = @(Get-SettingEntries (Get-Content -LiteralPath $settingsFile) | Wh
 Write-Host "  online name:    $($storedName.Line -replace '^[^=]*=\s*"?([^"]*)"?.*$', '$1')"
 Write-Host "  gameplay port:  first free of UDP 7001-7004, then any free port"
 Write-Host "  online service: wss://crackdown.saulobenigno.workers.dev"
+Write-Host "  code revision:  $(Get-SourceRevision)"
+$facts = $null
+if (Test-Path -LiteralPath $Executable -PathType Leaf) {
+    $facts = Get-ExecutableFacts $Executable
+    Write-Host "  executable:     $($facts.Path)"
+    Write-Host "  built:          $($facts.Written.ToString('yyyy-MM-dd HH:mm:ss')) | $($facts.Config) | $([math]::Round($facts.Size / 1MB, 1)) MiB"
+    Write-Host "  sha256:         $($facts.Sha256)"
+} else {
+    Write-Host "  executable:     $Executable (missing)"
+}
 Write-Host "  command:        & `"$Executable`" --game_data_root=`"$GameData`" --user_data_root=`"$user`""
 
 if ($PrepareOnly) { return }
@@ -153,7 +211,11 @@ if ($holders.Count -gt 0 -or (Test-LockHeld (Join-Path $user 'online_instance.lo
     $who = if ($holders.Count -gt 0) { " by process $($holders -join ', ')" } else { '' }
     throw "Instance $($label.ToUpperInvariant()) is already in use${who}: $user. Close it first; nothing was started or stopped."
 }
-if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { throw "Not built yet: $Executable" }
+if (-not $facts) { throw "Not built yet: $Executable" }
+if (-not $AllowStaleExecutable) { Test-ExecutableCurrent $facts }
+if ($facts.Config -and $facts.Config -ne 'RelWithDebInfo') {
+    Write-Warning "The selected build is $($facts.Config); the tested co-op configuration is RelWithDebInfo."
+}
 # A leftover developer override must not move a test instance off the production service.
 Remove-Item Env:CRACKDOWN_LOBBY -ErrorAction SilentlyContinue
 $env:CRACKDOWN_ONLINE_INSTANCE = $label

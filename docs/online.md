@@ -34,8 +34,10 @@ Read from the Base (TU0) and Title Update 6 code and XUI scenes.
 ### Compatibility
 
 The service keeps Base and TU6 apart: it compares the game id (`crackdown-recompiled-pc`), the protocol (1), the pool
-(`base` or `tu6`) and the online build (`kOnlineBuild`, 2; a client of another build never meets this one). The
-operating system, graphics API, resolution, language and presentation settings are not compared.
+(`base` or `tu6`) and the online build (`kOnlineBuild`, 3; a client of another build never meets this one). The
+operating system, graphics API, resolution, language and presentation settings are not compared. The lobby protocol
+stays 1, so the public 1.0.0 client still signs in and lists sessions, but its online build 2 is kept out of every
+session with this build 3: the two frame-pacing implementations never simulate together.
 
 Content is compared by exact equality. The host publishes the content of its own machine as the session's `requires`
 (the Worker accepts it only when it equals the content the host announced in `hello`), and a joiner is refused unless
@@ -114,12 +116,37 @@ anything reaches the service.
   path. The game's network thread waits for either of its two sockets, which needs SDK patch 0183: without it the
   runtime waits for both, and a host never reads a joining player. While a session is open that wait is cut into short
   slices, each preceded by a transport pump, so a thread waiting for a socket also completes its receives.
-- **Co-op timing** (`src/lockstep_timing.h`): the game's co-op is lockstep. Each peer sends its input for the current
-  frame number and advances only when it has the other's input for it. After 10 seconds without an advance (30 below
-  frame 10) the game ends with "The other player's system is not responding". The port's higher frame rates and its
-  slow-frame compensation move that number by fractions or by several at once, so while the game has a co-op session the
-  port runs the shipped timing: **co-op plays at 30 FPS whatever frame rate is selected**, and the selected rate returns
-  afterwards. A slow machine slows both players, as on the console.
+- **Co-op timing** (`src/lockstep_timing.h`, `src/coop_fps.h`): the game's co-op is lockstep. Each peer sends its input
+  for the current frame number and advances only when it has the other's input for it. After 10 seconds without an
+  advance (30 below frame 10) the game ends with "The other player's system is not responding". Both peers therefore run
+  one **shared simulation rate** and one logical frame per simulation update: **60 FPS** by default, or **30 FPS**
+  compatibility. The host's choice is the ceiling; a guest configured at 30 asks for 30 and lowers the whole session
+  before the first shared tick. The session never runs above 60: 90, 120, 144, 165, 240 and Unlimited never run in
+  co-op, and anything above 60 becomes 60.
+  The two caps travel in the existing peer ping, so the rate is exchanged without a new service message, and while the
+  other player is in the party the world does not step until both values are known. The agreed rate is fixed for the
+  session; a later local or peer change does not move it. 60 uses the same title variable-step mode and frame limiter as
+  single-player 60; 30 uses the shipped fixed 1/30 s step. There is no position or camera interpolation and no repeated
+  image: every step draws the world as it is on both players. The player's own Frame rate is never modified and applies
+  again when the session ends. The log line reads
+  `Frame rate: 60 FPS co-op session, 60 simulation and presentation` (or `30`), and the `co-op lockstep` lines show the
+  shared frame number advancing.
+- **Co-op game speed:** one title tick is a whole main-loop frame, not the simulation update alone: after the update
+  the main loop's post-update work and the timing update also do per-tick work, which they skip while the title holds
+  the frame for the other player's input. Every co-op frame therefore runs exactly one simulation update with the
+  shared 1/60 s (or 1/30 s) step, as on the console. A PC that cannot hold the shared rate slows both players to its
+  pace: the faster one draws held frames while it waits, and both worlds stay identical. Running extra updates inside
+  one frame to keep real time (an earlier build did) skips that per-tick work for the extra ticks, a different number on
+  each PC, and ended matches with the game's sync error (network error 8). A frame that is still waiting for the other
+  player's rate is held the same way. Single-player is unchanged.
+  Every 10 seconds while a session runs, `Co-op pacing:` reports the negotiated rate, the frames, the ticks, the updates,
+  real and game time, their ratio, the step and frame time, and the held frames: a speed below 1.000x on both PCs
+  means the slower player sets the pace. The `GPU performance:` line next to it names what limits the frame.
+- **Sync error trace** (temporary, `src/coop_sync_trace.cpp`): the game's sync check compares a checksum of both
+  players' body positions (x + y + z of each, from frame 11 on). Each co-op tick records its step, frame time, that
+  checksum and both positions; at the first network error 8 the log gets the last 240 ticks (`[DEBUG_SAULO] sync
+  tick=...`) and the game's own local and received checksums by frame (`sync entry ... MISMATCH`). Comparing the two
+  players' tick lines (`tools/compare-coop-sync.ps1`) gives the last equal and the first divergent tick.
 - **Co-op input:** each peer simulates both players from the pad input alone. While there is a co-op session the mouse
   therefore moves the right stick instead of turning the camera directly, and **Free Aim is off** (it would change
   targeting on one machine only). Both return afterwards.
@@ -265,6 +292,12 @@ against the Worker logic on loopback (Node 22.13 or later).
   own listener is always up in time is unverified.
 - Voice chat is not supported: the SDK has no voice, and `XUserMuteListQuery` answers that nobody is muted.
 - **Co-op determinism** is not verified in play.
+- **Co-op shared FPS:** the 60/30 negotiation matrix, the fixed session rate, the 60 Hz logical tick, one update per
+  frame at mixed frame rates, latency and resends, and the return to the player's own setting are covered headlessly
+  (`coop_fps_tests`, `sync_guest_*_tests`, which run the game's own lockstep and sync check). Those tests stand in for
+  the world and the main loop's post-update work, so a running two-PC match has not validated gameplay yet. 60 FPS is not declared working in play until that manual
+  test passes; the `Frame rate:` line, the shared frame number and the `Co-op pacing:` line (speed near 1.000x on both
+  machines) are the evidence to compare between the two.
 - **System Link** is not offered: the button is hidden in the host/join menu (see the table above).
 - Session calls complete the title's XOVERLAPPED; no APC is delivered (none was found that the game uses).
 - The Guide replacement sends no XN_SYS_UI notification.

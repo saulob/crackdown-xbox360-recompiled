@@ -3,6 +3,8 @@
 #include <climits>
 #include <cmath>
 
+#include "coop_fps.h"
+
 namespace crackdown::online {
 
 namespace {
@@ -24,12 +26,13 @@ uint32_t GetU32(const uint8_t* in) {
          (static_cast<uint32_t>(in[2]) << 8) | static_cast<uint32_t>(in[3]);
 }
 
-std::vector<uint8_t> Encode(uint8_t kind, uint32_t seq, uint32_t time) {
+std::vector<uint8_t> Encode(uint8_t kind, uint32_t seq, uint32_t time, int frame_rate) {
   std::vector<uint8_t> out(PeerPing::kWireSize);
   std::copy(std::begin(kMagic), std::end(kMagic), out.begin());
   out[4] = kind;
   PutU32(&out[5], seq);
   PutU32(&out[9], time);
+  out[13] = static_cast<uint8_t>(crackdown::coop::ValidRate(frame_rate) ? frame_rate : 0);
   return out;
 }
 
@@ -41,7 +44,7 @@ bool PeerPing::LooksLikePing(const uint8_t* data, size_t size) {
   return data[4] == kKindPing || data[4] == kKindPong;
 }
 
-std::optional<std::vector<uint8_t>> PeerPing::Due(int slot, uint64_t now_ms) {
+std::optional<std::vector<uint8_t>> PeerPing::Due(int slot, uint64_t now_ms, int frame_rate) {
   Slot* s = Pick(slots_, slot);
   if (!s) return std::nullopt;
   latest_now_ = std::max(latest_now_, now_ms);
@@ -68,18 +71,20 @@ std::optional<std::vector<uint8_t>> PeerPing::Due(int slot, uint64_t now_ms) {
   s->pending.push_back({seq, now_ms});
   ++s->stats.sent;
   s->stats.pending = static_cast<uint32_t>(s->pending.size());
-  return Encode(kKindPing, seq, static_cast<uint32_t>(now_ms));
+  return Encode(kKindPing, seq, static_cast<uint32_t>(now_ms), frame_rate);
 }
 
-bool PeerPing::Take(int slot, const uint8_t* data, size_t size, uint64_t now_ms, std::vector<uint8_t>& reply) {
+bool PeerPing::Take(int slot, const uint8_t* data, size_t size, uint64_t now_ms, std::vector<uint8_t>& reply,
+                    int frame_rate) {
   Slot* s = Pick(slots_, slot);
   if (!s || !LooksLikePing(data, size)) return false;
   latest_now_ = std::max(latest_now_, now_ms);
+  if (crackdown::coop::ValidRate(data[13])) s->peer_frame_rate = data[13];
 
   const uint32_t seq = GetU32(data + 5);
   const uint32_t time = GetU32(data + 9);
   if (data[4] == kKindPing) {
-    reply = Encode(kKindPong, seq, time);
+    reply = Encode(kKindPong, seq, time, frame_rate);
     return true;
   }
 
@@ -128,6 +133,11 @@ void PeerPing::Reset(int slot) {
 PingStats PeerPing::stats(int slot) const {
   const Slot* s = Pick(slots_, slot);
   return s ? s->stats : PingStats{};
+}
+
+int PeerPing::peer_frame_rate(int slot) const {
+  const Slot* s = Pick(slots_, slot);
+  return s ? s->peer_frame_rate : 0;
 }
 
 std::optional<int> PeerPing::rtt_ms(int slot) const {

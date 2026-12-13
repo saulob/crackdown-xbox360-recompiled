@@ -1,0 +1,7 @@
+#pragma once
+
+#if defined(CRACKDOWN_CODE_REVISION)
+#define CRACKDOWN_BUILD_REVISION CRACKDOWN_CODE_REVISION
+#else
+#define CRACKDOWN_BUILD_REVISION "unknown"
+#endif

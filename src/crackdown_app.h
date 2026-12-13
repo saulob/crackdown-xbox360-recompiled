@@ -31,6 +31,7 @@
 #include "achievements_overlay.h"
 #include "active_log.h"
 #include "aspect_ratio.h"
+#include "build_revision.h"
 #include "cache_device.h"
 #include "cheat_menu_input.h"
 #include "cheat_menu_key.h"
@@ -860,6 +861,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     summary.session_id = crackdown::CurrentSessionId();
     summary.parent_session_id = crackdown::ParentSessionId();
     summary.port_version = CRACKDOWN_PORT_VERSION;
+    summary.code_revision = CRACKDOWN_BUILD_REVISION;
     summary.build_config = crackdown::BuildConfigurationName();
     summary.architecture = crackdown::ArchitectureName();
     summary.guest_variant = crackdown::GuestBuildName(crackdown::RunningBuild());

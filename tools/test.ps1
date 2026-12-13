@@ -145,6 +145,7 @@ $pureGroupMap = @{
     audio_wave_timeout_tests         = @('pure', 'audio', 'lote3')
     button_glyph_plan_tests          = @('pure', 'graphics', 'input', 'lote8')
     character_step_fixes_tests       = @('pure', 'guest', 'timing', 'lote7')
+    coop_fps_tests                   = @('pure', 'guest', 'timing', 'online', 'lote7')
     crowd_move_step_tests            = @('pure', 'guest', 'timing', 'lote7')
     crowd_guest_base_tests           = @('pure', 'guest', 'timing', 'lote7')
     crowd_guest_tu6_tests            = @('pure', 'guest', 'timing', 'lote7')

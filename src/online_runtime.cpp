@@ -17,6 +17,7 @@
 #include <rex/logging/log_category.h>
 
 #include "diagnostics.h"
+#include "coop_fps.h"
 #include "netplay/online_game_socket.h"
 #include "netplay_setting.h"
 #include "online/identity.h"
@@ -121,6 +122,7 @@ online::ServiceConfig MakeConfig() {
   config.lan = online::LocalCandidates();
   config.game_socket = &g_game_socket;
   config.identity = ResolveIdentity;
+  config.frame_rate = [] { return coop::RateForSetting(Settings().frame_rate.Get()); };
   config.log = [](const std::string& line) {
     static LogBudget budget(60, 500);
     WriteOnlineLog(budget, "[ONLINE]", line, OnlineLogKind::kDetail);

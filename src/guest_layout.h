@@ -21,6 +21,9 @@ struct GuestLayout {
   uint32_t coop_session;
   // The checksum manager the co-op sync check sums (src/sync_checksum_dump.h).
   uint32_t sync_checksum_manager;
+  // The game's network manager, whose players' bodies make the co-op checksum (src/coop_sync_trace.cpp).
+  uint32_t network_manager;
+  uint32_t player_sync_body;
   uint32_t entity_manager;
   uint32_t font_object;
   uint32_t camera_tuning;
@@ -104,6 +107,8 @@ inline constexpr GuestLayout kLayoutBase = {
     .player_controller = 0x82DE3F3C,
     .coop_session = 0x82DE3EA8,
     .sync_checksum_manager = 0x82BAEB78,
+    .network_manager = 0x82DE27E4,
+    .player_sync_body = 476,
     .entity_manager = 0x82DE3F2C,
     .font_object = 0x82D94CBC,
     .camera_tuning = 0x82DE258C,
@@ -166,6 +171,8 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .player_controller = 0x82E7B3DC,
     .coop_session = 0x82E7B344,
     .sync_checksum_manager = 0x82C3F4D8,
+    .network_manager = 0x82E79C44,
+    .player_sync_body = 484,
     .entity_manager = 0x82E7B3CC,
     .font_object = 0x82E27B78,
     .camera_tuning = 0x82E799DC,

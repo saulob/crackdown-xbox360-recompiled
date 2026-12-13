@@ -51,6 +51,8 @@ struct MatchSessionConfig {
   std::function<bool(std::vector<uint8_t>&&)> send_binary;
   std::function<void(const std::string&)> notice;
   std::function<void(const SessionEvent&)> event;
+  // The local co-op cap the ping announces (30 or 60); empty means unknown.
+  std::function<int()> frame_rate;
 };
 
 // What one remote participant looks like to the user, the game and support.
@@ -69,6 +71,7 @@ struct PeerView {
   int establishment_ms = -1;
   NetplayLink link = NetplayLink::kNone;
   std::optional<int> rtt_ms;
+  int frame_rate = 0;  // the co-op cap this peer announced
   PingStats ping;
   netplay::PeerTraffic traffic;
 };
@@ -172,6 +175,7 @@ class MatchSession {
   void Emit(const std::string& name, int slot, std::vector<std::pair<std::string, std::string>> fields = {}) const;
   void Log(const std::string& line) const;
   int ElapsedMs(const Link& link) const;
+  int LocalFrameRate() const { return config_.frame_rate ? config_.frame_rate() : 0; }
 
   MatchSessionConfig config_;
   double now_ = 0;

@@ -1236,7 +1236,10 @@ std::vector<ActivePeer> OnlineService::Peers() const {
   if (!party_ || !access_) return out;
   for (const PartyMember& member : party_->members) {
     if (member.slot == access_->slot) continue;
-    out.push_back({party_->match, member.slot, member.player, member.name, member.slot == 1});
+    std::optional<PeerView> view;
+    if (session_) view = session_->peer(member.slot);
+    out.push_back({party_->match, member.slot, member.player, member.name, member.slot == 1,
+                   view ? view->frame_rate : 0});
   }
   return out;
 }
@@ -1424,6 +1427,7 @@ void OnlineService::StartSession(uint32_t relay_token, int generation) {
   session.synchronous_probes = config_.synchronous_probes;
   session.service_forwards_public = !capabilities_.announced || capabilities_.public_endpoints;
   session.full_mesh = config_.full_mesh;
+  session.frame_rate = config_.frame_rate;
   session.log = [this](const std::string& line) { Log(line); };
   session.send_text = [this](std::string&& text) { SendRoom(text); };
   session.send_binary = [route = room_route_](std::vector<uint8_t>&& frame) {

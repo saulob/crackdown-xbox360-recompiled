@@ -79,6 +79,7 @@ struct SessionHardwareSummary {
   std::string session_id;
   std::string parent_session_id;
   std::string port_version;
+  std::string code_revision;
   std::string build_config;
   std::string architecture;
   std::string guest_variant;

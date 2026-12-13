@@ -16,6 +16,7 @@
 #include <rex/module.h>
 
 #include "guest_memory.h"
+#include "coop_fps.h"
 #include "netplay/relay_frame.h"
 #include "netplay/udp_transport.h"
 #include "online_log.h"
@@ -225,6 +226,22 @@ uint32_t ActiveSyntheticAddress(uint64_t xuid) {
   ActiveRoutes();
   std::lock_guard<std::mutex> lock(g_book_mutex);
   return g_addresses.AddressOf(xuid);
+}
+
+// The cap the other party member announces; 0 until its first probe or when only one side is known.
+int PeerCoopFrameRate() {
+  if (!OnlineRunning()) return 0;
+  const std::vector<online::ActivePeer> peers = Online().Peers();
+  int rate = 0;
+  for (const online::ActivePeer& peer : peers) {
+    if (peer.frame_rate != coop::kCompatibilityRate && peer.frame_rate != coop::kSharedRate) continue;
+    rate = rate ? std::min(rate, peer.frame_rate) : peer.frame_rate;
+  }
+  return rate;
+}
+
+bool CoopPeerPresent() {
+  return OnlineRunning() && !Online().Peers().empty();
 }
 
 void OpenLiveSession(bool host) {

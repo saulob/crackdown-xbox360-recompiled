@@ -42,7 +42,7 @@ Controllers recognized by SDL3 work without additional configuration. See [Contr
 ## Highlights
 
 - **Full Offline Single-Player Campaign**: the whole campaign plays offline, with no internet connection or online account ([details](#game-modes-and-input-support)).
-- **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE ([details](#online-co-op-multiplayer)).
+- **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE. Both players share a 30 or 60 FPS rate; 60 FPS is in development ([details](#online-co-op-multiplayer)).
 - **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
@@ -73,6 +73,8 @@ Also included: a **Skip intro** option, an **FPS counter** and the frame rate an
 
 **Do I need to play co-op?** No. Co-op is optional, and single-player needs no internet connection or online account. See [Online co-op multiplayer](#online-co-op-multiplayer).
 
+**Does co-op run at 60 FPS?** Co-op uses one shared rate for both players: 30 FPS, or 60 FPS when both players select 60 or higher. The 60 FPS co-op is in development and not yet validated in a real match. See [Frame rate in co-op](#frame-rate-in-co-op).
+
 **Can I use a controller?** Yes. Xbox, PlayStation and other controllers recognized by SDL3 work without setup. See [Controllers](#controllers).
 
 **Can I play with keyboard and mouse?** Yes. Turn on **Keyboard and mouse** on the launcher's **Controls** page; every control can be remapped. See [Controls and driving](#controls-and-driving).
@@ -99,9 +101,15 @@ Crackdown's original online campaign co-op is back. The game's own menus host, f
 
 The **Lobby** tab lists the players and sessions the service advertises. One player per PC; there is no split screen, no voice chat and no System Link. While Online play is on, the port's cheats are off. Details and limits are in [docs/online.md](docs/online.md).
 
-### In the current release
+### Frame rate in co-op
 
-In the current release, co-op plays at **30 FPS** whatever frame rate is selected, and your own frame rate returns when the session ends. During a session the mouse turns the camera like a stick, and Free Aim is off. Further multiplayer fixes are in development and are not part of a release yet; they will be described here once a release includes them.
+- Both players share one frame rate, **30 or 60 FPS**, negotiated automatically before the session starts.
+- If either player selects 30 FPS, both play at 30 FPS.
+- If both players select 60 FPS or higher, including Unlimited, both play at 60 FPS.
+- If one PC cannot hold the shared rate, both players slow down to its pace, as on the console.
+- Each player's own frame rate setting is restored when the co-op session ends.
+
+**60 FPS in co-op is in development.** It is not yet validated in a real two-PC match, so it is not part of a release yet.
 
 ## Exclusive Brazilian Portuguese Translation (pt-BR)
 
@@ -134,6 +142,7 @@ The translation needs further runtime validation after its latest corrections, s
 ## Performance
 
 - **Frame rates**: 30 (Original), 60 (Recommended, the default), 90, 120, 144, 165, 240 and **Unlimited**. Game speed stays the same at every rate.
+- **Online co-op frame rate**: co-op uses a shared 30 or 60 FPS for both players, with 60 FPS in development. See [Frame rate in co-op](#frame-rate-in-co-op).
 - **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, fewer characters stuck in walls, walking and panicked running citizens no longer get faster with the frame rate, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Frame pacing**: at 30 and 60 FPS the game catches up when the PC misses a frame, so game time keeps its normal speed. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a dip keeps the game at normal speed without upsetting its physics.
 - **Lower CPU overhead and better scaling** at high frame rates, with improved performance in demanding city scenes and better use of modern CPUs.

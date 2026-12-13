@@ -1,5 +1,5 @@
-// Peer round-trip measurement: the 13-byte ping/pong datagram, per-slot statistics, loss, staleness. Pure logic.
-// Run: crackdown_online_peer_ping_tests
+// Peer round-trip measurement: the 14-byte ping/pong datagram, per-slot statistics, loss, staleness, frame-rate cap.
+// Pure logic. Run: crackdown_online_peer_ping_tests
 
 #include <cmath>
 #include <cstdio>
@@ -27,10 +27,10 @@ bool Near(double a, double b, double eps = 1e-9) { return std::fabs(a - b) <= ep
 
 // Sends a ping to `slot` at `sent`, and returns the pong the peer would answer with.
 std::vector<uint8_t> PongFor(PeerPing& local, int slot, uint64_t sent) {
-  auto ping = local.Due(slot, sent);
+  auto ping = local.Due(slot, sent, 60);
   std::vector<uint8_t> reply;
   PeerPing remote;
-  if (ping) remote.Take(1, ping->data(), ping->size(), sent, reply);
+  if (ping) remote.Take(1, ping->data(), ping->size(), sent, reply, 30);
   return reply;
 }
 
@@ -47,21 +47,23 @@ void Sample(PeerPing& p, int slot, uint64_t sent, uint64_t rtt) {
 
 void TestWire() {
   PeerPing p;
-  auto ping = p.Due(2, 0x01020304);
+  auto ping = p.Due(2, 0x01020304, 60);
   CHECK(ping.has_value());
-  CHECK(ping->size() == 13);
-  const std::vector<uint8_t> want = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0x01, 0x02, 0x03, 0x04};
+  CHECK(ping->size() == 14);
+  const std::vector<uint8_t> want = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0x01, 0x02, 0x03, 0x04, 60};
   CHECK(*ping == want);
   CHECK(PeerPing::LooksLikePing(ping->data(), ping->size()));
+  CHECK(p.peer_frame_rate(2) == 0);  // our own cap is not the peer's
 
   PeerPing remote;
   std::vector<uint8_t> reply;
-  CHECK(remote.Take(1, ping->data(), ping->size(), 5, reply));
-  const std::vector<uint8_t> pong = {'T', 'P', 'N', 'G', 2, 0, 0, 0, 1, 0x01, 0x02, 0x03, 0x04};
+  CHECK(remote.Take(1, ping->data(), ping->size(), 5, reply, 30));
+  CHECK(remote.peer_frame_rate(1) == 60);
+  const std::vector<uint8_t> pong = {'T', 'P', 'N', 'G', 2, 0, 0, 0, 1, 0x01, 0x02, 0x03, 0x04, 30};
   CHECK(reply == pong);
   CHECK(PeerPing::LooksLikePing(reply.data(), reply.size()));
 
-  auto second = p.Due(2, 0x01020304 + 1000);
+  auto second = p.Due(2, 0x01020304 + 1000, 60);
   CHECK(second.has_value());
   CHECK((*second)[8] == 2);  // seq 2, big-endian
 
@@ -69,6 +71,27 @@ void TestWire() {
   PeerPing q;
   auto wrapped = q.Due(1, 0x1'0000'0007ull);
   CHECK(wrapped.has_value() && (*wrapped)[9] == 0 && (*wrapped)[12] == 7);
+}
+
+void TestFrameRate() {
+  PeerPing p;
+  CHECK(p.peer_frame_rate(1) == 0);
+  auto ping = p.Due(1, 0, 60);
+  std::vector<uint8_t> reply;
+  CHECK(p.Take(1, ping->data(), ping->size(), 10, reply));
+  CHECK(p.peer_frame_rate(1) == 60);  // a ping announces its sender's cap
+  auto pong = PongFor(p, 1, 1000);
+  CHECK(Deliver(p, 1, pong, 1020));
+  CHECK(p.peer_frame_rate(1) == 30);  // the pong announces the peer's own cap
+
+  // A value outside the two co-op rates is ignored, not adopted.
+  auto invalid = *ping;
+  invalid[13] = 240;
+  CHECK(p.Take(1, invalid.data(), invalid.size(), 1030, reply));
+  CHECK(p.peer_frame_rate(1) == 30);
+
+  p.Reset(1);
+  CHECK(p.peer_frame_rate(1) == 0);
 }
 
 void TestRoundTrip() {
@@ -158,7 +181,7 @@ void TestDuplicateAndOutOfOrder() {
   CHECK(st.out_of_order == 1);
 
   // Unknown seq: consumed, ignored.
-  const std::vector<uint8_t> stray = {'T', 'P', 'N', 'G', 2, 0, 0, 0x99, 0x99, 0, 0, 0, 1};
+  const std::vector<uint8_t> stray = {'T', 'P', 'N', 'G', 2, 0, 0, 0x99, 0x99, 0, 0, 0, 1, 0};
   CHECK(Deliver(p, 1, stray, 2060));
   CHECK(p.stats(1).received == 3 && p.stats(1).duplicates == 2);
 
@@ -245,7 +268,7 @@ void TestReset() {
 void TestGarbage() {
   PeerPing p;
   std::vector<uint8_t> reply = {9};
-  const std::vector<uint8_t> good = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0, 0, 0, 0};
+  const std::vector<uint8_t> good = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0, 0, 0, 0, 0};
 
   auto bad_magic = good;
   bad_magic[0] = 'X';
@@ -269,13 +292,13 @@ void TestGarbage() {
   CHECK(!PeerPing::LooksLikePing(longer.data(), longer.size()));
   CHECK(!p.Take(1, longer.data(), longer.size(), 0, reply));
   CHECK(!PeerPing::LooksLikePing(good.data(), 0));
-  CHECK(!PeerPing::LooksLikePing(nullptr, 13));
+  CHECK(!PeerPing::LooksLikePing(nullptr, 14));
   CHECK(!p.Take(1, nullptr, 0, 0, reply));
   CHECK(reply.size() == 1 && reply[0] == 9);  // untouched on rejection
   CHECK(PeerPing::LooksLikePing(good.data(), good.size()));
 
   // A game packet must never look like a ping.
-  const std::vector<uint8_t> game(13, 0);
+  const std::vector<uint8_t> game(14, 0);
   CHECK(!PeerPing::LooksLikePing(game.data(), game.size()));
   CHECK(p.stats(1).sent == 0 && p.stats(1).received == 0);
 }
@@ -283,7 +306,7 @@ void TestGarbage() {
 void TestSlotRange() {
   PeerPing p;
   std::vector<uint8_t> reply;
-  const std::vector<uint8_t> ping = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0, 0, 0, 0};
+  const std::vector<uint8_t> ping = {'T', 'P', 'N', 'G', 1, 0, 0, 0, 1, 0, 0, 0, 0, 0};
   for (int slot : {0, 5, -1, 100}) {
     CHECK(!p.Due(slot, 0).has_value());
     CHECK(!p.Take(slot, ping.data(), ping.size(), 0, reply));
@@ -291,7 +314,7 @@ void TestSlotRange() {
     CHECK(p.stats(slot).sent == 0);
   }
   CHECK(p.Take(4, ping.data(), ping.size(), 0, reply));  // slot 4 is valid
-  CHECK(reply.size() == 13 && reply[4] == 2);
+  CHECK(reply.size() == 14 && reply[4] == 2);
   CHECK(p.Due(4, 0).has_value());
 
   // A ping from a peer is always answered, with or without our own traffic.
@@ -324,6 +347,7 @@ void TestFourPeersKeepIndependentState() {
 
 int main() {
   TestWire();
+  TestFrameRate();
   TestRoundTrip();
   TestLossAndTimeouts();
   TestDuplicateAndOutOfOrder();

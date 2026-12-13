@@ -61,6 +61,7 @@ set(CRACKDOWN_SOURCES
     src/decoded_image_probe.cpp
     src/crash_report.cpp
     src/crt_native.cpp
+    src/coop_sync_trace.cpp
     src/diagnostics.cpp
     src/dlc.cpp
     src/entity_registry.cpp
@@ -333,9 +334,27 @@ if(UNIX AND NOT APPLE)
     # The AppImage's usr/lib holds a fallback C++ runtime that only AppRun may select.
     set_target_properties(crackdown PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
+# The source revision compiled into the executable, so a session log names the code and not only the ReXGlue runtime.
+set(CRACKDOWN_CODE_REVISION "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=12 HEAD
+        OUTPUT_VARIABLE _crackdown_revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" status --porcelain --untracked-files=no
+        OUTPUT_VARIABLE _crackdown_dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_crackdown_revision)
+        set(CRACKDOWN_CODE_REVISION "${_crackdown_revision}")
+        if(_crackdown_dirty)
+            string(APPEND CRACKDOWN_CODE_REVISION "-dirty")
+        endif()
+    endif()
+endif()
+message(STATUS "Crackdown code revision: ${CRACKDOWN_CODE_REVISION}")
+
 target_link_libraries(crackdown PRIVATE trg::launcher SDL3::SDL3-shared crackdown::rexhid crackdown::rexui crackdown::rexfilesystem)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
+    CRACKDOWN_CODE_REVISION="${CRACKDOWN_CODE_REVISION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
     CRACKDOWN_BUILD_CONFIG="$<CONFIG>"
     CRACKDOWN_RUNTIME_FINGERPRINT="${CRACKDOWN_RUNTIME_FINGERPRINT_VALUE}"

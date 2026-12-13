@@ -24,23 +24,27 @@ struct PingStats {
   }
 };
 
-// Round trip per remote participant (slots 1-4) measured with tiny datagrams, 13 bytes each:
-// 'T' 'P' 'N' 'G' | kind (1 ping, 2 pong) | seq u32 | sender time u32 (the pinger's own clock, echoed by the pong).
-// The pinger keeps its own send time per seq, so the echoed time is only a consistency check.
+// Round trip per remote participant (slots 1-4) measured with tiny datagrams, 14 bytes each:
+// 'T' 'P' 'N' 'G' | kind (1 ping, 2 pong) | seq u32 | sender time u32 | co-op frame rate cap (30 or 60, 0 unknown).
+// The pinger keeps its own send time per seq, so the echoed time is only a consistency check. The rate rides every
+// round trip; the session agreement fixes the value and ignores later packets.
 // Not thread-safe; time is always passed in (milliseconds on one monotonic clock).
 class PeerPing {
  public:
   static constexpr uint64_t kIntervalMs = 1000, kTimeoutMs = 3000;
   static constexpr uint64_t kStaleMs = 5000;
-  static constexpr size_t kWireSize = 13;
+  static constexpr size_t kWireSize = 14;
   static constexpr size_t kMedianSamples = 5;
 
   static bool LooksLikePing(const uint8_t* data, size_t size);
 
-  std::optional<std::vector<uint8_t>> Due(int slot, uint64_t now_ms);
-  bool Take(int slot, const uint8_t* data, size_t size, uint64_t now_ms, std::vector<uint8_t>& reply);
+  std::optional<std::vector<uint8_t>> Due(int slot, uint64_t now_ms, int frame_rate = 0);
+  bool Take(int slot, const uint8_t* data, size_t size, uint64_t now_ms, std::vector<uint8_t>& reply,
+            int frame_rate = 0);
   void Reset(int slot);
   PingStats stats(int slot) const;
+  // The cap the peer last announced; 0 before the first packet.
+  int peer_frame_rate(int slot) const;
   // The shown ping. Staleness is judged against the newest time any call has passed in, so the integrator's regular
   // Due() calls are what age it.
   std::optional<int> rtt_ms(int slot) const;
@@ -63,6 +67,7 @@ class PeerPing {
     uint64_t last_answer_ms = 0;
     bool has_prev = false;
     int prev_rtt = 0;
+    int peer_frame_rate = 0;
     PingStats stats;
   };
 

@@ -71,6 +71,8 @@ struct ServiceConfig {
   // Called once for each invitation this machine or the service refused: the friend code and the reason code (must not
   // block).
   std::function<void(const std::string& player, const std::string& code)> invite_refused;
+  // The local co-op frame-rate cap the peer probe announces (30 or 60); empty means unknown.
+  std::function<int()> frame_rate;
 };
 
 struct UserSettings {
@@ -140,6 +142,7 @@ struct ActivePeer {
   std::string player;  // friend code
   std::string name;
   bool host = false;
+  int frame_rate = 0;  // the co-op cap this peer announced; 0 before the first probe
 };
 
 // What AddFriend did with the text it was given; only kSent reaches the service.

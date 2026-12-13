@@ -1,6 +1,6 @@
 // Frame rate: above 30 the title runs its variable-step mode (its 1/60 s, 16 ms frame path) with a step of one
-// frame of the selected rate instead of the fixed 1/30 s step it ships with. 30 is the shipped timing, and co-op
-// always runs it (lockstep_timing.h).
+// frame of the selected rate instead of the fixed 1/30 s step it ships with. Co-op runs both peers at one negotiated
+// rate, 30 or 60, on the ordinary single-player path for that rate and never faster.
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <random>
+#include <string>
 #include <thread>
 
 #if defined(_WIN32)
@@ -25,6 +26,8 @@
 #include <rex/ppc/hook.h>
 #include <rex/logging/log_category.h>
 
+#include "coop_fps.h"
+#include "coop_sync_trace.h"
 #include "crowd_move_step.h"
 #include "crowd_timing.h"
 #include "frame_pacing.h"
@@ -70,8 +73,20 @@ int64_t g_console_last_ns = 0;
 double g_logical_tick_fraction = 0.0;
 double g_frame_ms_fraction = 0.0;
 int g_logged_rate = -1;
+bool g_logged_lockstep = false;
+bool g_logged_agreed = false;
+uint32_t g_seen_session = 0;
+bool g_was_lockstep = false;
 std::atomic<bool> g_lockstep{false};
+crackdown::coop::Agreement g_agreement;
+int g_session_rate = crackdown::coop::kSharedRate;
+bool g_session_ready = false;
 crackdown::CrowdTiming g_crowd;
+
+crackdown::coop::PacingWindow g_pacing;
+int64_t g_frame_ns = 0;
+double g_frame_interval = 0.0;
+bool g_paced_lockstep = false;
 
 // 30 and 60 both present at the guest vblank (no host pacing), so a slow frame already shows up as a longer
 // measured interval here; resets the clock on a rate change so switching rates never carries over stale debt.
@@ -97,9 +112,11 @@ bool RefreshLockstep(uint8_t* base) {
   return active;
 }
 
-int FrameRate() {
-  return g_lockstep.load(std::memory_order_relaxed) ? crackdown::kOriginalFrameRate : SelectedFrameRate();
+int SimulationFrameRate() {
+  return g_lockstep.load(std::memory_order_relaxed) ? g_session_rate : SelectedFrameRate();
 }
+
+int PresentationFrameRate() { return SimulationFrameRate(); }
 
 bool HighFrameRate(int rate) {
   return rate != crackdown::kOriginalFrameRate;
@@ -187,13 +204,19 @@ void DebugFrameDip() {
   }
 }
 
-// Picks this frame's step; host-paced rates first wait for their release time, 30 and 60 measure the real
-// interval since they are already paced by the guest vblank. Lockstep takes the fixed step whatever the frame took.
+// Picks this frame's step. Co-op uses the fixed step of the negotiated session rate on both peers, so a slow frame can
+// never change the simulated time; 30 and 60 are paced by the guest vblank, above 60 by the host.
 void BeginFrame(int rate, bool lockstep) {
   DebugFrameDip();
   const int64_t now = NowNs();
+  if (lockstep != g_paced_lockstep) {
+    g_paced_lockstep = lockstep;
+    g_frame_ns = 0;
+  }
+  g_frame_interval = g_frame_ns ? double(now - g_frame_ns) * 1e-9 : 0.0;
+  g_frame_ns = now;
   if (lockstep) {
-    g_step = crackdown::FixedFrameStep(crackdown::kOriginalFrameRate);
+    g_step = crackdown::FixedFrameStep(rate);
     g_console_rate = 0;
   } else if (crackdown::HostPacedFrameRate(rate)) {
     const crackdown::FramePacer::Frame frame = g_pacer.Next(rate, now);
@@ -211,20 +234,31 @@ void BeginFrame(int rate, bool lockstep) {
 }
 
 uint32_t TitlePresentInterval(uint32_t interval) {
-  return HighFrameRate(FrameRate()) && interval == kOriginalPresentInterval ? 1 : interval;
+  return HighFrameRate(PresentationFrameRate()) && interval == kOriginalPresentInterval ? 1 : interval;
 }
 
-void LogFrameRate(int rate) {
-  if (rate == g_logged_rate) {
-    return;
-  }
-  g_logged_rate = rate;
-  if (rate == crackdown::kFrameRateUnlimited) {
+std::string RateLabel(int rate) {
+  return rate == crackdown::kFrameRateUnlimited ? std::string("unlimited") : std::to_string(rate) + " FPS";
+}
+
+void LogFrameRate(bool lockstep, int selected_rate, int session_rate, bool agreed) {
+  if (lockstep == g_logged_lockstep && selected_rate == g_logged_rate && agreed == g_logged_agreed) return;
+  g_logged_lockstep = lockstep;
+  g_logged_rate = selected_rate;
+  g_logged_agreed = agreed;
+  if (lockstep) {
+    if (agreed) {
+      REXLOG_INFO("Frame rate: {} co-op session, {} simulation and presentation", RateLabel(session_rate), session_rate);
+    } else {
+      REXLOG_INFO("Frame rate: {} selected, co-op waiting for the other player's frame rate", RateLabel(selected_rate));
+    }
+  } else if (selected_rate == crackdown::kFrameRateUnlimited) {
     REXLOG_INFO("Frame rate: unlimited, game time follows the measured frame time");
-  } else if (crackdown::HostPacedFrameRate(rate)) {
-    REXLOG_INFO("Frame rate: {} FPS, paced on the host", rate);
+  } else if (crackdown::HostPacedFrameRate(selected_rate)) {
+    REXLOG_INFO("Frame rate: {} FPS, paced on the host", selected_rate);
   } else {
-    REXLOG_INFO("Frame rate: {} FPS, {} vblank(s) per frame", rate, crackdown::PresentIntervalFor(rate));
+    REXLOG_INFO("Frame rate: {} FPS, {} vblank(s) per frame", selected_rate,
+                crackdown::PresentIntervalFor(selected_rate));
   }
 }
 
@@ -232,29 +266,65 @@ void LogFrameRate(int rate) {
 
 // One main-loop frame. It reads the fixed-step byte for the frame time, the frame limiter and the logical tick.
 void crackdown::hooks::FrameLoop(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  const uint32_t session = crackdown::lockstep::Session(base, crackdown::Layout());
   const bool lockstep = RefreshLockstep(base);
-  const int rate = FrameRate();
-  LogFrameRate(rate);
-  BeginFrame(rate, lockstep);
-  if (HighFrameRate(rate)) {
-    SelectVariableStep(base, rate);
-  } else if (lockstep && HighFrameRate(SelectedFrameRate())) {
-    crackdown::lockstep::RestoreShippedTiming(base, crackdown::Layout());
+  if (session != g_seen_session) {
+    g_seen_session = session;
+    g_logged_agreed = false;
+    g_agreement.Reset();
   }
+  const int selected_rate = SelectedFrameRate();
+  const bool peer_present = lockstep && !g_agreement.agreed() && crackdown::CoopPeerPresent();
+  const int peer_rate = peer_present ? crackdown::PeerCoopFrameRate() : 0;
+  const int agreed = g_agreement.Update(session, selected_rate, peer_rate);
+  g_session_ready = !lockstep || !peer_present || agreed != 0;
+  g_session_rate = lockstep ? (agreed ? agreed : crackdown::coop::RateForSetting(selected_rate)) : selected_rate;
+  LogFrameRate(lockstep, selected_rate, g_session_rate, g_session_ready);
+  BeginFrame(g_session_rate, lockstep);
+  if (lockstep) {
+    crackdown::lockstep::ApplyCoopTiming(base, crackdown::Layout(), g_session_rate);
+  } else if (HighFrameRate(g_session_rate)) {
+    SelectVariableStep(base, g_session_rate);
+  } else if (g_was_lockstep) {
+    crackdown::lockstep::ApplyShippedTiming(base, crackdown::Layout());
+  }
+  g_was_lockstep = lockstep;
   crackdown::UpdateButtonGlyphs(base);
   crackdown::NoteGuestFrame();
   crackdown::PumpOnlineNetwork();
   crackdown::NoteLockstepFrame(lockstep, crackdown::lockstep::LogicalTick(base, crackdown::Layout()));
   original(ctx, base);
+  if (!lockstep) {
+    g_pacing.Stop();
+    return;
+  }
+  g_pacing.Frame(g_frame_interval);
+  const double now_seconds = double(NowNs()) * 1e-9;
+  if (const auto sample = g_pacing.Take(g_session_rate, g_step.seconds, now_seconds)) {
+    REXLOG_INFO("Co-op pacing: {}", crackdown::coop::PacingText(*sample));
+  }
 }
 
-// The simulation update. Its only caller passes 1/30 s times the time scale; g_step.original_steps is exactly 1.0
-// on an on-time frame at every rate, so this is a no-op multiply unless a frame ran long or short of its target.
+// The simulation update. Its only caller passes 1/30 s times the time scale; g_step.original_steps is 1.0 at 30 and
+// 0.5 at 60, so this is a no-op multiply unless a single-player frame ran long or short of its target.
 void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!RefreshLockstep(base)) {
-    ctx.f1.f64 = double(float(ctx.f1.f64 * g_step.original_steps));
+  const bool lockstep = RefreshLockstep(base);
+  const double step = double(float(ctx.f1.f64 * g_step.original_steps));
+  ctx.f1.f64 = step;
+  if (!lockstep) {
+    original(ctx, base);
+    return;
   }
-  original(ctx, base);
+  const crackdown::GuestLayout& layout = crackdown::Layout();
+  const uint32_t tick = crackdown::lockstep::LogicalTick(base, layout);
+  crackdown::lockstep::CoopSimulationUpdate(base, layout, g_session_ready, [&] { original(ctx, base); });
+  if (crackdown::lockstep::Suspended(base, layout)) {
+    g_pacing.Held();
+    crackdown::coop::NoteHeldFrame();
+    return;
+  }
+  g_pacing.Update();
+  crackdown::coop::RecordSyncTick(ctx, base, tick, float(step));
 }
 
 // The frame delta getter. With the fixed step on (30), the original always returns timescale/30, the same value
@@ -267,9 +337,13 @@ void crackdown::hooks::FrameDelta(PPCContext& ctx, uint8_t* base) {
 }
 
 void crackdown::hooks::TimingUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  RefreshLockstep(base);
+  const bool lockstep = RefreshLockstep(base);
+  const uint32_t before = lockstep ? crackdown::lockstep::LogicalTick(base, crackdown::Layout()) : 0;
   crackdown::lockstep::UpdateLogicalTick(base, crackdown::Layout(), g_step.original_steps, g_logical_tick_fraction,
-                                         [&] { original(ctx, base); });
+                                         g_session_rate, [&] { original(ctx, base); });
+  if (lockstep && crackdown::lockstep::LogicalTick(base, crackdown::Layout()) != before) {
+    g_pacing.Tick();
+  }
 }
 
 // The title's frame timer (slot 0x2C of the timing object's vtable) keeps the fixed step's 30 or 33 ms minimum frame, so
@@ -278,8 +352,12 @@ void crackdown::hooks::TimingUpdate(PPCContext& ctx, uint8_t* base, GuestFunctio
 // the port's own frame time, never 0; at 30 the sites use the fixed 33 ms.
 void crackdown::hooks::FrameTimer(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   original(ctx, base);
-  if (HighFrameRate(FrameRate()) && *GuestByte(base, crackdown::Layout().measured_frame_valid)) {
-    StoreGuest32(base, crackdown::Layout().measured_frame_ms, g_frame_ms.load(std::memory_order_relaxed));
+  if (HighFrameRate(SimulationFrameRate()) && *GuestByte(base, crackdown::Layout().measured_frame_valid)) {
+    const uint32_t frame_ms =
+        g_lockstep.load(std::memory_order_relaxed)
+            ? crackdown::coop::FrameMsForTick(crackdown::lockstep::LogicalTick(base, crackdown::Layout()))
+            : g_frame_ms.load(std::memory_order_relaxed);
+    StoreGuest32(base, crackdown::Layout().measured_frame_ms, frame_ms);
   }
 }
 
@@ -302,7 +380,7 @@ void crackdown::hooks::SwapPacket(PPCContext& ctx, uint8_t* base, GuestFunction 
 // The XDK swap callback: r3 = the swap word. The title passes threshold 0, so a frame finished just after its vblank
 // waited a whole extra vblank; the host presents without tearing either way. Host-paced rates take interval 0.
 void crackdown::hooks::SwapCallback(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  const int rate = FrameRate();
+  const int rate = PresentationFrameRate();
   if (crackdown::HostPacedFrameRate(rate)) {
     ctx.r3.u64 = ctx.r3.u32 & ~kSwapPresentIntervalMask;
   } else if (HighFrameRate(rate)) {
@@ -313,7 +391,7 @@ void crackdown::hooks::SwapCallback(PPCContext& ctx, uint8_t* base, GuestFunctio
 
 // Codegen midasm hook after each inline `li rN,16`: the 16 ms frame time of the title's variable-step sites.
 void crackdown_variable_step_frame_ms(PPCRegister& frame_ms) {
-  if (crackdown::HostPacedFrameRate(FrameRate())) {
+  if (crackdown::HostPacedFrameRate(PresentationFrameRate())) {
     frame_ms.u64 = g_frame_ms.load(std::memory_order_relaxed);
   }
 }

@@ -14,8 +14,8 @@ inline constexpr char kGameId[] = "crackdown-recompiled-pc";
 // Base (title update 0) and Title Update 6 are separate recompiled images and separate matchmaking pools.
 inline constexpr char kGuestBase[] = "base";
 inline constexpr char kGuestTu6[] = "tu6";
-// Raised whenever a change stops this build from playing with the previous one.
-inline constexpr int kOnlineBuild = 2;
+// Raised whenever a change stops this build from playing with the previous one. 3: shared 60/30 co-op frame pacing.
+inline constexpr int kOnlineBuild = 3;
 
 // Installed downloadable content, as hello `content` and a session's `requires` carry it.
 inline constexpr uint32_t kContentFreeForAll = 0x1;
