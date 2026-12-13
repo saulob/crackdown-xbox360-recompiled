@@ -2,7 +2,7 @@
 
 # Crackdown - PC Port
 
-### Crackdown for Xbox 360, running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with online co-op, the TRG launcher and modern PC options
+### Crackdown for Xbox 360, running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with the full single-player campaign, optional online co-op, the TRG launcher and modern PC options
 
 [![Latest release](https://img.shields.io/github/v/release/saulob/crackdown-xbox360-recompiled?style=for-the-badge&label=release&color=40a6f2&labelColor=07101f&include_prereleases&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/saulob/crackdown-xbox360-recompiled/total.svg?style=for-the-badge&color=1565c0&labelColor=07101f&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases)
@@ -15,11 +15,34 @@
 <img width="2133" height="1147" alt="2026-10-16_23-35" src="https://github.com/user-attachments/assets/b5b7f3d7-1a8d-419c-8339-43b244cda1e2" />
 
 
-Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with substantial enhancements beyond the original Xbox 360 release. The game's own code is translated to native PC code, not emulated, and comes with the game's original online co-op restored, high frame rates, high-resolution rendering, true ultrawide support, keyboard and mouse controls, an exclusive Brazilian Portuguese translation, offline achievements, DLC support and a full launcher. It runs natively on Windows, with experimental Linux and Steam Deck support.
+Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with substantial enhancements beyond the original Xbox 360 release. Play the full single-player campaign offline, or play it with a friend in the game's original two-player online co-op, restored without Xbox LIVE. The game's own code is translated to native PC code, not emulated, and comes with high frame rates, high-resolution rendering, true ultrawide support, controller and keyboard and mouse support, an exclusive Brazilian Portuguese translation, offline achievements, DLC support and a full launcher. It runs natively on Windows, with experimental Linux and Steam Deck support.
+
+## Game Modes and Input Support
+
+**Game modes**
+
+- **Full single-player campaign** of the base game or Title Update 6, with your installed DLC.
+- **Offline play**: single-player needs no internet connection and no online account. **Online play** is off by default.
+- **Optional two-player online campaign co-op** with a friend. It needs an internet connection and **Online play** turned on in the launcher, but no Xbox LIVE or Microsoft account ([details](#online-co-op-multiplayer)).
+
+Online multiplayer is completely optional. Local split-screen and System Link are not supported.
+
+**Input**
+
+- **Xbox controllers**
+- **PlayStation DualShock and DualSense**
+- **Generic USB and Bluetooth controllers**
+- **Steam Input**
+- **Controller hotplug**: connect or disconnect a controller while you play.
+- **Keyboard and mouse**, enabled on the launcher's **Controls** page (off by default).
+- **Fully remappable keyboard and mouse controls**: keys, mouse buttons and the mouse wheel, with several inputs per action.
+
+Controllers recognized by SDL3 work without additional configuration. See [Controls and driving](#controls-and-driving), and [Controllers](#controllers) if yours is not recognized.
 
 ## Highlights
 
-- **Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE ([details](#online-co-op-multiplayer)).
+- **Full Offline Single-Player Campaign**: the whole campaign plays offline, with no internet connection or online account ([details](#game-modes-and-input-support)).
+- **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE ([details](#online-co-op-multiplayer)).
 - **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
@@ -27,6 +50,7 @@ Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with 
 - **Properly Scaled HUD and Menus**: the HUD, menus, text, circular minimap and markers keep their proportions, and backgrounds, videos and fades cover the full frame.
 - **Native HD Interface**: menus, HUD figures and text are drawn at the render resolution instead of being stretched up from 1280x720, and the game's font atlas follows the render height.
 - **Free Aim with Native Over-the-Shoulder Camera**: optional aiming without target lock-on, using the game's own aim camera. The original lock-on stays when Free Aim is off.
+- **Native Controller Support**: Xbox, PlayStation DualShock and DualSense, generic USB and Bluetooth gamepads, and Steam Input work without setup, with hotplug ([details](#controllers)).
 - **Enhanced Keyboard and Mouse Controls**: direct mouse aiming, adjustable sensitivity, several inputs per action, remappable keys, mouse wheel weapon switching and mouse buttons.
 - **PC-style Driving Controls**: optional driving keys that only drive while you are in a vehicle.
 - **Modern Xbox and PlayStation Button Prompts**: sharp prompts for Xbox, PlayStation and keyboard, switching automatically with the input you use.
@@ -42,6 +66,20 @@ Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with 
 - **Experimental Native Linux and Steam Deck Support**: a native Vulkan AppImage, not Proton or Wine. Not yet validated on real Linux PCs or Steam Deck hardware.
 
 Also included: a **Skip intro** option, an **FPS counter** and the frame rate and render resolution in the window title, a portable `user_data` folder, graphics card selection, MSAA Off/2x/4x, texture filtering, and detailed logs with crash and hang reports.
+
+## FAQ
+
+**Can I play offline?** Yes. The whole single-player campaign plays offline, and Online play is off until you turn it on. See [Game Modes and Input Support](#game-modes-and-input-support).
+
+**Do I need to play co-op?** No. Co-op is optional, and single-player needs no internet connection or online account. See [Online co-op multiplayer](#online-co-op-multiplayer).
+
+**Can I use a controller?** Yes. Xbox, PlayStation and other controllers recognized by SDL3 work without setup. See [Controllers](#controllers).
+
+**Can I play with keyboard and mouse?** Yes. Turn on **Keyboard and mouse** on the launcher's **Controls** page; every control can be remapped. See [Controls and driving](#controls-and-driving).
+
+**Does the game support Steam Deck?** Experimentally. The native Linux AppImage runs on Steam Deck, but it has not been validated on real Steam Deck hardware yet. See [Linux and Steam Deck](#linux-and-steam-deck).
+
+**Are the original game files included?** No. You need your own Crackdown disc for Xbox 360. See [What you need](#what-you-need).
 
 ## Online co-op multiplayer
 
@@ -60,6 +98,10 @@ Crackdown's original online campaign co-op is back. The game's own menus host, f
 4. Press **F3** in the game to show the ping to your partner.
 
 The **Lobby** tab lists the players and sessions the service advertises. One player per PC; there is no split screen, no voice chat and no System Link. While Online play is on, the port's cheats are off. Details and limits are in [docs/online.md](docs/online.md).
+
+### In the current release
+
+In the current release, co-op plays at **30 FPS** whatever frame rate is selected, and your own frame rate returns when the session ends. During a session the mouse turns the camera like a stick, and Free Aim is off. Further multiplayer fixes are in development and are not part of a release yet; they will be described here once a release includes them.
 
 ## Exclusive Brazilian Portuguese Translation (pt-BR)
 
