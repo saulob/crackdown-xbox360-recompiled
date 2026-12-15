@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 
 #include "check.h"
 #include "font_atlas.h"
+#include "native_ui_resolution.h"
 
 using namespace crackdown::font_atlas;
 
@@ -608,9 +610,26 @@ void TestShippedFontsAreSafeForButtonGlyphs() {
   CHECK(checked > 0);
 }
 
+// The game creates the font texture with D3DX_DEFAULT sizes, which round each side up to a power of two, so the
+// installed atlas must already have that size at every Render resolution and Internal render resolution.
+void TestInstalledAtlasKeepsItsSizeUnderD3dxDefault() {
+  const Image source = MakeImage(8, 16);
+  for (int scale = 1; scale <= 4; ++scale) {
+    for (int percent : {100, 75, 50}) {
+      const uint32_t atlas_scale =
+          crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(scale, percent));
+      const auto installed = ReadDds(WriteDdsBc3(Upscale(source, atlas_scale), true));
+      CHECK(installed && installed->width == std::bit_ceil(installed->width) &&
+            installed->height == std::bit_ceil(installed->height));
+    }
+  }
+  CHECK(crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(3, 100)) == 4);
+}
+
 }  // namespace
 
 int main() {
+  TestInstalledAtlasKeepsItsSizeUnderD3dxDefault();
   TestAbcRoundTrip();
   TestScaleGlyphRects();
   TestAbcRejectsBadInput();

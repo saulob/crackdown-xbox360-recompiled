@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 
 #include "internal_render_scale.h"
@@ -13,9 +14,11 @@ inline constexpr uint32_t kMaxFontAtlasScale = 4;
 
 // The native UI is drawn into the game's own render targets, so its physical height is the render height. The font atlas
 // holds at least one texel per physical pixel of a logical 720p unit, without growing past what a 4K output can show.
+// The scale is a power of two: the game loads the font with D3DX_DEFAULT sizes, which round a non-power-of-two atlas up
+// and resample every BC3 level on the guest, leaving the glyph rects pointing at the wrong texels.
 inline uint32_t NativeUiAtlasScale(int render_height) {
   const int units = (std::max(render_height, 1) + kNativeUiLogicalHeight - 1) / kNativeUiLogicalHeight;
-  return std::clamp<uint32_t>(uint32_t(units), kMinFontAtlasScale, kMaxFontAtlasScale);
+  return std::clamp<uint32_t>(std::bit_ceil(uint32_t(units)), kMinFontAtlasScale, kMaxFontAtlasScale);
 }
 
 inline int NativeUiRenderHeight(int resolution_scale, int internal_percent) {

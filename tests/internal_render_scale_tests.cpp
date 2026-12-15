@@ -90,7 +90,7 @@ void TestNativeUiAtlasScaleFollowsRenderHeight() {
   CHECK(NativeUiAtlasScale(720) == kMinFontAtlasScale);
   CHECK(NativeUiAtlasScale(1080) == 2);
   CHECK(NativeUiAtlasScale(1440) == 2);
-  CHECK(NativeUiAtlasScale(2160) == 3);
+  CHECK(NativeUiAtlasScale(2160) == 4);
   CHECK(NativeUiAtlasScale(2880) == 4);
   CHECK(NativeUiAtlasScale(8640) == kMaxFontAtlasScale);
   CHECK(NativeUiAtlasScale(0) == kMinFontAtlasScale);
