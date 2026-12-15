@@ -1,0 +1,11 @@
+# Base guest: kind role symbol
+run apply_language sub_823819A0
+run get_locale_name sub_82381AA8
+host build_local_path sub_82381BD0
+host file_exists sub_8237AC08
+host string_destroy sub_8213BFF8
+value kTitleUpdate6 0
+value kLanguageGlobal 0x82BA9C6C
+value kMountCountGlobal 0
+value kConsoleLanguageReturn 0x8232293C
+value kLanguageIniReturn 0x823227A8

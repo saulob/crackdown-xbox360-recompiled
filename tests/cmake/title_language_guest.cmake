@@ -1,0 +1,8 @@
+if(EXISTS "${CRACKDOWN_REPO_ROOT}/generated/default/crackdown_pch.h")
+    crackdown_add_test(language_guest_base_tests SOURCES language_guest_tests.cpp SDK_HEADERS)
+    crackdown_use_guest(language_guest_base_tests language_base "${CRACKDOWN_REPO_ROOT}/generated/default")
+endif()
+if(EXISTS "${CRACKDOWN_REPO_ROOT}/generated/tu6/crackdown_pch.h")
+    crackdown_add_test(language_guest_tu6_tests SOURCES language_guest_tests.cpp SDK_HEADERS)
+    crackdown_use_guest(language_guest_tu6_tests language_tu6 "${CRACKDOWN_REPO_ROOT}/generated/tu6")
+endif()

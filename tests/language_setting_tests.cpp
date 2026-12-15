@@ -7,9 +7,11 @@
 #include <string_view>
 
 #include "check.h"
+#include "content_catalog.h"
 #include "game_files.h"
 #include "game_manifest.h"
 #include "language_setting.h"
+#include "retired_settings.h"
 #include "settings_file.h"
 
 using namespace crackdown;
@@ -415,6 +417,73 @@ void TestSettingsFileWithAndWithoutTheKey() {
   CHECK(check::ReadText(file) == old_file);
 }
 
+void TestGuestLanguageOverrideEnforcesLauncherSelection() {
+  const GameLanguage& english = LanguageFor("en-US");
+  const auto ini_override = ResolveGuestLanguageOverride(0x823567D0u, 0x82356964u, 9u, english);
+  CHECK(ini_override.effective_index == 0u);
+  CHECK(ini_override.guest_index == 9u);
+  CHECK(!ini_override.from_console_path);
+  CHECK(ini_override.overridden);
+
+  const auto console_override = ResolveGuestLanguageOverride(0x82356964u, 0x82356964u, 11u, english);
+  CHECK(console_override.effective_index == 0u);
+  CHECK(console_override.from_console_path);
+  CHECK(console_override.overridden);
+
+  const auto matching = ResolveGuestLanguageOverride(0x82356964u, 0x82356964u, 0u, english);
+  CHECK(matching.effective_index == 0u);
+  CHECK(matching.from_console_path);
+  CHECK(!matching.overridden);
+}
+
+void TestLocalizationDiagnosticsFormatting() {
+  LocalizationDiagnostics diag;
+  diag.title_id = content::kTitleId;
+  diag.media_id = content::kMediaId;
+  diag.edition = "Title Update 6";
+  diag.choice = ChooseLanguage("en-US", [](std::string_view) { return std::string(); });
+  diag.user_language = diag.choice.effective->xbox_language;
+  diag.user_country = kDefaultXboxCountry;
+  diag.available = {"en-US", "ja-JP", "ko-KR", "zh-TW", "pt-BR"};
+  const std::vector<std::string> lines = FormatLocalizationDiagnostics(diag);
+  CHECK(lines.size() == 4);
+  CHECK(lines[0] == "Localization: requested=en-US effective=en-US");
+  CHECK(lines[1] == "Localization: title_id=4D5307DC media_id=596F9615 edition=Title Update 6");
+  CHECK(lines[2] == "Localization: text=en-US voice=en-US local_dir=Local\\en-US user_language=1 user_country=103 fallback=none");
+  CHECK(lines[3] == "Localization: available=en-US,ja-JP,ko-KR,zh-TW,pt-BR");
+
+  diag.choice = ChooseLanguage("ja-JP", [](std::string_view) { return std::string("Local/ja-JP/GameStrings.str"); });
+  const std::vector<std::string> fallback_lines = FormatLocalizationDiagnostics(diag);
+  CHECK(fallback_lines[0] == "Localization: requested=ja-JP effective=en-US");
+  CHECK(fallback_lines[2].find("fallback=missing_resources (Local/ja-JP/GameStrings.str)") != std::string::npos);
+}
+
+void TestLegacyUserLanguageAndCountryMigrationAndDefaultCountry() {
+  CHECK(kDefaultXboxCountry == 103u);
+  const std::string legacy = "user_language = 2\nuser_country = 50\ncrackdown_language = \"en-US\"\n";
+  const std::string migrated = MigrateRetiredSettingNames(legacy);
+  CHECK(migrated.find("kernel.user_language = 2") != std::string::npos);
+  CHECK(migrated.find("kernel.user_country = 50") != std::string::npos);
+  CHECK(migrated.find("crackdown_language = \"en-US\"") != std::string::npos);
+}
+
+void TestRealMedia596F9615AssetsWhenPresent() {
+#ifdef CRACKDOWN_REPO_ROOT
+  const fs::path game_assets = fs::path(CRACKDOWN_REPO_ROOT) / "game" / "assets";
+  std::error_code ec;
+  if (!fs::is_directory(game_assets, ec)) {
+    return;
+  }
+  for (const GameLanguage& language : kGameLanguages) {
+    CHECK(MissingLanguageFile(game_assets, language.local_folder).empty());
+    const LanguageChoice choice =
+        ChooseLanguage(language.key, [&](std::string_view folder) { return MissingLanguageFile(game_assets, folder); });
+    CHECK(choice.fallback == LanguageFallback::kNone);
+    CHECK(std::string_view(choice.effective->key) == language.key);
+  }
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -439,5 +508,9 @@ int main() {
   TestMissingLanguageFileWithTheRealManifest();
   TestMissingLanguageFileMatchesNamesIgnoringCase();
   TestSettingsFileWithAndWithoutTheKey();
+  TestGuestLanguageOverrideEnforcesLauncherSelection();
+  TestLocalizationDiagnosticsFormatting();
+  TestLegacyUserLanguageAndCountryMigrationAndDefaultCountry();
+  TestRealMedia596F9615AssetsWhenPresent();
   return check::Finish("language_setting_tests");
 }

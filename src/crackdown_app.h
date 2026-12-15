@@ -154,8 +154,6 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
       switch (launcher_choice_) {
         case LauncherChoice::kPlay:
           game_settings_.Apply();
-          (void)crackdown::SetSettingText("kernel.user_language",
-                                          std::to_string(crackdown::SelectGameLanguage(GameRoot()).xbox_language));
           crackdown::ApplyDetailedLogging();
           game_settings_.ApplyDisplayMode();
           break;
@@ -166,6 +164,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
           return;
       }
     }
+    (void)crackdown::ApplyRuntimeLanguage(GameRoot(), rex::SettingLayer::kRuntime);
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestExecution);
     crackdown::GlobalLifecycle().RecordSubsystemTransition("guest_launch");
     crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Launching guest module");
@@ -359,6 +358,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     LogInstalledContent(title);
     MountCacheDevice(title.GetFileSystem(), UserRoot());
     crackdown::InstallCrashDiagnostics(title.GetMembase().GetBase());
+    crackdown::LogLocalizationDiagnostics(GameRoot(), crackdown::content::kTitleId, crackdown::content::kMediaId,
+                                          crackdown::GuestBuildName(crackdown::RunningBuild()));
     InstallLanguageFolders(title.GetFileSystem());
     const crackdown::WindowSize picture{crackdown::ActiveCanvasWidth(), crackdown::kCanvasHeight};
     REXLOG_INFO("{}", crackdown::DescribeInternalRenderResolution(
@@ -512,8 +513,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   // configures, before any device exists, so the graphics adapter, render target path and worker counts are in place.
   void ApplyDerivedSettings() {
     constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
-    (void)crackdown::SetSettingText("kernel.user_language",
-                                    std::to_string(crackdown::SelectGameLanguage(GameRoot()).xbox_language), kLayer);
+    (void)crackdown::ApplyRuntimeLanguage(GameRoot(), kLayer);
     crackdown::ApplyAspectRatio(kLayer);
     crackdown::ApplyInternalRenderPath(kLayer);
     crackdown::ApplyResolutionScale(kLayer);

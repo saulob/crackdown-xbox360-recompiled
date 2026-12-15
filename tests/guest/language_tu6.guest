@@ -1,0 +1,12 @@
+# Title Update 6 guest: kind role symbol
+run apply_language sub_823C1188
+run get_locale_name sub_823C12E0
+host build_local_path sub_823C1408
+host file_exists sub_823BA268
+host free_a sub_823C0128
+host free_b sub_823C01E0
+value kTitleUpdate6 1
+value kLanguageGlobal 0x82C3A45C
+value kMountCountGlobal 0x82C3A458
+value kConsoleLanguageReturn 0x82356964
+value kLanguageIniReturn 0x823567D0

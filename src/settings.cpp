@@ -554,6 +554,7 @@ void GameSettings::Apply() const {
   ApplyResolutionScale();
   ApplyMultisampling();
   SetSettingText("kernel.user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
+  SetSettingText("kernel.user_country", std::to_string(kDefaultXboxCountry));
   SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
   mouse_look::Configure();
   SyncSavedCheats();

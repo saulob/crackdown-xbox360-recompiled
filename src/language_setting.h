@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace crackdown {
 
 inline constexpr char kLanguageSetting[] = "crackdown_language";
 inline constexpr char kDefaultLanguage[] = "en-US";
+inline constexpr uint32_t kDefaultXboxCountry = 103;
 inline constexpr char kLanguageLabel[] = "Language";
 inline constexpr char kLanguageHelp[] =
     "The language of the game, the launcher and the port's own screens. Portugu\xC3\xAAs Brasil is an unofficial "
@@ -179,6 +182,78 @@ inline std::string DescribeLanguageChoice(const LanguageChoice& choice) {
   text += HasOwnVoice(effective) ? ", own voices"
                                  : std::string(", ") + voice.label + " voices (no recorded dialogue for this language)";
   return text;
+}
+
+inline constexpr const char* LanguageFallbackName(LanguageFallback fallback) {
+  switch (fallback) {
+    case LanguageFallback::kNone:
+      return "none";
+    case LanguageFallback::kUnknownValue:
+      return "unknown_value";
+    case LanguageFallback::kMissingResources:
+      return "missing_resources";
+  }
+  return "none";
+}
+
+struct GuestLanguageOverride {
+  uint32_t effective_index = 0;
+  uint32_t guest_index = 0;
+  uint32_t caller_lr = 0;
+  bool from_console_path = false;
+  bool overridden = false;
+};
+
+// Always enforces the launcher's resolved title_index, including when D:\language.ini calls ApplyLanguage.
+constexpr GuestLanguageOverride ResolveGuestLanguageOverride(uint32_t caller_lr, uint32_t console_language_return,
+                                                             uint32_t guest_index, const GameLanguage& active) {
+  GuestLanguageOverride result;
+  result.effective_index = active.title_index;
+  result.guest_index = guest_index;
+  result.caller_lr = caller_lr;
+  result.from_console_path = caller_lr == console_language_return;
+  result.overridden = !result.from_console_path || guest_index != active.title_index;
+  return result;
+}
+
+struct LocalizationDiagnostics {
+  uint32_t title_id = 0;
+  uint32_t media_id = 0;
+  std::string edition;
+  LanguageChoice choice;
+  uint32_t user_language = 0;
+  uint32_t user_country = 0;
+  std::vector<std::string> available;
+};
+
+inline std::vector<std::string> FormatLocalizationDiagnostics(const LocalizationDiagnostics& diag) {
+  const GameLanguage& effective = diag.choice.effective ? *diag.choice.effective : kGameLanguages[0];
+  const std::string requested = diag.choice.requested.empty() ? std::string(effective.key) : diag.choice.requested;
+  char ids[128];
+  std::snprintf(ids, sizeof(ids), "Localization: title_id=%08X media_id=%08X edition=%s", diag.title_id, diag.media_id,
+                diag.edition.empty() ? "unknown" : diag.edition.c_str());
+  std::string fallback = LanguageFallbackName(diag.choice.fallback);
+  if (!diag.choice.detail.empty()) {
+    fallback += " (" + diag.choice.detail + ")";
+  }
+  std::string available;
+  for (size_t i = 0; i < diag.available.size(); ++i) {
+    if (i != 0) {
+      available += ",";
+    }
+    available += diag.available[i];
+  }
+  if (available.empty()) {
+    available = "none";
+  }
+  return {
+      "Localization: requested=" + requested + " effective=" + effective.key,
+      std::string(ids),
+      "Localization: text=" + std::string(effective.key) + " voice=" + effective.voice_key + " local_dir=Local\\" +
+          effective.local_folder + " user_language=" + std::to_string(diag.user_language) +
+          " user_country=" + std::to_string(diag.user_country) + " fallback=" + fallback,
+      "Localization: available=" + available,
+  };
 }
 
 }  // namespace crackdown
