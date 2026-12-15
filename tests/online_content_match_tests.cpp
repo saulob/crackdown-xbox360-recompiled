@@ -173,11 +173,17 @@ constexpr Language kLanguages[] = {
 };
 constexpr const char* kCodes[] = {"version_mismatch",      "content_missing", "content_mismatch",
                                   "getting_busy_mismatch", "content_unknown", "content_unverified"};
+// Shown when the host/join popup opens without online play; the LAN option stays usable.
+constexpr const char* kAvailabilityCodes[] = {"online_off", "online_unavailable"};
+constexpr const char* kSessionCodes[] = {"network_game_ended"};
 
 void TestNoticeCatalog() {
   CHECK(std::size(kLanguages) == 13);
   const NoticeFont wide{.latin_extended = true, .cjk = true};
-  for (const char* code : kCodes) {
+  std::vector<const char*> codes(std::begin(kCodes), std::end(kCodes));
+  codes.insert(codes.end(), std::begin(kAvailabilityCodes), std::end(kAvailabilityCodes));
+  codes.insert(codes.end(), std::begin(kSessionCodes), std::end(kSessionCodes));
+  for (const char* code : codes) {
     const std::string english = RefusalNotice(code, "en-US", {});
     CHECK(!english.empty() && NoticeFontCovers(english, {}));
     for (const Language& language : kLanguages) {

@@ -66,6 +66,28 @@ std::vector<std::string> RestartArguments() {
   return arguments;
 }
 
+std::filesystem::path CheckCacheDirectory() {
+#if defined(_WIN32)
+  wchar_t* value = nullptr;
+  size_t size = 0;
+  if (_wdupenv_s(&value, &size, L"LOCALAPPDATA") == 0 && value) {
+    const std::filesystem::path local(value);
+    std::free(value);
+    if (!local.empty()) {
+      return local / "Crackdown" / "updater";
+    }
+  }
+#else
+  if (const char* cache = std::getenv("XDG_CACHE_HOME"); cache && *cache) {
+    return std::filesystem::path(cache) / "crackdown" / "updater";
+  }
+  if (const char* home = std::getenv("HOME"); home && *home) {
+    return std::filesystem::path(home) / ".cache" / "crackdown" / "updater";
+  }
+#endif
+  return {};
+}
+
 }  // namespace
 
 trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_dir) {
@@ -78,6 +100,7 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
   config.download_url_prefix = kDownloadUrlPrefix;
   config.user_agent = std::string("Crackdown-Updater/") + CRACKDOWN_PORT_VERSION;
   config.install_dir = install_dir;
+  config.check_cache_dir = CheckCacheDirectory();
   config.restart_arguments = RestartArguments();
 
 #if defined(_WIN32)

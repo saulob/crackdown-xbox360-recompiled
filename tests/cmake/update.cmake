@@ -17,6 +17,11 @@ if(WIN32)
     target_link_libraries(update_tests PRIVATE shell32)
 endif()
 
+crackdown_add_test(update_check_tests SOURCES update_check_tests.cpp ../src/updater/update_check.cpp
+    ../src/updater/github_release.cpp ../src/updater/json.cpp ../src/updater/sha256.cpp ../src/updater/version.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(update_check_tests PRIVATE Threads::Threads)
+
 if(WIN32)
     add_executable(trg-updater WIN32
         ../src/updater/helper_main.cpp

@@ -9,8 +9,9 @@
 #include "localization/pt_br_resources.h"
 
 // The game's own menus call its online play Xbox Live. Online play here is not Xbox Live, so the text that names it
-// is replaced, in the player's own language, with the word Online. Only the records listed in online_names_table.inc
-// change; every other record and every byte outside the replaced strings stays as shipped.
+// is replaced, in the player's own language, with the word Online; System Link is named Local Network (LAN) the same
+// way. Only the records listed in online_names_table.inc change; every other record and every byte outside the replaced
+// strings stays as shipped.
 namespace crackdown::localization {
 
 // Whether the language has Online wording of its own. Brazilian Portuguese does not: its catalogs carry the same change.

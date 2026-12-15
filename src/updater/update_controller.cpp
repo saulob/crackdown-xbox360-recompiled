@@ -18,15 +18,6 @@
 
 namespace trg::update {
 
-struct UpdateController::CheckOutcome {
-  std::optional<Release> release;
-  std::optional<ReleaseAsset> asset;
-  std::optional<ReleaseAsset> checksum_asset;
-  bool ignored = false;
-  bool up_to_date = false;
-  bool available = false;
-};
-
 namespace {
 
 constexpr long long kMaxDownloadBytes = 1ll << 30;
@@ -65,14 +56,47 @@ bool ReadTextFile(const std::filesystem::path& path, std::string& text, std::str
   return true;
 }
 
-bool IsAllowedDownload(const UpdateConfig& config, std::string_view url) {
-  return UrlAllowed(url, config.allowed_hosts, config.download_url_prefix);
-}
-
 void Log(const UpdateConfig& config, std::string_view text) {
   if (config.log) {
     config.log(text);
   }
+}
+
+UpdateCheckResult RunCheck(const UpdateConfig& config, const SemanticVersion& current, trg::Task& task) {
+  UpdateCheckRequest request;
+  request.releases_url = config.releases_url;
+  request.current = current;
+  request.asset_name = config.asset_name;
+  request.checksum_asset_name = config.checksum_asset_name;
+  request.allowed_hosts = config.allowed_hosts;
+  request.download_url_prefix = config.download_url_prefix;
+  request.cancelled = [&task] { return task.cancelled(); };
+  if (!config.release_json_override) {
+    request.cache_dir = config.check_cache_dir;
+  }
+
+  return CheckForUpdate(request, [&config, &task](const std::string& etag) {
+    ReleaseResponse response;
+    if (config.release_json_override) {
+      response.status = ReadTextFile(*config.release_json_override, response.body, response.error) ? 200 : 0;
+      return response;
+    }
+    if (!UrlHostAllowed(config.releases_url, config.allowed_hosts)) {
+      response.error = "The update address is not secure.";
+      return response;
+    }
+    trg::HttpOptions options = HttpOptionsFor(config, kCheckTimeoutMs, kMaxReleaseJsonBytes);
+    if (!etag.empty()) {
+      options.headers.push_back({"If-None-Match", etag});
+    }
+    trg::HttpReport report;
+    options.report = &report;
+    response.error = trg::HttpGet(config.releases_url, response.body, &task, options);
+    response.status = report.status;
+    response.headers = report.response_headers;
+    response.timed_out = report.timed_out;
+    return response;
+  });
 }
 
 void CleanupStaleWorkspaces() {
@@ -163,73 +187,16 @@ void UpdateController::StartCheck(bool manual) {
   snapshot_.progress = -1.0f;
   snapshot_.retry_available = false;
   snapshot_.retry_check = false;
+  snapshot_.retry_at = 0;
   retry_kind_ = RetryKind::kCheck;
-  check_outcome_ = std::make_shared<CheckOutcome>();
+  check_outcome_ = std::make_shared<UpdateCheckResult>();
   task_kind_ = TaskKind::kCheck;
 
   const UpdateConfig config = config_;
   const SemanticVersion current = *current_version_;
-  const std::shared_ptr<CheckOutcome> outcome = check_outcome_;
+  const std::shared_ptr<UpdateCheckResult> outcome = check_outcome_;
   const bool started = task_.Start("Checking for updates...", [config, current, outcome](trg::Task& task) {
-    std::string json;
-    std::string error;
-    if (config.release_json_override) {
-      if (!ReadTextFile(*config.release_json_override, json, error)) {
-        return error;
-      }
-    } else {
-      if (!UrlHostAllowed(config.releases_url, config.allowed_hosts)) {
-        return std::string("The update address is not secure.");
-      }
-      error = trg::HttpGet(config.releases_url, json, &task, HttpOptionsFor(config, kCheckTimeoutMs, kMaxReleaseJsonBytes));
-      if (!error.empty()) {
-        return error;
-      }
-    }
-
-    const std::optional<Release> release = ParseRelease(json, &error);
-    if (!release) {
-      return error.empty() ? std::string("The update response could not be read.") : error;
-    }
-    outcome->release = *release;
-    if (!IsInstallableRelease(*release)) {
-      outcome->ignored = true;
-      return std::string();
-    }
-    if (SemanticVersion::Compare(release->version, current) <= 0) {
-      outcome->up_to_date = true;
-      return std::string();
-    }
-    if (!config.asset_name) {
-      return std::string("The updater has no package name for this build.");
-    }
-    const std::string name = config.asset_name(release->version);
-    if (name.empty()) {
-      return std::string("The updater has no package name for this build.");
-    }
-    const ReleaseAsset* asset = FindAsset(*release, name);
-    if (!asset) {
-      return "The latest release does not include " + name + ".";
-    }
-    if (!IsAllowedDownload(config, asset->download_url)) {
-      return std::string("The update package address is not secure.");
-    }
-    if (asset->size == 0 || asset->size > std::uint64_t(kMaxDownloadBytes)) {
-      return std::string("The update package has an invalid size.");
-    }
-    outcome->asset = *asset;
-    if (config.checksum_asset_name) {
-      const std::string checksum_name = config.checksum_asset_name(release->version);
-      if (!checksum_name.empty()) {
-        if (const ReleaseAsset* found = FindAsset(*release, checksum_name); found) {
-          if (!IsAllowedDownload(config, found->download_url)) {
-            return std::string("The checksum address is not secure.");
-          }
-          outcome->checksum_asset = *found;
-        }
-      }
-    }
-    outcome->available = true;
+    *outcome = RunCheck(config, current, task);
     return std::string();
   });
   if (!started) {
@@ -240,18 +207,20 @@ void UpdateController::StartCheck(bool manual) {
 
 void UpdateController::FinishCheck(trg::Task::State state, const std::string& error) {
   snapshot_.manual_check = false;
-  const std::shared_ptr<CheckOutcome> outcome = std::move(check_outcome_);
-  if (state == trg::Task::State::kFailed || state == trg::Task::State::kCancelled || !outcome) {
+  const std::shared_ptr<UpdateCheckResult> outcome = std::move(check_outcome_);
+  if (state != trg::Task::State::kDone || !outcome) {
     Fail(error.empty() ? "The update check failed." : error, RetryKind::kCheck, true);
     return;
   }
-  if (!outcome->release) {
-    Fail("The update check failed.", RetryKind::kCheck, true);
+  Log(config_, "release check: " + outcome->diagnostic);
+  if (!outcome->error.empty()) {
+    Fail(outcome->error, RetryKind::kCheck, true);
+    snapshot_.retry_at = outcome->retry_at;
     return;
   }
 
   release_ = std::move(outcome->release);
-  if (outcome->ignored || outcome->up_to_date || !outcome->available) {
+  if (!outcome->available) {
     asset_.reset();
     checksum_asset_.reset();
     snapshot_.state = UpdateState::kNoUpdate;
@@ -426,6 +395,9 @@ bool UpdateController::Retry() {
   }
   switch (retry_kind_) {
     case RetryKind::kCheck:
+      if (UnixSeconds() < snapshot_.retry_at) {
+        return false;
+      }
       StartCheck(true);
       return false;
     case RetryKind::kDownload:
@@ -536,6 +508,7 @@ void UpdateController::Fail(std::string error, RetryKind retry, bool check_failu
   snapshot_.progress = -1.0f;
   snapshot_.retry_available = true;
   snapshot_.retry_check = check_failure;
+  snapshot_.retry_at = 0;
   retry_kind_ = retry;
   Log(config_, "Update error: " + snapshot_.error);
 }

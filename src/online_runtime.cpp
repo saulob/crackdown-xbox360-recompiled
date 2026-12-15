@@ -156,6 +156,12 @@ void ConfigureOnline(const std::filesystem::path& user_dir, const std::string& g
   g_configured = true;
 }
 
+LocalPlay CurrentLocalPlay() {
+  const int frame_rate = coop::RateForSetting(Settings().frame_rate.Get());
+  std::lock_guard<std::mutex> lock(g_mutex);
+  return {g_guest, g_content, frame_rate};
+}
+
 void RefreshOnlineContent(const std::string& guest, uint32_t content) {
   online::OnlineService* service = nullptr;
   {

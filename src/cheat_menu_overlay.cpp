@@ -8,20 +8,18 @@
 
 #include <rex/logging/log_category.h>
 
-#include "agency_accent.h"
 #include "cheat_hooks.h"
 #include "cheat_menu_input.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
 #include "frame_counter.h"
 #include "launcher_l10n.h"
+#include "overlay_theme.h"
 #include "settings.h"
 #include "window_host.h"
 
 namespace crackdown {
 namespace {
-
-ImVec4 Accent() { return ImVec4(kAccentRed, kAccentGreen, kAccentBlue, 1.0f); }
 
 float TextWidth(float em, const char* text) { return ImGui::GetFont()->CalcTextSizeA(em, FLT_MAX, 0.0f, text).x; }
 
@@ -162,7 +160,7 @@ void CheatMenuOverlay::DrawEntry(const cheats::MenuEntry& entry, int row, float 
 }
 
 void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
-  const ImVec4 accent = Accent();
+  const ImVec4 accent = kAgencyAccent;
   const ImVec4 dim(0.64f, 0.66f, 0.76f, 1.0f);
   const ImVec4 focus(accent.x, accent.y, accent.z, 0.42f);
   const float base_size = ImGui::GetStyle().FontSizeBase;
@@ -190,7 +188,7 @@ void CheatMenuOverlay::DrawPanel(ImGuiIO& io) {
     focused_ = true;
     ImGui::SetNextWindowFocus();
   }
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.05f, 0.11f, 0.92f));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, kOverlayPanel);
   ImGui::PushStyleColor(ImGuiCol_Border, accent);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * cheats::kMenuWindowPadXEm, em * cheats::kMenuPadYEm));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);

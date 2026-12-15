@@ -4,14 +4,12 @@
 #include <string_view>
 
 #include "localization/text_formats.h"
-#include "localization/xur_menu.h"
 #include "localization/xur_text.h"
 #include "sha256.h"
 
 namespace crackdown::localization {
 namespace {
 
-constexpr std::u16string_view kMultiplayerPopup = u"join-inviteSettingsPopUp.xur";
 
 bool HasLetter(std::string_view text) {
   for (const char c : text) {
@@ -294,11 +292,6 @@ std::optional<BuiltResource> BuildNeutralScene(std::span<const uint8_t> neutral,
     if (!EndsWith(name, u".xur")) {
       continue;
     }
-    if (name == kMultiplayerPopup) {
-      if (auto trimmed = RemoveSystemLinkEntry(bytes)) {
-        bytes = std::move(*trimmed);
-      }
-    }
     const std::string prefix = Utf16ToUtf8(name.substr(0, name.size() - 4)) + ".xus|";
     std::vector<XurElement> elements;
     std::vector<XurTextEdit> edits;
@@ -330,25 +323,6 @@ std::optional<BuiltResource> BuildNeutralScene(std::span<const uint8_t> neutral,
     bytes = fitted ? std::move(*fitted) : std::move(*rewritten);
   }
   built.bytes = WriteArchive(*archive);
-  return built;
-}
-
-std::optional<BuiltResource> BuildTrimmedNeutralScene(std::span<const uint8_t> neutral) {
-  std::optional<Archive> archive = ReadArchive(neutral);
-  if (!archive) {
-    return std::nullopt;
-  }
-  BuiltResource built;
-  for (auto& [name, bytes] : archive->files) {
-    if (name != kMultiplayerPopup) {
-      continue;
-    }
-    if (auto trimmed = RemoveSystemLinkEntry(bytes)) {
-      bytes = std::move(*trimmed);
-      ++built.stats.replaced;
-    }
-  }
-  built.bytes = built.stats.replaced ? WriteArchive(*archive) : std::vector<uint8_t>(neutral.begin(), neutral.end());
   return built;
 }
 

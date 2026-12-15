@@ -30,7 +30,6 @@ crackdown_add_test(localization_tests
         ../src/localization/text_formats.cpp
         ../src/localization/xur_text.cpp
         ../src/localization/xur_layout.cpp
-        ../src/localization/xur_menu.cpp
         "${CRACKDOWN_TEST_PTBR_CATALOG_CPP}"
 )
 target_compile_definitions(localization_tests PRIVATE CRACKDOWN_REPO_ROOT="${CRACKDOWN_REPO_ROOT}")

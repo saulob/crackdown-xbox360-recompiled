@@ -21,6 +21,16 @@ hook sock_bind sub_829296A0
 hook sock_connect sub_829296B8
 hook sock_last_error sub_829297A8
 hook invite_send sub_82929AE0
+run lan_search_poll sub_824617A8
+hook sock_listen sub_829296D0
+hook sock_select sub_829296F8
+hook sock_recvfrom sub_82929730
+host fd_sets sub_82461F78
+host fd_isset sub_829297C8
+host lan_join sub_82461E60
+host lan_search_reply sub_82462BD0
+host copy_bytes sub_82ABDF90
+host xam_recvfrom __imp__NetDll_recvfrom
 host session_settings sub_82459848
 host slot_count sub_82425078
 host profile_manager sub_823C65A0
@@ -42,3 +52,5 @@ host xam_connect __imp__NetDll_connect
 host xam_last_error __imp__NetDll_WSAGetLastError
 host xam_register_key __imp__NetDll_XNetRegisterKey
 value connect_error_global 0x82C62484
+value lan_manager_global 0x82DE3E98
+value lan_result_global 0x8308DE8C

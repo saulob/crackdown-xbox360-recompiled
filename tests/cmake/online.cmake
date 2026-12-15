@@ -1,5 +1,6 @@
 set(CRACKDOWN_ONLINE_TEST_SOURCES
     ../src/netplay/guest_sockets.cpp
+    ../src/netplay/lan_session.cpp
     ../src/netplay/lobby_mux.cpp
     ../src/netplay/online_game_socket.cpp
     ../src/netplay/reliable_stream.cpp
@@ -70,6 +71,9 @@ crackdown_add_test(netplay_online_game_socket_tests SOURCES netplay_online_game_
 if(WIN32)
     target_link_libraries(netplay_online_game_socket_tests PRIVATE ws2_32)
 endif()
+
+crackdown_add_test(netplay_lan_session_tests SOURCES netplay_lan_session_tests.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
+target_link_libraries(netplay_lan_session_tests PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
 
 crackdown_add_test(netplay_guest_sockets_tests SOURCES netplay_guest_sockets_tests.cpp
     ../src/netplay/guest_sockets.cpp ../src/netplay/lobby_mux.cpp ../src/netplay/reliable_stream.cpp

@@ -33,7 +33,6 @@
 #include "trg/layout.h"
 #include "trg/platform.h"
 
-#include "agency_accent.h"
 #include "aspect_ratio.h"
 #include "binding_editor.h"
 #include "build_diagnostics.h"
@@ -83,6 +82,7 @@
 #include "online_content.h"
 #include "online_page.h"
 #include "online_runtime.h"
+#include "overlay_theme.h"
 #include "platform.h"
 #include "window_size.h"
 #include "presentation_setting.h"
@@ -108,25 +108,12 @@ constexpr double kPlayFeedbackSeconds = 0.4;
 
 constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
 
-// The Agency's HUD blue, over the Midnight background.
-const ImVec4 kAccent = ImVec4(kAccentRed, kAccentGreen, kAccentBlue, 1.0f);
-const ImVec4 kAction = ImVec4(0.11f, 0.45f, 0.84f, 1.0f);
-const ImVec4 kActionLink = ImVec4(0.36f, 0.72f, 1.0f, 1.0f);
-const ImVec4 kDeepBlue = ImVec4(0.07f, 0.18f, 0.35f, 1.0f);
-
 constexpr const char* kAuthorUrl = "https://github.com/saulob";
 constexpr const char* kRepositoryUrl = "https://github.com/saulob/crackdown-xbox360-recompiled";
 constexpr const char* kSponsorUrl = "https://github.com/sponsors/saulob";
 constexpr const char* kBugReportUrlSetting = "crackdown_bug_report_url";
 
 const char* TranslateLauncherText(const char* english) { return Tr(english); }
-
-trg::Theme LauncherTheme() {
-  trg::Theme theme = trg::Theme::Midnight().WithAccent(kAccent).WithAction(kAction, kAccent, kActionLink);
-  theme.good = kDeepBlue;
-  theme.good_dot = kAccent;
-  return theme;
-}
 
 // `art` is the dialog's header texture slot; it stays empty until the first Draw creates the texture.
 trg::HeaderPainter LauncherHeader(const std::unique_ptr<UiTexture>* art, float art_aspect) {
@@ -683,7 +670,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const ImVec2 text_size = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
     const ImVec2 pos(vp->Pos.x + (vp->Size.x - text_size.x) * 0.5f, vp->Pos.y + (vp->Size.y - text_size.y) * 0.5f);
-    ImGui::GetForegroundDrawList()->AddText(font, size, pos, ImGui::GetColorU32(kAccent), text);
+    ImGui::GetForegroundDrawList()->AddText(font, size, pos, ImGui::GetColorU32(kAgencyAccent), text);
   }
 
   // Textures need the ImGui context, so they are created in the first Draw rather than the constructor.
@@ -958,7 +945,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     c.settings = &settings_;
     // PLAY saves in RequestPlay, so a failed save keeps the launcher open.
     c.save_on_play = false;
-    c.theme = LauncherTheme();
+    c.theme = CrackdownTheme();
     c.note = "Play applies the changes. Save keeps them without starting.";
     c.hints = "Enter  Play     Alt+F4  Quit     Ctrl+S  Save";
     c.fonts = g_fonts;

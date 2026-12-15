@@ -49,8 +49,9 @@ fn,dlc digest check,,826FC858,,,,1264,Title Update 6 only (DLCValidate: Digest2.
 fn,music slider shown,826756B8,826F18D8,,,136,136,audio screen musicSlider: range 0-100; value from the options music volume; ratio 1.00
 fn,voice slider shown,82675740,826F1960,,,136,136,audio screen voiceOverSlider: range 0-100; value from the options voice volume; ratio 1.00
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
-fn,control handler attach,82696898,8271C328,,,364,376,the host/join menu constructor attaches each button's click handler through it; callers map; the System Link click handler it attaches is 82663C68 / 826DDDC8 (opens screen 34, identical code); ratio 0.96
-call,element show,826FA9E0,82723108,,,68,68,the menus' show/hide of an XUI element; identical code; ratio 1.00
+fn,network start,824613C8,824B38E8,,,484,484,the title's network start for every networked session; r6 says LIVE or System Link; identical code; ratio 1.00
+fn,network stop,82460D60,824B3280,,,312,312,closes the session's sockets and unregisters its key; identical code; ratio 1.00
+fn,control handler attach,82696898,8271C328,,,364,376,the host/join menu constructor attaches each button's click handler through it; callers map; the Local Network click handler it attaches is 82663C68 / 826DDDC8 (opens screen 34, identical code); ratio 0.96
 fn,gameplay input,824F7B58,825591D0,,,1696,3096,local player gameplay input; reads the driving actions behind vehicle flags 0x18; the TU6 body calls targeting input; ratio 0.56
 fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
 fn,target lock,82578660,825E2FF8,,,560,560,posts the TargetLocked and TargetUnLocked messages; lock flags moved by 12; ratio 1.00
@@ -134,6 +135,7 @@ data,player_controller,82DE3F3C,82E7B3DC,,,,,245 aligned references
 data,coop_session,82DE3EA8,82E7B344,,,,,136 aligned references
 data,sync_checksum_manager,82BAEB78,82C3F4D8,,,,,r3 of the checksum recompute in the type 8 sync check (Base 8246A938/8246A9A4 to sub_8231B8E8; TU6 824BCFE0/824BD04C to sub_8234F5B8)
 data,network_manager,82DE27E4,82E79C44,,,,,the players' bodies the co-op checksum sums (Base sub_8231B190 / TU6 sub_8234EE60 when the tick passes 10)
+data,water_manager,82DE4338,82E7B7F0,,,,,the main-loop tail copies its +280 wave time to +284 and flips +360 (Base sub_82324330 / TU6 sub_823583F0)
 layout,player_sync_body,476,484,,,,,player +1048/+1052 body read by the same checksum; its +32 interface slot 12 gives the position
 data,entity_manager,82DE3F2C,82E7B3CC,,,,,15 users map one to one
 data,font_object,82D94CBC,82E27B78,,,,,10 users map one to one; offsets 68/72/76 unchanged
@@ -283,3 +285,11 @@ fn,startup initial screen,8266C7D8,826E7608,,,832,800,initial screen state machi
 fn,startup save steps,826739B8,826EFBD8,,,588,588,new save write and close steps; state at +8; ratio 1.00
 fn,online mute list query,829297D0,829B28A0,,,80,80,XUserMuteListQuery: XMsgInProcessCall 0x5800E; identical code; ratio 1.00
 fn,online network error raised,823C49A0,82406A78,,,152,168,sets the network manager error byte; TU6 adds error states; ratio 0.80
+fn,online host aborts network game,823C5420,82407708,,,176,176,the only caller of the message 173 sender; sets manager +757; ratio 1.00
+fn,online host abort received,82475BE0,824C8368,,,88,88,message 173 case of the network message switch; raises error 0 or 1; ratio 1.00
+fn,online network screen leave,826160E8,82689818,,,552,552,slot 7 of the frontend network screens; calls the host abort while manager +757 is 0; ratio 0.93
+fn,ocean height,825D44D0,82640AB8,,,688,792,reads the water global; region -1 samples two 128x128 wave textures below +264; ratio 0.93
+data,network_session,82DE3EA0,82E7B33C,,,,,+13 is the failed flag both builds set in the network error raise
+call,network error dialog,823C6640,82363C58,,,156,184,lazy getter of the network error box; ratio 0.80
+call,network error accept,8266EA18,826EA520,,,84,84,OK handler of the box; ratio 1.00
+call,network leave to menu,8266EA70,826EA578,,,112,112,leave path of the OK handler; ratio 1.00

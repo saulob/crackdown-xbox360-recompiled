@@ -90,6 +90,8 @@ std::map<std::string, Accessor> Accessors() {
   a["sync_checksum_manager"] = [](const GuestLayout& l) { return l.sync_checksum_manager; };
   a["network_manager"] = [](const GuestLayout& l) { return l.network_manager; };
   a["player_sync_body"] = [](const GuestLayout& l) { return l.player_sync_body; };
+  a["network_session"] = [](const GuestLayout& l) { return l.network_session; };
+  a["water_manager"] = [](const GuestLayout& l) { return l.water_manager; };
   a["entity_manager"] = [](const GuestLayout& l) { return l.entity_manager; };
   a["font_object"] = [](const GuestLayout& l) { return l.font_object; };
   a["camera_tuning"] = [](const GuestLayout& l) { return l.camera_tuning; };
@@ -479,8 +481,8 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
   }
   const std::vector<crackdown::ppc::LocatorDescriptor> base_sites = crackdown::ppc::BaseLocatorInventory();
   const std::vector<crackdown::ppc::LocatorDescriptor> tu6_sites = crackdown::ppc::Tu6LocatorInventory();
-  CHECK(base_sites.size() == 28);
-  CHECK(tu6_sites.size() == 28);
+  CHECK(base_sites.size() == 30);
+  CHECK(tu6_sites.size() == 30);
   for (const crackdown::ppc::LocatorDescriptor& site : base_sites) {
     CHECK(!site.pattern.empty());
     const std::string address = Hex8(site.guest_address);
@@ -493,7 +495,7 @@ void TestLocatorTablesUseRecordedAddressesOnly() {
     CHECK(tu6.count(address) == 1);
     CHECK(base.count(address) == 0);
   }
-  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 56);
+  CHECK(crackdown::ppc::ProductionLocatorInventory().size() == 60);
 }
 
 }  // namespace

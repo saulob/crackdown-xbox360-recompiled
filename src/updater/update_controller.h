@@ -12,6 +12,7 @@
 #include <trg/platform.h>
 
 #include "updater/github_release.h"
+#include "updater/update_check.h"
 #include "updater/url_policy.h"
 #include "updater/version.h"
 
@@ -49,6 +50,7 @@ struct UpdateConfig {
   std::string install_unsupported_reason;
   std::optional<std::filesystem::path> release_json_override;
   std::optional<std::string> sha256_override;
+  std::filesystem::path check_cache_dir;
   std::function<void(std::string_view)> log;
 };
 
@@ -65,6 +67,8 @@ struct UpdateSnapshot {
   bool retry_available = false;
   bool retry_check = false;
   bool manual_check = false;
+  // Unix seconds until which RETRY is refused.
+  long long retry_at = 0;
 };
 
 class UpdateController {
@@ -90,7 +94,6 @@ class UpdateController {
   enum class TaskKind { kNone, kCheck, kDownload };
   enum class RetryKind { kCheck, kDownload, kInstall };
 
-  struct CheckOutcome;
   struct WorkspaceCleanup {
     std::filesystem::path path;
     bool enabled = false;
@@ -110,7 +113,7 @@ class UpdateController {
   trg::Task task_;
   TaskKind task_kind_ = TaskKind::kNone;
   RetryKind retry_kind_ = RetryKind::kCheck;
-  std::shared_ptr<CheckOutcome> check_outcome_;
+  std::shared_ptr<UpdateCheckResult> check_outcome_;
   std::optional<Release> release_;
   std::optional<ReleaseAsset> asset_;
   std::optional<ReleaseAsset> checksum_asset_;

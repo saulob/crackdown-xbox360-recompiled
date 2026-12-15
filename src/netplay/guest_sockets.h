@@ -24,12 +24,16 @@ class PeerLink {
  public:
   virtual ~PeerLink() = default;
   virtual bool Send(int slot, const LobbyDatagram& datagram) = 0;
+  // A datagram to the broadcast address; false when the link has no network to broadcast on.
+  virtual bool Broadcast(const LobbyDatagram&) { return false; }
   virtual bool Take(int& slot, LobbyDatagram& out) = 0;
 };
 
 // The first payload byte says what a lobby datagram carries.
 inline constexpr uint8_t kChannelDatagram = 0;
 inline constexpr uint8_t kChannelStream = 1;
+
+inline constexpr uint32_t kBroadcastAddress = 0xFFFFFFFF;
 
 // Winsock values the sockets answer with.
 inline constexpr uint32_t kWsaWouldBlock = 10035;
@@ -112,6 +116,9 @@ class GuestSockets {
   Readiness Ready(uint32_t handle) const;
   bool PeerName(uint32_t handle, uint32_t& address, uint16_t& port) const;
   uint16_t LocalPort(uint32_t handle) const;
+  bool Listening(uint16_t port) const;
+  // Whether any stream to the participant in `slot` is still alive.
+  bool HasStream(int slot) const;
 
   // The event's state the registration asks for right now.
   EventLevel EventSelect(uint32_t handle, uint32_t event, uint32_t mask);

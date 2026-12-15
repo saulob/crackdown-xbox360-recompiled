@@ -94,7 +94,8 @@ those notices and fails on any other warning.
 
 On Linux, `tools/run-sdk-internal-test.sh <name> [Release|RelWithDebInfo]` does the same against the workspace
 `tools/build-patched-rexruntime.sh` built (`CRACKDOWN_SDK_SOURCE` selects another). `tools/test.sh` runs the pure-logic
-tests only. Run it as an ordinary user: the tests that simulate failures do not work as root. Its standalone
+tests, then, when the linux-amd64 SDK and the codegen output are present, the headless runtime tests of the guests'
+session code (`CRACKDOWN_TEST_RUNTIME=0` skips them). Run it as an ordinary user: the tests that simulate failures do not work as root. Its standalone
 `online_integration_tests` and `online_websocket_tls_tests` entries report skipped because they need a server; the
 `online_integration_loopback` and `online_websocket_tls_front` entries run the same binaries against one.
 

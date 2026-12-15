@@ -1,0 +1,14 @@
+# Base guest: kind role symbol
+run host_abort sub_823C5420
+run abort_send sub_82475CC0
+run abort_received sub_82475BE0
+host guest_sleep sub_82743788
+host lan_signal sub_823795B8
+host broadcast sub_824681E0
+host send_to_host sub_82467BF0
+host network_error sub_823C49A0
+value kTitleUpdate6 0
+value kNetworkGlobal 0x82DE27E4
+value kNetworkRunning 0x82D98EE4
+value kSessionGlobal 0x82DE3EA0
+value kLanManagerGlobal 0x82DE3E98

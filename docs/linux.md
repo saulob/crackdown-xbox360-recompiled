@@ -99,6 +99,9 @@ A build run outside an AppImage keeps `game`, `logs` and `user_data` next to the
 ## Known limits
 
 - Little testing on real hardware: rendering, audio, controllers and performance are largely unconfirmed on Linux.
+- [Local Network (LAN)](online.md#local-network-lan) co-op needs UDP ports 31001 to 31005 open to the local network
+  in the firewall (with ufw: `sudo ufw allow from 192.168.0.0/16 to any port 31001:31005 proto udp`, with your
+  network's own range). It needs no internet connection and has not been played on Linux or Steam Deck.
 - Holding **Shift** to bring the launcher back works only if the window gets keyboard focus while Shift is still held,
   because SDL cannot read the keyboard before the window has focus. Keep Shift held until the launcher appears.
 - The VSync setting maps to Vulkan's present mode: **Off** allows immediate presentation (tearing), **On** uses mailbox or
@@ -168,4 +171,4 @@ pins or the patch change.
 For a plain build without packaging, with the SDK extracted into `tools/rexglue/linux-amd64`, `tools/build.sh`
 (`release`, `relwithdebinfo` or `debug`) builds the patched ReXGlue libraries when they are missing or out of date and then
 the `linux-amd64-<config>` preset into `out/build/<preset>`. `tools/test.sh` builds and runs the tests that need no game
-files.
+files, and the headless session runtime tests when the SDK and the codegen output are present.

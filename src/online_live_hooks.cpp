@@ -33,6 +33,7 @@
 #include "online/invite_refusal.h"
 #include "online_refusal_text.h"
 #include "online_runtime.h"
+#include "system_link.h"
 #include "player_match.h"
 #include "player_match_net.h"
 #include "search_ticket.h"
@@ -357,6 +358,12 @@ void hooks::LiveCheckPrivilege(PPCContext& ctx, uint8_t* base, GuestFunction ori
 // (user, XUID*)
 void hooks::LiveGetXuid(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t out = ctx.r4.u32;
+  // The runtime gives every PC the same XUID, so two copies on System Link need their own.
+  if (const uint64_t local = ctx.r3.u32 == kOnlineUser && out ? SystemLinkXuid() : 0) {
+    StoreBE64(Host(base, out), 0, local);
+    ctx.r3.u64 = 0;
+    return;
+  }
   const LiveProfile live = ctx.r3.u32 == kOnlineUser && out ? CurrentLive() : LiveProfile{};
   if (!live.available) {
     original(ctx, base);

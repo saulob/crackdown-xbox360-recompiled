@@ -205,7 +205,8 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             target_sources(${_target} PRIVATE ../src/online_live_hooks.cpp ../src/online_net_hooks.cpp
                 ../src/coop_sync_trace.cpp ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
                 ../src/player_match_net.cpp ../src/online_log.cpp ../src/setting_access.cpp
-                ../src/online_refusal_text.cpp ../src/launcher_l10n.cpp ${CRACKDOWN_ONLINE_TEST_SOURCES})
+                ../src/online_refusal_text.cpp ../src/launcher_l10n.cpp ../src/system_link.cpp
+                ${CRACKDOWN_ONLINE_TEST_SOURCES})
             target_link_libraries(${_target} PRIVATE ${CRACKDOWN_ONLINE_TEST_LIBS})
             crackdown_use_guest(${_target} session_${_guest} "${_generated}")
         endif()
@@ -222,6 +223,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_headless_runtime_test(crackdown_shutdown_order_headless_tests shutdown_order_tests.cpp)
     target_compile_definitions(crackdown_shutdown_order_headless_tests PRIVATE CRACKDOWN_SHUTDOWN_HEADLESS)
     target_link_libraries(crackdown_shutdown_order_headless_tests PRIVATE SDL3::SDL3-shared)
+
+    crackdown_add_headless_runtime_test(crackdown_overlay_theme_tests overlay_theme_tests.cpp)
+    target_link_libraries(crackdown_overlay_theme_tests PRIVATE trg::launcher crackdown_rexui)
 
     crackdown_add_headless_runtime_test(crackdown_binding_editor_layout_tests binding_editor_layout_tests.cpp)
     target_sources(crackdown_binding_editor_layout_tests PRIVATE ../src/binding_editor.cpp ../src/launcher_l10n.cpp ../src/setting_access.cpp)
@@ -281,7 +285,6 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         ../src/localization/text_formats.cpp
         ../src/localization/xur_text.cpp
         ../src/localization/xur_layout.cpp
-        ../src/localization/xur_menu.cpp
         ../src/game_files.cpp
         ../src/install_ownership.cpp
         ../src/content_fs.cpp

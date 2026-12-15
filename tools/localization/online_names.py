@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The Online wording that replaces "Xbox Live" in the game's own menus, for the languages whose own text folders the game ships.
+"""The Online wording that replaces "Xbox Live" in the game's own menus, and the Local Network (LAN) wording that replaces
+System Link, for the languages whose own text folders the game ships.
 
 Brazilian Portuguese is not here: its wording is in localization/pt-BR (scenes.tsv, game_strings.tsv, dlc_scenes.tsv).
 `keys` names the record each text replaces: an IDS_ string of GameStrings.str, or `<scene>.xus|<element path>.Text` of a
-scene string table. System Link has no text here because its menu entry is removed.
+scene string table.
 
     online_names.py generate     writes src/localization/online_names_table.inc from the texts below
     online_names.py check        exits 1 when that file is not what generate would write, or a text uses a glyph the
@@ -28,6 +29,10 @@ KEYS = {
  'S4': 'liveSettingPopUp.xus|firstTimeLiveSettingsPopUp.pageTitle.Text',
  'S6': 'menuHud_3.xus|Menu.Menu.Tab1.liveSetup.Text',
  'S7': 'sessionOptions2.xus|sessionOptions.pageTitle.Text',
+ 'N1': 'IDS_SYSTEM_LINK', 'N2': 'IDS_XUIFE_SCREEN_MATCHMAKING_GAME_OPTIONS_SYSTEM_LINK', 'N3': 'IDS_HELP_JOIN_INVITE_SYSLINK',
+ 'N4': 'join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text',
+ 'N5': 'SystemLinkHostJoin.xus|systemLinkHostJoin.pageTitle.Text',
+ 'N6': 'Matchmaking\\Arena Game Options.xus|Matchmaking - Arena Game Options.Connection.ItemsText',
 }
 def lang(a, b, c, e, f, g, h, i, s1, s2, s3, s4, s6, d=None):
     return {'A': a, 'D': d if d is not None else a, 'B': b, 'C': c, 'E': e, 'F': f, 'G': g, 'H': h, 'J': h, 'I': i,
@@ -103,6 +108,38 @@ L['zh-TW'] = lang('線上連線失敗\n無法使用線上功能', '已連線', '
   '主持線上遊戲', '線上預設設定', '線上設定')
 
 
+# Local Network (LAN): the label, its upper-case option, the help line, the host/join button, its screen's title, and the
+# connection list of Arena Game Options, whose second item stays the game's. Upper case is not used where the language's
+# own tables lack the capital letters.
+def lan(language, label, option, help_text, button, title, live_item):
+    L[language].update({'N1': label, 'N2': option, 'N3': help_text, 'N4': button, 'N5': title,
+                        'N6': option + '\r\n' + live_item + '\r\n'})
+
+
+lan('en-US', 'Local Network (LAN)', 'LOCAL NETWORK (LAN)', 'Play a game over your local network (LAN)',
+    'Host/Join Local Network Game', 'Host/Join Local Network Game', 'LIVE')
+lan('de-DE', 'Lokales Netzwerk (LAN)', 'LOKALES NETZWERK (LAN)', 'Spiel über das lokale Netzwerk (LAN) spielen',
+    'LAN-Spiel hosten/beitreten', 'LAN-Spiel hosten/beitreten', 'LIVE')
+for es_language in ('es-ES', 'es-LA'):
+    lan(es_language, 'Red local (LAN)', 'RED LOCAL (LAN)', 'Jugar una partida en tu red local (LAN).',
+        'Hospedar/Unirse partida en red local', 'Hosp./Unir. partida en red local', 'XBOX LIVE')
+lan('fr-FR', 'Réseau local (LAN)', 'RÉSEAU LOCAL (LAN)', 'Jouer sur votre réseau local (LAN)',
+    'Héb./Rjdre partie en réseau local', 'Héb./Rjdre partie réseau local', 'LIVE')
+lan('it-IT', 'Rete locale (LAN)', 'RETE LOCALE (LAN)', 'Gioca una partita sulla tua rete locale (LAN)',
+    'Ospita/Partecipa partita in LAN', 'Ospita/Partecipa partita in LAN', 'LIVE')
+for cs_language in ('cs-CZ', 'sk-SK'):
+    lan(cs_language, 'Místní síť (LAN)', 'Místní síť (LAN)', 'Hrát hru přes místní síť (LAN)',
+        'Hostovat/připojit hru - místní síť', 'Hostovat/připojit hru - místní síť', 'LIVE')
+lan('hu-HU', 'Helyi hálózat (LAN)', 'HELYI HÁLÓZAT (LAN)', 'Játék helyi hálózaton (LAN) keresztül',
+    'LAN játék létrehozás/csatlakozás', 'LAN játék létrehozás/csatlakozás', 'LIVE')
+lan('pl-PL', 'Sieć lokalna (LAN)', 'SIEĆ LOKALNA (LAN)', 'Zagraj przez sieć lokalną (LAN)',
+    'Utwórz/dołącz do gry w sieci LAN', 'Utwórz/dołącz do gry w sieci LAN', 'AKTYWNE')
+lan('ja-JP', 'ローカル ネットワーク (LAN)', 'ローカル ネットワーク (LAN)', 'ローカル ネットワーク (LAN) でゲームをプレイします',
+    'LAN ゲームの作成 / 参加', 'LAN ゲームの作成 / 参加', 'Xbox Live')
+lan('ko-KR', '근거리 네트워크(LAN)', '근거리 네트워크(LAN)', '근거리 네트워크(LAN)로 게임을 연결합니다.',
+    'LAN 게임 호스트/참가', 'LAN 게임 호스트 / 참가', 'Xbox Live')
+lan('zh-TW', '區域網路 (LAN)', '區域網路 (LAN)', '透過區域網路 (LAN) 進行遊戲', '主持/加入區域網路遊戲',
+    '主持 / 加入區域網路遊戲', 'LIVE')
 
 
 def escape(text):
@@ -110,6 +147,8 @@ def escape(text):
     for ch in text:
         if ch == '\n':
             out.append('\\n')
+        elif ch == '\r':
+            out.append('\\r')
         elif ch in '"\\':
             out.append('\\' + ch)
         elif ch.isascii() and ch.isprintable():
@@ -125,7 +164,7 @@ def table_text():
         for letter in KEYS:
             if letter not in L[language]:
                 raise SystemExit('%s has no text for %s' % (language, KEYS[letter]))
-            lines.append('{"%s", "%s", u"%s"},' % (language, KEYS[letter], escape(L[language][letter])))
+            lines.append('{"%s", "%s", u"%s"},' % (language, escape(KEYS[letter]), escape(L[language][letter])))
     return '\n'.join(lines) + '\n'
 
 

@@ -61,6 +61,7 @@ set(CRACKDOWN_SOURCES
     src/decoded_image_probe.cpp
     src/crash_report.cpp
     src/crt_native.cpp
+    src/coop_ocean.cpp
     src/coop_sync_trace.cpp
     src/diagnostics.cpp
     src/dlc.cpp
@@ -97,7 +98,6 @@ set(CRACKDOWN_SOURCES
     src/localization/text_formats.cpp
     src/localization/xur_text.cpp
     src/localization/xur_layout.cpp
-    src/localization/xur_menu.cpp
     src/launcher_pacing.cpp
     src/lifecycle.cpp
     src/log_filter.cpp
@@ -127,7 +127,6 @@ set(CRACKDOWN_SOURCES
     src/title_compat.cpp
     src/title_language.cpp
     src/audio_sliders.cpp
-    src/menu_system_link.cpp
     src/title_update.cpp
     src/ui_texture.cpp
     src/update_config.cpp
@@ -135,6 +134,7 @@ set(CRACKDOWN_SOURCES
     src/updater/json.cpp
     src/updater/sha256.cpp
     src/updater/third_party/miniz/miniz.c
+    src/updater/update_check.cpp
     src/updater/update_controller.cpp
     src/updater/update_job.cpp
     src/updater/update_paths.cpp
@@ -186,6 +186,7 @@ list(APPEND CRACKDOWN_SOURCES "${CRACKDOWN_PAGE_ICONS_CPP}")
 # Online play: the service client, the peer transport and the hooks that give the game's Xbox LIVE calls to them.
 list(APPEND CRACKDOWN_SOURCES
     src/netplay/guest_sockets.cpp
+    src/netplay/lan_session.cpp
     src/netplay/lobby_mux.cpp
     src/netplay/online_game_socket.cpp
     src/netplay/reliable_stream.cpp
@@ -215,6 +216,7 @@ list(APPEND CRACKDOWN_SOURCES
     src/online_live_hooks.cpp
     src/online_log.cpp
     src/online_net_hooks.cpp
+    src/system_link.cpp
     src/online_page.cpp
     src/online_refusal_text.cpp
     src/online_runtime.cpp

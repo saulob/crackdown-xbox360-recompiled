@@ -77,7 +77,7 @@ std::map<uint32_t, uint64_t> ReadList(const guest::CheckedMemory& memory, uint32
 
 void NoteHeldFrame() { ++g_held; }
 
-void RecordSyncTick(PPCContext& ctx, uint8_t* base, uint32_t tick, float step) {
+void RecordSyncTick(PPCContext& ctx, uint8_t* base, uint32_t tick, float step, float delta) {
   const GuestLayout& layout = Layout();
   const uint32_t session = lockstep::Session(base, layout);
   if (session != g_session) {
@@ -91,7 +91,14 @@ void RecordSyncTick(PPCContext& ctx, uint8_t* base, uint32_t tick, float step) {
   t.step_bits = std::bit_cast<uint32_t>(step);
   const uint8_t* measured = memory.View(layout.measured_frame_valid, 1, false);
   if (measured && *measured) t.frame_ms = memory.Load32(layout.measured_frame_ms).value_or(0);
+  t.delta_bits = std::bit_cast<uint32_t>(delta);
   t.sum_bits = Load64(memory, layout.sync_checksum_manager + kChecksumValue).value_or(0);
+  if (const auto water = memory.Load32(layout.water_manager); water && *water) {
+    const auto next = memory.Load32(*water + kWaterNextTime);
+    const auto time = memory.Load32(*water + kWaterTime);
+    const auto buffer = memory.Load32(*water + kWaterBuffer);
+    if (next && time && buffer) t.water = WaterState{*next, *time, *buffer};
+  }
   t.held_before = g_held;
   g_held = 0;
   const auto network = memory.Load32(layout.network_manager);

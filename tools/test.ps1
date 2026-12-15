@@ -136,8 +136,15 @@ $pureGroupMap = @{
     join_guest_tu6_tests             = @('pure', 'online')
     sync_guest_base_tests            = @('pure', 'online')
     sync_guest_tu6_tests             = @('pure', 'online')
+    ocean_guest_base_tests           = @('pure', 'online', 'guest')
+    ocean_guest_tu6_tests            = @('pure', 'online', 'guest')
+    abort_guest_base_tests           = @('pure', 'online', 'guest')
+    abort_guest_tu6_tests            = @('pure', 'online', 'guest')
+    session_exit_guest_base_tests    = @('pure', 'online', 'guest')
+    session_exit_guest_tu6_tests     = @('pure', 'online', 'guest')
     netplay_online_game_socket_tests = @('pure', 'online')
     netplay_guest_sockets_tests      = @('pure', 'online')
+    netplay_lan_session_tests        = @('pure', 'online')
     achievements_overlay_rules_tests = @('pure', 'launcher', 'input', 'lote1', 'lote8', 'lote11')
     aspect_ratio_tests               = @('pure', 'graphics', 'gpu', 'display', 'lote6', 'lote7')
     d3d12_async_submission_tests     = @('pure', 'graphics', 'gpu', 'lote2', 'lote5', 'lote6', 'lote7')
@@ -227,6 +234,7 @@ $pureGroupMap = @{
     native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
     splash_backdrop_tests            = @('pure', 'graphics', 'display', 'guest')
     ui_fit_tests                     = @('pure', 'graphics', 'gpu', 'display', 'guest', 'lote6', 'lote7')
+    update_check_tests               = @('pure', 'updater')
     update_tests                     = @('pure', 'updater', 'lote12')
     update_helper_tests              = @('pure', 'updater', 'lote12')
     user_data_tests                  = @('pure', 'content', 'save', 'lote4', 'lote11')
@@ -434,6 +442,9 @@ function Build-TestCatalog {
     $catalog.Add((Test-Step 'Bug Report ImGui frames and present effect compatibility (headless runtime)' `
         -Exe 'crackdown_bug_report_imgui_tests' -Target 'crackdown_bug_report_imgui_tests' -Kind 'runtime' `
         -Groups @('runtime', 'launcher', 'display', 'lote14') -Quiet -Nominal 3))
+    $catalog.Add((Test-Step 'Overlay blue palette, launcher style isolation and 100/150/225% frames (headless ImGui)' `
+        -Exe 'crackdown_overlay_theme_tests' -Target 'crackdown_overlay_theme_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'launcher', 'display', 'theme') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'Controls binding rows at 100/150/225% display scaling (headless ImGui)' `
         -Exe 'crackdown_binding_editor_layout_tests' -Target 'crackdown_binding_editor_layout_tests' -Kind 'runtime' `
         -Groups @('runtime', 'launcher', 'display', 'input', 'lote8') -Quiet -Nominal 3))

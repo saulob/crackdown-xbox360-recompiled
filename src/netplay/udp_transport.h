@@ -48,8 +48,9 @@ class UdpTransport final : public Transport {
   UdpTransport(const UdpTransport&) = delete;
   UdpTransport& operator=(const UdpTransport&) = delete;
 
-  // Port 0 picks a free one; `loopback_only` binds 127.0.0.1 instead of every interface.
-  bool Open(uint16_t port, bool loopback_only);
+  // Port 0 picks a free one; `loopback_only` binds 127.0.0.1 instead of every interface. `broadcast` allows sending to
+  // a broadcast address; `shared` lets every copy on this PC bind the port and each receive the broadcasts to it.
+  bool Open(uint16_t port, bool loopback_only, bool broadcast = false, bool shared = false);
   void Close();
   bool is_open() const { return open_; }
   uint16_t bound_port() const { return bound_port_; }

@@ -72,7 +72,6 @@ void DlcDigestCheck(PPCContext&, uint8_t*, GuestFunction original);
 void MusicSliderShown(PPCContext&, uint8_t*, GuestFunction original);
 void VoiceSliderShown(PPCContext&, uint8_t*, GuestFunction original);
 void VehicleAction(PPCContext&, uint8_t*, GuestFunction original);
-void SystemLinkHandlerBound(PPCContext&, uint8_t*, GuestFunction original);
 
 void OrbConstructed(PPCContext&, uint8_t*, GuestFunction original);
 void OrbDestroyed(PPCContext&, uint8_t*, GuestFunction original);
@@ -111,6 +110,13 @@ void LiveMarketplaceCounts(PPCContext&, uint8_t*, GuestFunction original);
 void LiveFriendsEnumerator(PPCContext&, uint8_t*, GuestFunction original);
 void LiveMuteListQuery(PPCContext&, uint8_t*);
 void NetworkErrorRaised(PPCContext&, uint8_t*, GuestFunction original);
+void HostNetworkGameAborted(PPCContext&, uint8_t*, GuestFunction original);
+void HostAbortReceived(PPCContext&, uint8_t*, GuestFunction original);
+void NetworkScreenLeave(PPCContext&, uint8_t*, GuestFunction original);
+void OceanHeight(PPCContext&, uint8_t*, GuestFunction original);
+void NetworkStart(PPCContext&, uint8_t*, GuestFunction original);
+void NetworkStop(PPCContext&, uint8_t*, GuestFunction original);
+void MultiplayerMenuBuilt(PPCContext&, uint8_t*, GuestFunction original);
 void LiveEnumerate(PPCContext&, uint8_t*, GuestFunction original);
 void StartupScreenStep(PPCContext&, uint8_t*, GuestFunction original);
 void StartupSaveStep(PPCContext&, uint8_t*, GuestFunction original);
@@ -157,10 +163,12 @@ struct GuestCalls {
   // resources) that every feature in use has its resources.
   GuestFunction dlc_features;
   GuestFunction dlc_covers;
-  // The menus' show/hide of an XUI element (r3 its handle, r4 shown), and the address of the host/join menu's System Link
-  // click handler, which the menu attaches through SystemLinkHandlerBound.
-  GuestFunction element_show;
-  uint32_t system_link_handler;
+  // The network error dialog, its OK handler and the leave to the main menu that handler runs outside a game.
+  GuestFunction network_error_dialog;
+  GuestFunction accept_network_error;
+  GuestFunction leave_network_game;
+  // The click handler the host/join popup attaches to its Local Network button.
+  uint32_t lan_menu_handler;
 };
 
 }  // namespace crackdown::hooks

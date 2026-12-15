@@ -1,0 +1,10 @@
+# Title Update 6 guest: kind role symbol
+hook ocean_height sub_82640AB8
+run tiled_offset sub_826129C0
+run floor sub_82B3F8E8
+run wave_clock sub_8263A278
+host frame_delta sub_825B7020
+host wave_setup sub_8263A4D0
+value kTitleUpdate6 1
+value kGameModeGlobal 0x82E7B43C
+value kMultiplayerObjectGlobal 0x82E7B440

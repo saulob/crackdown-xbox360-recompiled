@@ -27,7 +27,7 @@ const char* RefusalText(std::string_view code, std::string_view language_key);
 // text when the font can draw it, English otherwise; empty for a code that has no notice.
 std::string RefusalNotice(std::string_view code, std::string_view language_key, const NoticeFont& font);
 
-// Shows the refusal notice in the game language; only content and version reasons have one.
+// Shows the refusal notice in the game language; only content, version, online availability and ended-game reasons have one.
 void ShowOnlineRefusal(std::string_view code);
 
 // Whether a refusal notice is worth showing again: the game resends an invitation that failed for a transient reason, so

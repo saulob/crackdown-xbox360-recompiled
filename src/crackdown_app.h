@@ -78,6 +78,7 @@
 #include "notice_overlay.h"
 #include "ping_overlay.h"
 #include "orb_map.h"
+#include "overlay_theme.h"
 #include "platform.h"
 #include "privacy.h"
 #include "session_log.h"
@@ -271,6 +272,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     startup_stages_.Mark(crackdown::StartupStage::kRendererInitCompleted, crackdown::NowMonotonicNs());
     startup_stages_.Mark(crackdown::StartupStage::kWindowCreated, crackdown::NowMonotonicNs());
     crackdown::RecordGpuTimelineEvent("Presentation initialized");
+    // The SDK reads its style on the UI thread while it builds a frame.
+    ui.PostTask([&ui] { ui.GetStyle() = crackdown::CrackdownOverlayStyle(ui.GetStyle()); });
 
     const std::filesystem::path user_root = UserRoot();
     crackdown::EnforceLogRetention(LogsDir(user_root), crackdown::ActiveLogFile());

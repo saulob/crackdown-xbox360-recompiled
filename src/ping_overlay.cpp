@@ -12,6 +12,7 @@
 #include "online_setting.h"
 #include "setting_access.h"
 #include "settings.h"
+#include "system_link.h"
 
 namespace crackdown {
 namespace {
@@ -26,8 +27,8 @@ class PingOverlay final : public rex::ui::DialogBase, public rex::ui::IUIEventLi
   // The frame counter's font size and corner, one panel lower while the counter shows; the font is the vector one, so
   // the text stays sharp at any display size.
   bool Draw(ImGuiIO& io) override {
-    if (!PingVisible(Settings().online_enabled.Get(), Settings().online_ping_display.Get())) return true;
-    const std::string text = PingText(OnlineRunning() ? Online().WorstRtt() : std::nullopt);
+    if (!PingVisible(Multiplayer(), Settings().online_ping_display.Get())) return true;
+    const std::string text = PingText(Rtt());
     ImFont* font = ImGui::GetFont();
     const float size = FrameCounterFontSize(io.DisplaySize.y);
     const bool below = FrameCounterVisible(Settings().show_frame_counter.Get(), GetGuestFrameStats());
@@ -46,16 +47,24 @@ class PingOverlay final : public rex::ui::DialogBase, public rex::ui::IUIEventLi
 
   void OnUIEvent(const rex::ui::UIEvent&) override {}
 
-  // F3 never reaches the title, and does nothing with Online play off.
+  // F3 never reaches the title, and does nothing with Online play off outside System Link.
   void OnInputEvent(rex::InputEvent& event) override {
     if (event.type != rex::InputEvent::Type::kKeyDown || event.key != rex::VirtualKey::kF3 ||
         event.modifiers != rex::KeyModifiers::kNone) {
       return;
     }
     event.handled = true;
-    if (!event.repeat && Settings().online_enabled.Get()) {
+    if (!event.repeat && Multiplayer()) {
       SetSettingText(kOnlinePingSetting, Settings().online_ping_display.Get() ? "false" : "true");
     }
+  }
+
+ private:
+  static bool Multiplayer() { return Settings().online_enabled.Get() || SystemLinkOpen(); }
+
+  static std::optional<int> Rtt() {
+    if (SystemLinkOpen()) return SystemLinkPing() >= 0 ? std::optional<int>(SystemLinkPing()) : std::nullopt;
+    return OnlineRunning() ? Online().WorstRtt() : std::nullopt;
   }
 };
 

@@ -21,13 +21,14 @@ struct LiveProfile {
 LiveProfile CurrentLive();
 bool LiveNow();
 
-// The other participants of the party's session, with their synthetic addresses.
+// The other participants of the party's session, or of System Link while it is open, with their synthetic addresses.
 std::vector<PeerRoute> ActiveRoutes();
 uint32_t ActiveSyntheticAddress(uint64_t xuid);
 // The co-op frame-rate cap the other member announced (30 or 60), 0 before its first probe.
 int PeerCoopFrameRate();
-// Whether the party has another member; without one there is no shared simulation to negotiate.
+// Whether there is a co-op partner; without one there is no shared simulation to negotiate.
 bool CoopPeerPresent();
+const char* MultiplayerModeName();
 
 // The game's online session, from its XSessionCreate to its XSessionDelete. Only TCP and VDP sockets created while it is
 // open are taken over.
@@ -35,6 +36,12 @@ void OpenLiveSession(bool host);
 void CloseLiveSession(const char* reason);
 bool LiveSessionOpen();
 bool LiveSessionHost();
+
+// The game's networked session over System Link instead: only one of the two is open at a time.
+void OpenSystemLinkSession();
+void CloseSystemLinkSession(const char* reason);
+// Whether the game's sockets are taken over, for either kind of session.
+bool SessionSocketsOpen();
 
 // The taken-over sockets; every call holds SocketsLock.
 std::unique_lock<std::mutex> SocketsLock();

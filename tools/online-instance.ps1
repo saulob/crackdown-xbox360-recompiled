@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Starts one isolated test instance of Crackdown for online testing on a single PC: its own user folder (settings,
-  online identity, friend code, saves, caches) and its own gameplay UDP port.
+  Starts one isolated test instance of Crackdown for online or Local Network (LAN) testing on a single PC: its own user
+  folder (settings, online identity, friend code, saves, caches) and its own gameplay UDP port.
 .DESCRIPTION
   Instance "a" uses build\online-instances\a\user_data, instance "b" build\online-instances\b\user_data, and so on.
   The first start copies the main user folder's settings.toml (-CopyFrom) without its window placement, online choices
@@ -17,10 +17,16 @@
   The summary names the executable, its build time, configuration and SHA-256, and the source revision. A start is
   refused when the executable is older than src\ or CMakeLists.txt, so a stale build cannot be tested by accident;
   pass -AllowStaleExecutable only when that is intentional.
+  Local Network (LAN) games need no switch: every instance finds the others on UDP 31001 and talks on the first free of
+  31002-31005, with Online play on or off and without an Internet connection. -Lan only leaves out the online summary
+  lines; it changes no setting.
   -PrepareOnly sets the folders up and prints the summary without starting the game.
 .EXAMPLE
   .\tools\online-instance.ps1 -Name a     # terminal 1
   .\tools\online-instance.ps1 -Name b     # terminal 2
+.EXAMPLE
+  .\tools\online-instance.ps1 -Name a -Lan   # terminal 1: Host/Join Local Network Game, host
+  .\tools\online-instance.ps1 -Name b -Lan   # terminal 2: Host/Join Local Network Game, join
 .EXAMPLE
   .\tools\online-instance.ps1 -Name a -Executable .\build\crackdown.exe -PrepareOnly
 #>
@@ -33,7 +39,8 @@ param(
     [string]$GameData = '',
     [string]$InstanceRoot = '',
     [switch]$PrepareOnly,
-    [switch]$AllowStaleExecutable
+    [switch]$AllowStaleExecutable,
+    [switch]$Lan
 )
 $ErrorActionPreference = 'Stop'
 
@@ -190,8 +197,14 @@ Write-Host "  settings:       $settingsFile"
 Write-Host "  identity:       $(Join-Path $user 'online_identity.ini') (made on first use; this instance has its own friend code)"
 $storedName = @(Get-SettingEntries (Get-Content -LiteralPath $settingsFile) | Where-Object { $_.Name -eq $NameSetting })[0]
 Write-Host "  online name:    $($storedName.Line -replace '^[^=]*=\s*"?([^"]*)"?.*$', '$1')"
-Write-Host "  gameplay port:  first free of UDP 7001-7004, then any free port"
-Write-Host "  online service: wss://crackdown.saulobenigno.workers.dev"
+$onlineSetting = @(Get-SettingEntries (Get-Content -LiteralPath $settingsFile) | Where-Object { $_.Name -eq 'crackdown.online_enabled' })
+$onlineOn = $onlineSetting.Count -gt 0 -and $onlineSetting[-1].Line -match '=\s*true\b'
+if (-not $Lan) {
+    Write-Host "  online play:    $(if ($onlineOn) { 'On' } else { 'Off (turn it on in the launcher''s Online page for online games)' })"
+    Write-Host "  gameplay port:  first free of UDP 7001-7004, then any free port"
+    Write-Host "  online service: wss://crackdown.saulobenigno.workers.dev"
+}
+Write-Host '  local network:  search on UDP 31001, game traffic on the first free of 31002-31005 (no Internet needed)'
 Write-Host "  code revision:  $(Get-SourceRevision)"
 $facts = $null
 if (Test-Path -LiteralPath $Executable -PathType Leaf) {

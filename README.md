@@ -25,7 +25,9 @@ Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with 
 - **Offline play**: single-player needs no internet connection and no online account. **Online play** is off by default.
 - **Optional two-player online campaign co-op** with a friend. It needs an internet connection and **Online play** turned on in the launcher, but no Xbox LIVE or Microsoft account ([details](#online-co-op-multiplayer)).
 
-Online multiplayer is completely optional. Local split-screen and System Link are not supported.
+- **Local Network (LAN) co-op**, the game's original System Link, for two PCs on the same network, from the game's own menu, with no internet connection or account ([details](#local-network-lan-co-op)). In development: not in a release yet.
+
+Multiplayer is completely optional. Local split-screen is not supported.
 
 **Input**
 
@@ -43,6 +45,7 @@ Controllers recognized by SDL3 work without additional configuration. See [Contr
 
 - **Full Offline Single-Player Campaign**: the whole campaign plays offline, with no internet connection or online account ([details](#game-modes-and-input-support)).
 - **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE. Both players share a 30 or 60 FPS rate; 60 FPS is in development ([details](#online-co-op-multiplayer)).
+- **Local Network (LAN)**: the game's original System Link co-op, for two PCs on one network without the internet, at the same shared 30 or 60 FPS. In development ([details](#local-network-lan-co-op)).
 - **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
@@ -70,6 +73,8 @@ Also included: a **Skip intro** option, an **FPS counter** and the frame rate an
 ## FAQ
 
 **Can I play offline?** Yes. The whole single-player campaign plays offline, and Online play is off until you turn it on. See [Game Modes and Input Support](#game-modes-and-input-support).
+
+**Can two players play without the internet?** Yes, with Local Network (LAN) co-op on the same network. It is in development and not yet validated in a real game on two PCs. See [Local Network (LAN) co-op](#local-network-lan-co-opk-lan-co-op).
 
 **Do I need to play co-op?** No. Co-op is optional, and single-player needs no internet connection or online account. See [Online co-op multiplayer](#online-co-op-multiplayer).
 
@@ -99,7 +104,7 @@ Crackdown's original online campaign co-op is back. The game's own menus host, f
 3. Press **PLAY**. One player hosts from the game's multiplayer menu; the other uses **Join Friend**, or accepts the host's **Invite** in the in-game overlay that replaces the Xbox Guide.
 4. Press **F3** in the game to show the ping to your partner.
 
-The **Lobby** tab lists the players and sessions the service advertises. One player per PC; there is no split screen, no voice chat and no System Link. While Online play is on, the port's cheats are off. Details and limits are in [docs/online.md](docs/online.md).
+The **Lobby** tab lists the players and sessions the service advertises. One player per PC; there is no split screen and no voice chat. While Online play is on, the port's cheats are off. Details and limits are in [docs/online.md](docs/online.md).
 
 ### Frame rate in co-op
 
@@ -110,6 +115,23 @@ The **Lobby** tab lists the players and sessions the service advertises. One pla
 - Each player's own frame rate setting is restored when the co-op session ends.
 
 **60 FPS in co-op is in development.** It is not yet validated in a real two-PC match, so it is not part of a release yet.
+
+## Local Network (LAN) co-op
+
+The game's original Xbox 360 System Link is back, named **Local Network (LAN)** in the menus: two PCs on the same local network play the campaign together. No internet connection, account, friend code, server or router setup is needed. It does not replace online co-op: both are in the same menu, and **Online play** can be on or off. It is in development: it is covered by automated tests, but has not been validated in a real game on two PCs and is not in a release yet.
+
+1. Start the game on both PCs.
+2. In the game's multiplayer menu, choose **Host/Join Local Network Game** on both.
+3. One player hosts; the other joins and picks the host from the list.
+
+With Online play off or not connected, the online options stay in the menu but cannot be chosen, and a notice says why; the Local Network option still works.
+
+- Both PCs need the same build of the port, the same game version (Base or Title Update 6), the same DLC and, on Title Update 6, the same Getting Busy setting. A host that cannot be joined is reported on screen.
+- The frame rate is shared, as described under [Frame rate in co-op](#frame-rate-in-co-op).
+- The port's cheats and Free Aim are off during a co-op game.
+- The first time, Windows may ask to let Crackdown use the network: allow it on **Private networks**. A Linux firewall must let UDP ports 31001 to 31005 in from the local network.
+
+How it works and how to test it are in [docs/online.md](docs/online.md#local-network-lan).
 
 ## Exclusive Brazilian Portuguese Translation (pt-BR)
 
@@ -349,6 +371,7 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 - Background music may occasionally stop during gameplay while sound effects and voices continue.
 - Português Brasil needs further runtime validation after its latest corrections, and Chinese (Traditional) needs runtime confirmation.
 - Online co-op multiplayer is new and has not been validated in a real match yet. See [docs/online.md](docs/online.md).
+- Local Network (LAN) co-op is restored but has not been validated in a real game on two PCs yet.
 - Linux and Steam Deck are experimental and have not been validated on real hardware.
 - At high frame rates the character can still speed up going downhill (#18) and sometimes ends up inside a wall after grabbing a ledge (#37).
 - The chance-of-success notice can sit off screen or be cut off at some resolutions (#20, #35), and water surfaces can show texture seams (#36).

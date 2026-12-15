@@ -14,6 +14,15 @@ namespace crackdown {
 // `guest` is online::kGuestBase or kGuestTu6, `content` the installed kContent* bits.
 void ConfigureOnline(const std::filesystem::path& user_dir, const std::string& guest, uint32_t content);
 
+// What this copy offers a peer: the guest and content ConfigureOnline or the last refresh was told, and the co-op cap of
+// the selected frame rate.
+struct LocalPlay {
+  std::string guest;
+  uint32_t content = 0;
+  int frame_rate = 0;
+};
+LocalPlay CurrentLocalPlay();
+
 // The launcher installed or removed content, which can also change the guest that Play will start.
 void RefreshOnlineContent(const std::string& guest, uint32_t content);
 

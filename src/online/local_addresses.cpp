@@ -15,6 +15,8 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -63,6 +65,36 @@ std::string PrimaryLanAddress() {
 }
 
 }  // namespace
+
+std::vector<LanInterface> LanInterfaces() {
+  std::vector<LanInterface> out;
+#if defined(_WIN32)
+  if (!net::SocketsReady()) return out;
+  const SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return out;
+  INTERFACE_INFO entries[32];
+  DWORD bytes = 0;
+  if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, nullptr, 0, entries, sizeof entries, &bytes, nullptr, nullptr) == 0) {
+    for (size_t i = 0; i < bytes / sizeof(INTERFACE_INFO); ++i) {
+      if (!(entries[i].iiFlags & IFF_UP) || (entries[i].iiFlags & IFF_LOOPBACK)) continue;
+      out.push_back({ntohl(entries[i].iiAddress.AddressIn.sin_addr.s_addr),
+                     ntohl(entries[i].iiNetmask.AddressIn.sin_addr.s_addr)});
+    }
+  }
+  closesocket(s);
+#else
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) != 0) return out;
+  for (const ifaddrs* at = list; at; at = at->ifa_next) {
+    if (!at->ifa_addr || !at->ifa_netmask || at->ifa_addr->sa_family != AF_INET) continue;
+    if (!(at->ifa_flags & IFF_UP) || (at->ifa_flags & IFF_LOOPBACK)) continue;
+    out.push_back({ntohl(reinterpret_cast<const sockaddr_in*>(at->ifa_addr)->sin_addr.s_addr),
+                   ntohl(reinterpret_cast<const sockaddr_in*>(at->ifa_netmask)->sin_addr.s_addr)});
+  }
+  freeifaddrs(list);
+#endif
+  return out;
+}
 
 bool IsPrivateIPv4(const std::string& ip) {
   const uint32_t address = net::ParseIp(ip);

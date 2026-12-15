@@ -1,0 +1,41 @@
+diff --git a/include/trg/download.h b/include/trg/download.h
+index 1c3d4e9..767bf0a 100644
+--- a/include/trg/download.h
++++ b/include/trg/download.h
+@@ -28,6 +28,7 @@ struct HttpReport {
+   bool cancelled = false;
+   bool interrupted = false;      // the connection dropped or the body ended early
+   bool transient = false;        // worth trying again later
++  std::string response_headers;  // raw header lines of the last response; curl diagnostics may be mixed in
+ };
+ 
+ struct HttpOptions {
+diff --git a/src/download.cpp b/src/download.cpp
+index 431019a..85db478 100644
+--- a/src/download.cpp
++++ b/src/download.cpp
+@@ -482,6 +482,7 @@ Hop FetchHop(HINTERNET session, Watchdog& dog, const ParsedUrl& target, bool sen
+     return Hop::kFailed;
+   }
+   report.status = int(code);
++  report.response_headers = Narrow(QueryHeader(handles.request, WINHTTP_QUERY_RAW_HEADERS_CRLF));
+   dog.Touch(options.receive_timeout_ms);
+ 
+   if (IsRedirectStatus(report.status)) {
+@@ -712,7 +713,7 @@ Hop FetchHop(const std::string& url, const ParsedUrl& target, bool send_headers,
+       "-sS", "-f", "--proto", target.Secure() ? "=https" : "=http", "--connect-timeout",
+       std::to_string(Seconds(options.connect_timeout_ms)), "--speed-limit", "1", "--speed-time",
+       std::to_string(Seconds(options.receive_timeout_ms)), "-A", options.user_agent, "-w",
+-      "%{stderr}" + std::string(kResultMarker) + "%{http_code} %{redirect_url}\\n"};
++      "%{stderr}" + std::string(kResultMarker) + "%{http_code} %{redirect_url}\\n", "-D", "/dev/stderr"};
+   if (options.total_timeout_ms > 0) {
+     const long long remaining = options.total_timeout_ms - ElapsedMs(started);
+     arguments.push_back("--max-time");
+@@ -819,6 +820,7 @@ Hop FetchHop(const std::string& url, const ParsedUrl& target, bool send_headers,
+   const int exit_code = child.Wait();
+   const CurlResult result = ParseResultLine(diagnostics);
+   report.status = result.status;
++  report.response_headers = diagnostics;
+   report.system_error = static_cast<unsigned long>(exit_code < 0 ? 0 : exit_code);
+ 
+   if (exit_code == 0 && IsRedirectStatus(report.status)) {

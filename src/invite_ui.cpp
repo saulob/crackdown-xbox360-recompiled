@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "agency_accent.h"
 #include "cheat_menu_input.h"
 #include "controller_glyphs.h"
 #include "launcher_l10n.h"
@@ -16,6 +15,7 @@
 #include "online_bridge.h"
 #include "online_log.h"
 #include "online_runtime.h"
+#include "overlay_theme.h"
 #include "player_match.h"
 #include "window_host.h"
 
@@ -30,8 +30,6 @@ std::mutex g_host_mutex;
 GuideHost g_host;
 rex::ScopeGuard g_watcher_guard;
 std::set<std::string> g_prompted;  // UI thread only
-
-ImVec4 Accent() { return ImVec4(kAccentRed, kAccentGreen, kAccentBlue, 1.0f); }
 
 bool Post(std::function<void()> work) {
   std::lock_guard<std::mutex> lock(g_host_mutex);
@@ -201,7 +199,7 @@ void GuideOverlay::Activate(const Entry& entry) {
 }
 
 void GuideOverlay::DrawPanel(ImGuiIO& io, const std::vector<Entry>& entries) {
-  const ImVec4 accent = Accent();
+  const ImVec4 accent = kAgencyAccent;
   const ImVec4 dim(0.64f, 0.66f, 0.76f, 1.0f);
   const ImVec4 focus(accent.x, accent.y, accent.z, 0.42f);
   const float base = ImGui::GetStyle().FontSizeBase;
@@ -214,7 +212,7 @@ void GuideOverlay::DrawPanel(ImGuiIO& io, const std::vector<Entry>& entries) {
     focused_ = true;
     ImGui::SetNextWindowFocus();
   }
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.05f, 0.11f, 0.94f));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, kOverlayPanel);
   ImGui::PushStyleColor(ImGuiCol_Border, accent);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * 0.9f, em * 0.7f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);

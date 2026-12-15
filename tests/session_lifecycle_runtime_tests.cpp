@@ -2,6 +2,7 @@
 // session, socket and bridge hooks, on a loaded runtime with a scripted online service.
 // The NetDll imports and the functions named `host` in tests/guest/session_*.guest are stand-ins.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -42,6 +44,7 @@
 #include "player_match.h"
 #include "player_match_net.h"
 #include "setting_access.h"
+#include "system_link.h"
 
 #include "guest_functions.h"
 
@@ -453,6 +456,331 @@ void TestSystemLinkStaysWithTheRuntime() {
     EXPECT(Await(session) == 0);
     EXPECT(!LiveSessionOpen());
   }
+}
+
+// ---- System Link ----
+
+namespace np = netplay;
+
+np::LanSession::Options LanOptions() { return {41001, 41002, true}; }
+
+void NetworkStandIn(PPCContext&, uint8_t*) {}
+void NetworkFailsStandIn(PPCContext& ctx, uint8_t* base) { StoreBE32(base + ctx.r3.u32, 0, kConnectError); }
+
+void StartNetwork(bool live, hooks::GuestFunction original = NetworkStandIn) {
+  PPCContext ctx = Registers(g.Allocate(4));
+  ctx.r6.u64 = live ? 1 : 0;
+  hooks::NetworkStart(ctx, g.base, original);
+}
+
+void StopNetwork() {
+  PPCContext ctx = Registers(0);
+  hooks::NetworkStop(ctx, g.base, NetworkStandIn);
+}
+
+// The other PC: the port's LAN layer and sockets, hosting at the game's own port.
+struct OtherPc {
+  np::LanSession lan{LanOptions()};
+  np::GuestSockets sockets{77};
+  uint32_t listener = 0;
+  uint32_t accepted = 0;
+
+  std::vector<np::NetRoute> Routes() {
+    std::vector<np::NetRoute> routes;
+    for (const np::LanPeer& peer : lan.Peers()) routes.push_back({peer.slot, 0x0A530101});
+    return routes;
+  }
+
+  bool Host(int frame_rate) {
+    np::LanIdentity identity;
+    identity.build = uint8_t(on::kOnlineBuild);
+    identity.frame_rate = frame_rate;
+    listener = sockets.Create(true);
+    return lan.Open(identity, 0x1234, {}) && !sockets.Bind(listener, 1002) && !sockets.Listen(listener);
+  }
+
+  bool Search(int frame_rate) {
+    np::LanIdentity identity;
+    identity.build = uint8_t(on::kOnlineBuild);
+    identity.frame_rate = frame_rate;
+    return lan.Open(identity, 0x5678, {});
+  }
+
+  // The game's 16-byte search: its type, a nonce and the key the host compares with its own.
+  std::vector<uint8_t> SendSearch(uint32_t key, uint32_t nonce) {
+    std::vector<uint8_t> query(16, 0);
+    StoreBE32(query.data(), 0, 1001);
+    StoreBE32(query.data(), 8, nonce);
+    StoreBE32(query.data(), 12, key);
+    np::LobbyDatagram datagram;
+    datagram.from_port = 1001;
+    datagram.to_port = 1001;
+    datagram.data.push_back(np::kChannelDatagram);
+    datagram.data.insert(datagram.data.end(), query.begin(), query.end());
+    lan.Broadcast(datagram);
+    return query;
+  }
+
+  void Announce() {
+    np::LobbyDatagram query;
+    query.from_port = 1001;
+    query.to_port = 1001;
+    query.data = {np::kChannelDatagram, 0, 0, 0x03, 0xE9};
+    lan.Broadcast(query);
+  }
+
+  void Pump() {
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch());
+    lan.Pump(uint64_t(now.count()), uint32_t(sockets.HasStream(1)) << 1);
+    sockets.Pump(double(now.count()) / 1000.0, Routes(), lan);
+    uint32_t error = 0;
+    if (!accepted) {
+      if (const auto taken = sockets.Accept(listener, Routes(), error)) accepted = taken->handle;
+    }
+  }
+};
+
+bool PumpBoth(OtherPc& other, const std::function<bool()>& done) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < until) {
+    PumpSockets();
+    other.Pump();
+    if (done()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return false;
+}
+
+void TestSystemLinkNeedsNoService() {
+  SetSystemLinkOptions(LanOptions());
+  const int hosted = g_service->Count("pm.host");
+  OtherPc other;
+  EXPECT(other.Host(30));
+  for (int round = 0; round < 2; ++round) {
+    StartNetwork(false);
+    EXPECT(SystemLinkOpen() && SessionSocketsOpen() && !LiveSessionOpen());
+
+    PPCContext key = Registers(g.netobject, g.netobject + 8);
+    register_key(key, g.base);
+    EXPECT(key.r3.u32 == 0);
+    PPCContext search = Registers(2, 2);
+    search.r5.u64 = 17;
+    sock_socket(search, g.base);
+    EXPECT(PortOwns(search.r3.u32));
+    CloseSocket(search.r3.u32);
+
+    other.Announce();
+    EXPECT(PumpBoth(other, [&] { return !ActiveRoutes().empty() && !other.lan.Peers().empty(); }));
+    EXPECT(!CoopPeerPresent());  // heard on the network, not playing
+
+    uint32_t socket = 0;
+    other.accepted = 0;
+    EXPECT(StreamConnect(ActiveRoutes().empty() ? 0 : ActiveRoutes()[0].address, &socket));
+    EXPECT(PortOwns(socket));
+    EXPECT(PumpBoth(other, [&] { return other.accepted != 0 && CoopPeerPresent(); }));
+    EXPECT(PeerCoopFrameRate() == 30);
+    EXPECT(std::string(MultiplayerModeName()) == "System Link");
+
+    CloseSocket(socket);
+    other.sockets.Close(other.accepted);
+    StopNetwork();
+    EXPECT(!SystemLinkOpen() && !SessionSocketsOpen() && !CoopPeerPresent());
+    EXPECT(PumpBoth(other, [&] { return other.lan.Peers().empty(); }));
+  }
+
+  StartNetwork(false);
+  StartNetwork(true);
+  EXPECT(!SystemLinkOpen());
+  StartNetwork(false, NetworkFailsStandIn);
+  EXPECT(!SystemLinkOpen());
+  EXPECT(g_service->Count("pm.host") == hosted);
+  EXPECT(g.Logged("error=10051") == 0);
+  SetSystemLinkOptions({});
+}
+
+// ---- The host's own search poll ----
+
+constexpr uint32_t kSearchKey = 0x4D5307DC;
+constexpr uint32_t kPollDone = 0x00C0FFEE;
+constexpr uint32_t kUnmapped = 0x5C500001;  // where the first System Link build wrote the source address
+constexpr uint32_t kSocketFault = 10014;
+
+struct SearchPoll {
+  bool joined = false;
+  bool replied = false;
+  uint16_t family = 0;
+  uint16_t port = 0;
+  uint32_t address = 0;
+  std::vector<uint8_t> query;
+};
+SearchPoll g_poll;
+
+void MapGlobal(uint32_t address) {
+  const uint32_t page = address & ~0xFFFFu;
+  rex::kernel::BaseHeap* heap = rex::kernel::ThreadState::Get()->GetAddressSpace()->LookupHeap(page);
+  uint32_t protect = 0;
+  uint32_t state = 0;
+  if (heap->QueryProtect(page, &protect, &state) && (state & rex::kernel::kMemoryAllocationCommit)) return;
+  EXPECT(heap->AllocFixed(page, 0x10000, 0x10000,
+                          rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
+                          rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite));
+}
+
+uint32_t GameSocket(bool stream, uint16_t port) {
+  PPCContext socket = Registers(2, stream ? 1 : 2);
+  socket.r5.u64 = stream ? 6 : 17;
+  sock_socket(socket, g.base);
+  const uint32_t name = g.Allocate(16);
+  StoreBE16(g.At(name), 0, 2);
+  StoreBE16(g.At(name), 2, port);
+  PPCContext bind = Registers(socket.r3.u32, name);
+  bind.r5.u64 = 16;
+  sock_bind(bind, g.base);
+  EXPECT(bind.r3.u32 == 0);
+  if (stream) {
+    PPCContext listen = Registers(socket.r3.u32, 4);
+    sock_listen(listen, g.base);
+    EXPECT(listen.r3.u32 == 0);
+  }
+  return socket.r3.u32;
+}
+
+size_t Queued(uint32_t socket) {
+  auto lock = SocketsLock();
+  return Sockets().queued(socket);
+}
+
+uint32_t LastSocketError() {
+  PPCContext ctx = Registers(0);
+  sock_last_error(ctx, g.base);
+  return ctx.r3.u32;
+}
+
+// recvfrom as the title calls it, with r9 holding the socket as the game's own code leaves it.
+uint32_t ReceiveFrom(uint32_t socket, uint32_t buffer, uint32_t length, uint32_t from, uint32_t from_length) {
+  PPCContext ctx = Registers(socket, buffer);
+  ctx.r5.u64 = length;
+  ctx.r6.u64 = 0;
+  ctx.r7.u64 = from;
+  ctx.r8.u64 = from_length;
+  ctx.r9.u64 = socket;
+  ctx.r10.u64 = socket;
+  sock_recvfrom(ctx, g.base);
+  return ctx.r3.u32;
+}
+
+// The hosting copy's search poll is the game's own function: select, recvfrom of the 16-byte search into its stack and
+// the reply to the source address, all through the production socket hooks.
+void TestHostAnswersASearchThroughTheGame() {
+  SetSystemLinkOptions(LanOptions());
+  MapGlobal(lan_manager_global);
+  MapGlobal(lan_result_global);
+  OtherPc other;
+  EXPECT(other.Search(30));
+  for (uint32_t round = 0; round < 2; ++round) {
+    StartNetwork(false);
+    const uint32_t search = GameSocket(false, 1001);
+    const uint32_t listener = GameSocket(true, 1002);
+    const uint32_t manager = g.Allocate(256);
+    g.Store(manager, kSearchKey);
+    g.Store(manager + 120, search);
+    g.Store(manager + 124, listener);
+    g.At(manager)[16] = 1;
+    g.Store(lan_manager_global, manager);
+    g.Store(lan_result_global, kPollDone);
+
+    const std::vector<uint8_t> query = other.SendSearch(kSearchKey, round);
+    EXPECT(PumpBoth(other, [&] { return Queued(search) != 0 && !ActiveRoutes().empty(); }));
+    g_poll = {};
+    const uint32_t result = g.Allocate(4);
+    PPCContext ctx = Registers(result, manager);
+    ctx.lr = 0x82000100;
+    const uint64_t saved[] = {0x2626, 0x2727, 0x2828, 0x2929, 0x3030, 0x3131};
+    ctx.r26.u64 = saved[0];
+    ctx.r27.u64 = saved[1];
+    ctx.r28.u64 = saved[2];
+    ctx.r29.u64 = saved[3];
+    ctx.r30.u64 = saved[4];
+    ctx.r31.u64 = saved[5];
+    lan_search_poll(ctx, g.base);
+    EXPECT(g_poll.replied && !g_poll.joined);
+    EXPECT(g_poll.family == 2 && g_poll.port == 1001);
+    EXPECT(!ActiveRoutes().empty() && g_poll.address == ActiveRoutes()[0].address);
+    // The game moves the search's nonce to the front of its copy before answering.
+    std::vector<uint8_t> answered(query.begin() + 4, query.begin() + 12);
+    answered.insert(answered.end(), query.begin() + 8, query.end());
+    EXPECT(g_poll.query == answered);
+    EXPECT(g.Load(result) == kPollDone);
+    EXPECT(ctx.r1.u32 == g.stack && ctx.lr == 0x82000100);
+    EXPECT(ctx.r26.u64 == saved[0] && ctx.r27.u64 == saved[1] && ctx.r28.u64 == saved[2] && ctx.r29.u64 == saved[3] &&
+           ctx.r30.u64 == saved[4] && ctx.r31.u64 == saved[5]);
+    EXPECT(Queued(search) == 0);
+
+    // Arguments the title could pass wrong are refused before the datagram is taken.
+    other.SendSearch(kSearchKey, 100 + round);
+    EXPECT(PumpBoth(other, [&] { return Queued(search) != 0; }));
+    const size_t waiting = Queued(search);
+    const uint32_t buffer = g.Allocate(1024);
+    const uint32_t from = g.Allocate(16);
+    const uint32_t from_length = g.Allocate(4);
+    g.Store(from_length, 16);
+    EXPECT(ReceiveFrom(search, buffer, 1024, kUnmapped, from_length) == 0xFFFFFFFF && LastSocketError() == kSocketFault);
+    EXPECT(ReceiveFrom(search, kUnmapped, 1024, from, from_length) == 0xFFFFFFFF && LastSocketError() == kSocketFault);
+    EXPECT(ReceiveFrom(search, buffer, 1024, from, 0) == 0xFFFFFFFF && LastSocketError() == kSocketFault);
+    EXPECT(ReceiveFrom(search, buffer, 1024, from, kUnmapped) == 0xFFFFFFFF && LastSocketError() == kSocketFault);
+    g.Store(from_length, 8);
+    EXPECT(ReceiveFrom(search, buffer, 1024, from, from_length) == 0xFFFFFFFF && LastSocketError() == kSocketFault);
+    g.Store(from_length, 16);
+    EXPECT(Queued(search) == waiting);
+    EXPECT(ReceiveFrom(search, buffer, 1024, from, from_length) == 16);
+    EXPECT(g.Load(from_length) == 16 && LoadBE16(g.At(from), 2) == 1001 && LoadBE32(g.At(buffer), 0) == 1001);
+    EXPECT(ReceiveFrom(search, buffer, 1024, 0, 0) == 0xFFFFFFFF && LastSocketError() == kWouldBlock);
+    EXPECT(ReceiveFrom(0x100, buffer, 1024, from, from_length) == 0xFFFFFFFF);
+
+    CloseSocket(search);
+    CloseSocket(listener);
+    StopNetwork();
+    EXPECT(!SystemLinkOpen() && !PortOwns(search) && !PortOwns(listener));
+  }
+  SetSystemLinkOptions({});
+}
+
+// Local Network beside online play: the popup says why the online options are unavailable, and a LAN session leaves
+// the signed-in profile and an online match as they were.
+void TestLanBesideOnline() {
+  EXPECT(std::string(OnlineUnavailableReason(false, false)) == "online_off");
+  EXPECT(std::string(OnlineUnavailableReason(false, true)) == "online_off");
+  EXPECT(std::string(OnlineUnavailableReason(true, false)) == "online_unavailable");
+  EXPECT(OnlineUnavailableReason(true, true) == nullptr);
+
+  const auto build_menu = [](uint32_t handler) {
+    PPCContext ctx = Registers(g.Allocate(64));
+    ctx.r5.u64 = uint64_t(handler) << 32;
+    hooks::MultiplayerMenuBuilt(ctx, g.base, NetworkStandIn);
+  };
+  ClearNotices();
+  const int menus = g.Logged("multiplayer menu");
+  build_menu(0x82000000);
+  EXPECT(g.Logged("multiplayer menu") == menus);
+  build_menu(SelectedGuest().calls->lan_menu_handler);
+  EXPECT(g.Logged("multiplayer menu online=available") == 1 && LastNotice().empty());
+
+  const uint64_t live = CurrentLive().xuid;
+  EXPECT(LiveNow() && live != 0);
+  SetSystemLinkOptions(LanOptions());
+  StartNetwork(false);
+  EXPECT(SystemLinkOpen() && LiveNow());
+  PPCContext xuid = Registers(kOnlineUser, g.Allocate(8));
+  hooks::LiveGetXuid(xuid, g.base, NetworkStandIn);
+  EXPECT(LoadBE64(g.At(xuid.r4.u32), 0) == SystemLinkXuid() && SystemLinkXuid() != live);
+  StopNetwork();
+  EXPECT(!SystemLinkOpen() && LiveNow() && CurrentLive().xuid == live);
+  hooks::LiveGetXuid(xuid, g.base, NetworkStandIn);
+  EXPECT(LoadBE64(g.At(xuid.r4.u32), 0) == live);
+  SetSystemLinkOptions({});
+  HostRound(90, kPeers[0], kPublic);
+  JoinRound(91, kPeers[1]);
 }
 
 void TestTwentyCyclesLeaveNothingBehind() {
@@ -907,6 +1235,9 @@ void RunScenarios() {
   TestDlcCompatibility();
 #endif
   TestContentCompatibility();
+  TestSystemLinkNeedsNoService();
+  TestHostAnswersASearchThroughTheGame();
+  TestLanBesideOnline();
   TestRefusedInviteIsPresentedAtOnceAndTheSessionStaysUsable();
   StopOnlineNetwork();
 }
@@ -930,6 +1261,7 @@ constexpr crackdown::hooks::GuestFunction kDlcCovers = nullptr;
 namespace crackdown {
 
 online::OnlineService& Online() { return *g_service->service; }
+LocalPlay CurrentLocalPlay() { return {online::kGuestBase, 0, 60}; }
 bool OnlineRunning() { return g_service != nullptr; }
 void PumpOnlineService() { g_service->Tick(0.001); }
 void StopOnline() {}
@@ -947,8 +1279,9 @@ void WriteOnlineLog(LogBudget&, std::string_view prefix, std::string_view text, 
   g.log.push_back(std::string(prefix) + " " + std::string(text));
 }
 const GuestImage& SelectedGuest() {
-  static const hooks::GuestCalls calls{nullptr,           nullptr,     SessionOptionsStandIn,
-                                       OptionValueStandIn, kDlcFeatures, kDlcCovers, nullptr, 0};
+  static const hooks::GuestCalls calls{nullptr,            nullptr,      SessionOptionsStandIn,
+                                       OptionValueStandIn, kDlcFeatures, kDlcCovers,
+                                       0x82663C68u};
   static const GuestImage image{content::GuestBuild::kBase, "test", nullptr, &calls};
   return image;
 }
@@ -991,6 +1324,9 @@ CRACKDOWN_TEST_HOOK(sock_close, SockClose)
 CRACKDOWN_TEST_HOOK(sock_ioctl, SockIoctl)
 CRACKDOWN_TEST_HOOK(sock_bind, SockBind)
 CRACKDOWN_TEST_HOOK(sock_connect, SockConnect)
+CRACKDOWN_TEST_HOOK(sock_listen, SockListen)
+CRACKDOWN_TEST_HOOK(sock_select, SockSelect)
+CRACKDOWN_TEST_HOOK(sock_recvfrom, SockRecvFrom)
 CRACKDOWN_TEST_HOOK(invite_send, LiveInviteSend)
 
 REX_EXTERN(sock_last_error) {
@@ -1020,6 +1356,41 @@ REX_EXTERN(xam_connect) {
 REX_EXTERN(xam_last_error) { ctx.r3.u64 = kWouldBlock; }
 // As the runtime's stub: r3 is left as it came.
 REX_EXTERN(xam_register_key) {}
+REX_EXTERN(xam_recvfrom) { ctx.r3.u64 = 0xFFFFFFFF; }
+
+// (manager, read, write, except): the listener and the search socket are watched for reading.
+REX_EXTERN(fd_sets) {
+  const uint32_t manager = ctx.r3.u32;
+  StoreBE32(base + ctx.r4.u32, 0, 2);
+  StoreBE32(base + ctx.r4.u32, 4, LoadBE32(base + manager, 124));
+  StoreBE32(base + ctx.r4.u32, 8, LoadBE32(base + manager, 120));
+  StoreBE32(base + ctx.r5.u32, 0, 0);
+  StoreBE32(base + ctx.r6.u32, 0, 0);
+}
+// (socket, fd_set*). The runtime's import leaves the socket in r9 and r10, which the call to recvfrom then carries.
+REX_EXTERN(fd_isset) {
+  const uint32_t socket = ctx.r3.u32;
+  const uint32_t set = ctx.r4.u32;
+  const uint32_t count = std::min(LoadBE32(base + set, 0), 64u);
+  uint32_t found = 0;
+  for (uint32_t i = 0; i < count; ++i) found |= LoadBE32(base + set, 4 + i * 4) == socket ? 1u : 0u;
+  ctx.r3.u64 = found;
+  ctx.r9.u64 = socket;
+  ctx.r10.u64 = socket;
+}
+REX_EXTERN(lan_join) {
+  g_poll.joined = true;
+  StoreBE32(base + ctx.r3.u32, 0, kConnectError);
+}
+// (result, manager, sockaddr* from, search*)
+REX_EXTERN(lan_search_reply) {
+  g_poll.replied = true;
+  g_poll.family = LoadBE16(base + ctx.r5.u32, 0);
+  g_poll.port = LoadBE16(base + ctx.r5.u32, 2);
+  g_poll.address = LoadBE32(base + ctx.r5.u32, 4);
+  g_poll.query.assign(base + ctx.r6.u32, base + ctx.r6.u32 + 16);
+}
+REX_EXTERN(copy_bytes) { std::memmove(base + ctx.r3.u32, base + ctx.r4.u32, ctx.r5.u32); }
 
 int main() {
   const auto user_data = std::filesystem::temp_directory_path() / "crackdown_session_lifecycle_runtime_tests";

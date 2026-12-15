@@ -27,33 +27,51 @@ inline constexpr std::array<std::array<uint32_t, 2>, 2> kSyncListPairs = {{{92, 
 inline constexpr uint32_t kNodeNext = 4;
 inline constexpr uint32_t kNodeFrame = 8;
 inline constexpr uint32_t kNodeValue = 16;
+// The ocean's wave time for the next frame and for this one, and the wave buffer the height query reads.
+inline constexpr uint32_t kWaterNextTime = 280;
+inline constexpr uint32_t kWaterTime = 284;
+inline constexpr uint32_t kWaterBuffer = 360;
+
+struct WaterState {
+  uint32_t next_bits = 0;
+  uint32_t time_bits = 0;
+  uint32_t buffer = 0;
+  friend bool operator==(const WaterState&, const WaterState&) = default;
+};
 
 struct SyncTick {
   uint32_t tick = 0;
   uint32_t step_bits = 0;
   uint32_t frame_ms = 0;
+  uint32_t delta_bits = 0;  // the frame delta the title reads this tick
   uint64_t sum_bits = 0;
   bool bodies = false;
   std::array<uint32_t, 6> body_bits{};
+  std::optional<WaterState> water{};
   uint32_t held_before = 0;  // local only: held frames since the previous tick
 };
 
 // Everything before " |" is the same on both players when the tick matched; the rest is this player's own pacing.
 inline std::string SyncTickText(const SyncTick& t) {
-  char line[256];
-  int n = std::snprintf(line, sizeof(line), "tick=%u step=%08X ms=%u sum=%016llX", t.tick, t.step_bits, t.frame_ms,
-                        static_cast<unsigned long long>(t.sum_bits));
+  char line[320];
+  int n = std::snprintf(line, sizeof(line), "tick=%u step=%08X ms=%u delta=%08X sum=%016llX", t.tick, t.step_bits,
+                        t.frame_ms, t.delta_bits, static_cast<unsigned long long>(t.sum_bits));
   if (t.bodies) {
     n += std::snprintf(line + n, sizeof(line) - n, " p1=%08X,%08X,%08X p2=%08X,%08X,%08X", t.body_bits[0],
                        t.body_bits[1], t.body_bits[2], t.body_bits[3], t.body_bits[4], t.body_bits[5]);
+  }
+  if (t.water) {
+    n += std::snprintf(line + n, sizeof(line) - n, " water=%08X,%08X,%u", t.water->next_bits, t.water->time_bits,
+                       t.water->buffer);
   }
   std::snprintf(line + n, sizeof(line) - n, " | held=%u", t.held_before);
   return line;
 }
 
 inline bool SameTick(const SyncTick& a, const SyncTick& b) {
-  return a.tick == b.tick && a.step_bits == b.step_bits && a.frame_ms == b.frame_ms && a.sum_bits == b.sum_bits &&
-         a.bodies == b.bodies && (!a.bodies || a.body_bits == b.body_bits);
+  return a.tick == b.tick && a.step_bits == b.step_bits && a.frame_ms == b.frame_ms && a.delta_bits == b.delta_bits &&
+         a.sum_bits == b.sum_bits && a.bodies == b.bodies && (!a.bodies || a.body_bits == b.body_bits) &&
+         a.water == b.water;
 }
 
 class SyncTrace {
@@ -125,7 +143,7 @@ inline std::vector<SyncEntry> PairEntries(const std::map<uint32_t, uint64_t>& lo
   return out;
 }
 
-void RecordSyncTick(PPCContext& ctx, uint8_t* base, uint32_t tick, float step);
+void RecordSyncTick(PPCContext& ctx, uint8_t* base, uint32_t tick, float step, float delta);
 void NoteHeldFrame();
 void LogSyncTrace(uint8_t* base);
 

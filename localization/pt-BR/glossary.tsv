@@ -57,7 +57,7 @@ mode	Campaign	Campanha	approved
 mode	Co-op	Cooperativo / Co-op	approved	Co-op in tight labels
 mode	Solo	Solo	approved
 mode	Crimes On / Crimes Off	Crimes Ligados / Crimes Desligados	approved
-mode	System Link	System Link	approved	Xbox feature name stays
+mode	System Link	Rede Local (LAN)	approved	Local Network (LAN) in English
 mode	Xbox Live / Marketplace	Xbox Live / Marketplace	approved
 mode	Quick Match / Custom Match	Partida Rápida / Partida Personalizada	approved
 mode	OptiMatch	OptiMatch	approved

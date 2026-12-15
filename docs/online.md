@@ -21,7 +21,7 @@ Read from the Base (TU0) and Title Update 6 code and XUI scenes.
 | Agency Olympics and time trials in co-op | 2 | Base or TU6 | yes (game logic) |
 | Street Race, mini games (Rocket Tag, races, checkpoint chase) | exactly 2 | TU6 + Free-For-All (Getting Busy for the mini games) | yes (game logic) |
 | Keys to the City session type | 2 | TU6 + Free-For-All | yes, native; the port's cheats stay off online |
-| System Link (LAN broadcast) | 2 | Base or TU6 | **no, removed from the menu**: the host/join menu's System Link button is hidden and its handler is never attached (`menu_system_link.cpp`) |
+| System Link (LAN broadcast) | 2 | Base or TU6 | yes, named Local Network (LAN), the game's own LAN mode with no service ([Local Network (LAN)](#local-network-lan)); not validated in play |
 | Arena, deathmatch, star, sphere, developer sessions | 16 | none found reachable | no (left as shipped) |
 
 - One player per PC. There is no split screen.
@@ -144,9 +144,17 @@ anything reaches the service.
   means the slower player sets the pace. The `GPU performance:` line next to it names what limits the frame.
 - **Sync error trace** (temporary, `src/coop_sync_trace.cpp`): the game's sync check compares a checksum of both
   players' body positions (x + y + z of each, from frame 11 on). Each co-op tick records its step, frame time, that
-  checksum and both positions; at the first network error 8 the log gets the last 240 ticks (`[DEBUG_SAULO] sync
-  tick=...`) and the game's own local and received checksums by frame (`sync entry ... MISMATCH`). Comparing the two
-  players' tick lines (`tools/compare-coop-sync.ps1`) gives the last equal and the first divergent tick.
+  checksum, both positions, the frame delta and the ocean's wave time and buffer (`water=next,current,buffer`); at the
+  first network error 8 the log gets the last 240 ticks (`[DEBUG_SAULO] sync tick=...`) and the game's own local and
+  received checksums by frame (`sync entry ... MISMATCH`). Comparing the two players' tick lines
+  (`tools/compare-coop-sync.ps1`) gives the last equal and the first divergent tick, overall and for each field.
+  `host aborts the network game` and `the host ended the network game (message 173)` mark the host's abort, which the
+  other player reports as network error 0; `network screen leaves` names the frontend screen state that started it.
+- **Ocean in co-op:** below the wave band the game's water height adds two wave layers it reads from GPU-rendered
+  textures, and the renderer copies those back without waiting for the GPU, so two PCs read different bytes and the
+  sync check fails near the water (network error 8). In co-op the water height is the calm surface on both PCs, the
+  answer Title Update 6's own query gives in its multiplayer modes (`src/coop_ocean.h`). The rendered waves are
+  unchanged; vehicles and players float on the calm surface. Single-player keeps the wave heights.
 - **Co-op input:** each peer simulates both players from the pad input alone. While there is a co-op session the mouse
   therefore moves the right stick instead of turning the camera directly, and **Free Aim is off** (it would change
   targeting on one machine only). Both return afterwards.
@@ -184,12 +192,6 @@ anything reaches the service.
   the friend list but is not offered by the game's Invite Friend picker. The title polls `XamInviteGetAcceptedInfo`
   until the call fails, so the hook hands an accepted invitation over once (`TakeAcceptedInviteInfo`); the search-by-ID
   and QoS answers keep reading the invitation until the join ends or the 60 second expiry gives the seat back.
-- The multiplayer popup of the native menu (`join-inviteSettingsPopUp.xur` in the language-neutral
-  `XUIFrontEnd/Scene.xzp`) has no System Link entry: Up and Down skip it, the four remaining entries use the
-  spacing of the game's other two-button popups and the control sits off the canvas. The scene is rebuilt from the
-  player's own file (`RemoveSystemLinkEntry`) with the Online wording of every language, and with the
-  Portuguese build; the control itself is still in the scene, and the title's handler for it is hooked too
-  (`menu_system_link.cpp`) so it hides the button if the scene is ever the shipped one.
 - "View Gamercard" shows the player's name and status in the Guide, nothing else.
 - **F3** switches the ping display (round trip to the partner, below the FPS counter).
 
@@ -233,6 +235,62 @@ between the two players' logs names the classes that diverged. A party member sh
 player arrives; before that it reads "Connecting", with the transport and ping. Before writing, public IPv4 addresses and friend codes become tags that
 only match within one run (`src/online_log.cpp`). Session and connection state changes also go to the diagnostic
 history that crash reports include (category `online`). The token is never logged.
+
+## Local Network (LAN)
+
+The game's original Xbox 360 System Link, named Local Network (LAN) in every menu language (`tools/localization/
+online_names.py`, and the pt-BR catalogs for Brazilian Portuguese). The game runs its own search, host and join code,
+and the port carries its traffic between the two PCs. Nothing goes to the online service, no account takes part, and
+**Online play** can be on or off: online co-op and Local Network are in the same menu, and neither needs a launch
+option.
+
+- **Start and stop** (`src/system_link.cpp`): the game's network start for a session without Xbox LIVE opens System
+  Link (824613C8 in Base, 824B38E8 in TU6), and its network shutdown closes it (82460D60 / 824B3280). Only one of an
+  online session and System Link is open at a time.
+- **The game's protocol** is unchanged: search and reply broadcasts on UDP port 1001, a TCP stream on 1002, VDP
+  datagrams on port 1000 and join-in-progress on 7940. These stay inside the port (`GuestSockets`), so the PC binds
+  nothing at those numbers.
+- **Between PCs** (`src/netplay/lan_session.cpp`): every packet has a 32-byte header with a magic, protocol version,
+  port build, guest version, content mask, frame rate cap, instance id and sequence number. UDP 31001 is shared by the
+  copies on a PC for the broadcasts, and each copy also takes the first free of UDP 31002-31005. Broadcasts go to each
+  network's subnet, to 255.255.255.255 and to this PC's own data ports. Packets from outside the local network, and
+  malformed or oversized ones, are dropped.
+- **Compatibility:** a copy with another port build, game version or content never becomes a peer. A host answers its
+  search with a refusal, and the searching player sees the reason on screen.
+- **Frame rate:** the packets carry each copy's cap, and both agree 30 or 60 before the shared simulation steps, as
+  online co-op does.
+- **Identity:** the runtime gives every PC the same XUID, so while System Link is open the game is told one per running
+  copy. Both players keep the runtime's default player name.
+- **Firewall:** UDP 31001-31005 must be able to reach the game from the local network. The port changes no firewall
+  setting. Windows asks the first time; a direct cable between two PCs is usually treated as a **Public** network, so
+  allow that too for such a setup, or mark the network Private.
+- **Online options in the menu:** they need Online play on and connected. When the host/join popup opens without
+  that, a notice in the game language says whether Online play is off or the service is not connected, and that Local
+  Network games are still available.
+- **Log lines** start with `[SYSLINK]`: discovery started, peer found or gone, session found, connected (role, peer
+  frame rate, ping), refused, closed, and the popup's online state (`multiplayer menu online=`). The `Frame rate:`,
+  lockstep and network error lines name the mode (`System Link` or `Online`).
+
+### Testing Local Network
+
+Two instances on one PC, with no Internet connection needed:
+
+```powershell
+.\tools\online-instance.ps1 -Name a
+.\tools\online-instance.ps1 -Name b
+```
+
+`-Lan` may be added to leave out the online summary lines; it changes no setting, so an instance keeps its Online play
+choice. In both, open the game's multiplayer menu and choose **Host/Join Local Network Game**; host in A and join from
+B.
+
+Between two PCs without the Internet:
+
+1. Connect both to the same router or switch, with its Internet cable unplugged, or join them with one network cable.
+2. Put the same build of the port on both, with the same game files, game version and DLC.
+3. Start both, allow Crackdown through the firewall if asked, host on one and join from the other.
+4. Play for several minutes: movement, combat, vehicles, leaving and hosting again. Keep both logs, and compare the
+   `Frame rate:`, `Co-op pacing:` and `[SYSLINK]` lines.
 
 ## The online service
 
@@ -298,6 +356,8 @@ against the Worker logic on loopback (Node 22.13 or later).
   the world and the main loop's post-update work, so a running two-PC match has not validated gameplay yet. 60 FPS is not declared working in play until that manual
   test passes; the `Frame rate:` line, the shared frame number and the `Co-op pacing:` line (speed near 1.000x on both
   machines) are the evidence to compare between the two.
-- **System Link** is not offered: the button is hidden in the host/join menu (see the table above).
+- **Local Network (LAN)** is covered headlessly (`netplay_lan_session_tests`, and `crackdown_session_*_runtime_tests`,
+  which run the game's own stream connect and the host's own search poll, select and recvfrom over it, in Base and
+  TU6). No game has been played over it, between two instances or two PCs, on either platform.
 - Session calls complete the title's XOVERLAPPED; no APC is delivered (none was found that the game uses).
 - The Guide replacement sends no XN_SYS_UI notification.

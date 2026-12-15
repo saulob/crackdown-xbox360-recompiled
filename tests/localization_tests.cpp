@@ -23,7 +23,6 @@
 #include "localization/text_catalog.h"
 #include "localization/text_formats.h"
 #include "localization/xur_layout.h"
-#include "localization/xur_menu.h"
 #include "localization/xur_text.h"
 
 using namespace crackdown::localization;
@@ -808,12 +807,7 @@ void TestRealMenuGeometry() {
 }
 
 // The multiplayer popup of the shipped game: the entries a player can reach, in the order Down walks them.
-struct PopupWalk {
-  std::vector<std::string> down;
-  std::vector<std::string> up;
-};
-
-PopupWalk WalkPopup(const std::vector<XurElement>& elements, std::string_view start) {
+std::vector<std::string> WalkPopup(const std::vector<XurElement>& elements, std::string_view start, bool down) {
   const auto get = [&](std::string_view id) -> const XurElement* {
     for (const XurElement& e : elements) {
       if (e.id == id) {
@@ -822,19 +816,11 @@ PopupWalk WalkPopup(const std::vector<XurElement>& elements, std::string_view st
     }
     return nullptr;
   };
-  PopupWalk walk;
+  std::vector<std::string> walk;
   const XurElement* at = get(start);
   for (size_t guard = 0; at && guard < 16; ++guard) {
-    walk.down.push_back(at->id);
-    at = get(at->nav_down);
-    if (at && at->id == start) {
-      break;
-    }
-  }
-  at = get(start);
-  for (size_t guard = 0; at && guard < 16; ++guard) {
-    walk.up.push_back(at->id);
-    at = get(at->nav_up);
+    walk.push_back(at->id);
+    at = get(down ? at->nav_down : at->nav_up);
     if (at && at->id == start) {
       break;
     }
@@ -842,116 +828,131 @@ PopupWalk WalkPopup(const std::vector<XurElement>& elements, std::string_view st
   return walk;
 }
 
-void CheckPopupWithoutSystemLink(const std::vector<uint8_t>& original, const std::vector<uint8_t>& scene,
-                                 float expected_width) {
-  const auto before = ReadXurElements(original);
-  const auto after = ReadXurElements(scene);
-  CHECK(!before.empty() && before.size() == after.size());
-  for (size_t i = 0; i < before.size() && i < after.size(); ++i) {
-    CHECK(before[i].id == after[i].id && before[i].class_name == after[i].class_name);
-    CHECK(before[i].x == after[i].x && before[i].height == after[i].height);
-  }
-  const std::vector<std::string> reachable = {"inviteFriendButton", "joinFriendButton", "invitePlayerButton",
-                                              "JoinPlayerButton"};
-  const PopupWalk from_top = WalkPopup(after, "inviteFriendButton");
-  CHECK(from_top.down == reachable);
-  const PopupWalk from_bottom = WalkPopup(after, "JoinPlayerButton");
-  CHECK(from_bottom.up == (std::vector<std::string>{"JoinPlayerButton", "invitePlayerButton", "joinFriendButton",
-                                                    "inviteFriendButton"}));
-  size_t navigable = 0;
-  float previous_y = 0;
-  for (const XurElement& e : after) {
-    if (e.class_name != "XuiNavButton") {
-      continue;
-    }
-    // Nothing points at the System Link control, and it is not on the canvas.
-    CHECK(e.nav_up != "host_joinSystemLink" && e.nav_down != "host_joinSystemLink");
-    if (e.id == "host_joinSystemLink") {
-      CHECK(e.y > 720.0f);
-      continue;
-    }
-    ++navigable;
-    CHECK(e.width == expected_width && e.y > previous_y && e.y + e.height <= 720.0f);
-    CHECK(e.y >= 320.0f && e.y <= 470.0f);
-    if (previous_y > 0) {
-      CHECK(e.y - previous_y == 47.0f);
-    }
-    previous_y = e.y;
-  }
-  CHECK(navigable == 4);
+// Whether a name or a scene key belongs to System Link.
+bool NamesSystemLink(std::string_view name) {
+  std::string upper(name);
+  std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+  return upper.find("SYSLINK") != std::string::npos || upper.find("SYSTEMLINK") != std::string::npos ||
+         upper.find("SYSTEM_LINK") != std::string::npos;
 }
 
-void TestSystemLinkEntryRemoved() {
+std::map<std::string, std::u16string> SystemLinkTexts(std::span<const uint8_t> table) {
+  std::map<std::string, std::u16string> out;
+  const auto parsed = ReadStringTable(table);
+  for (size_t i = 0; parsed && i < parsed->names.size() && i < parsed->strings.size(); ++i) {
+    if (NamesSystemLink(parsed->names[i])) {
+      out[parsed->names[i]] = parsed->strings[i];
+    }
+  }
+  return out;
+}
+
+std::map<std::string, std::u16string> SystemLinkSceneTexts(std::span<const uint8_t> scene) {
+  std::map<std::string, std::u16string> out;
+  const auto archive = ReadArchive(scene);
+  for (size_t i = 0; archive && i < archive->files.size(); ++i) {
+    const auto& [name, bytes] = archive->files[i];
+    const std::string file = Utf16ToUtf8(name);
+    if (!file.ends_with(".xus")) {
+      continue;
+    }
+    const auto strings = ReadSceneStrings(bytes);
+    for (size_t k = 0; strings && k < strings->pairs.size(); ++k) {
+      const std::string key = file + "|" + Utf16ToUtf8(strings->pairs[k].first);
+      if (NamesSystemLink(key)) {
+        out[key] = strings->pairs[k].second;
+      }
+    }
+  }
+  return out;
+}
+
+void TestSystemLinkMenuIsShipped() {
   const auto neutral = ReadBytes(RepoRoot() / "game" / "assets" / "XUIFrontEnd" / "Scene.xzp");
   if (!neutral) {
     std::printf("skip: the neutral Scene.xzp is not under game/assets\n");
     return;
   }
-  std::printf("the multiplayer popup loses its System Link entry; four entries stay, reachable, with no gap\n");
-  const auto archive = ReadArchive(*neutral);
-  const auto built = BuildTrimmedNeutralScene(*neutral);
-  const auto trimmed = built ? ReadArchive(built->bytes) : std::nullopt;
-  CHECK(archive && trimmed && built->stats.replaced == 1 && archive->files.size() == trimmed->files.size());
-  if (!archive || !trimmed) {
-    return;
-  }
-  const std::u16string popup = u"join-inviteSettingsPopUp.xur";
-  const std::vector<uint8_t>* original = nullptr;
-  for (size_t i = 0; i < archive->files.size(); ++i) {
-    CHECK(archive->files[i].first == trimmed->files[i].first);
-    if (archive->files[i].first == popup) {
-      original = &archive->files[i].second;
-      CHECK(archive->files[i].second != trimmed->files[i].second);
-      CheckPopupWithoutSystemLink(archive->files[i].second, trimmed->files[i].second, 615.0f);
-      CHECK(!RemoveSystemLinkEntry(trimmed->files[i].second));
-    } else {
-      CHECK(archive->files[i].second == trimmed->files[i].second);
-    }
-  }
-  CHECK(original != nullptr);
-  if (!original) {
-    return;
-  }
-  // The shipped popup walks all five entries in a ring.
-  const auto shipped = ReadXurElements(*original);
-  CHECK(WalkPopup(shipped, "inviteFriendButton").down.size() == 5);
-
-  std::printf("a scene that is not the shipped popup is left alone\n");
-  CHECK(!RemoveSystemLinkEntry({}));
-  CHECK(!RemoveSystemLinkEntry(std::vector<uint8_t>(64, 0)));
-  for (const auto& [name, bytes] : archive->files) {
-    if (name != popup && Utf16ToUtf8(name).ends_with(".xur")) {
-      CHECK(!RemoveSystemLinkEntry(bytes));
-    }
-  }
-  std::vector<uint8_t> renamed = *original;
-  for (const XurElement& e : shipped) {
-    if (e.id == "joinFriendButton") {
-      renamed[e.nav_up_offset + 1] ^= 0x01;
-    }
-  }
-  CHECK(!RemoveSystemLinkEntry(renamed));
-  CHECK(BuildTrimmedNeutralScene(std::vector<uint8_t>(16, 1)) == std::nullopt);
-
-  std::printf("the Portuguese menus: same popup, still four entries, still no gap\n");
-  const auto portuguese = BuildNeutralScene(*neutral, PortugueseCatalog(CatalogKind::kScenes));
-  const auto pt_archive = portuguese ? ReadArchive(portuguese->bytes) : std::nullopt;
-  CHECK(pt_archive.has_value());
-  for (size_t i = 0; pt_archive && i < pt_archive->files.size(); ++i) {
-    if (pt_archive->files[i].first != popup) {
+  std::printf("the Portuguese menus keep the shipped System Link entry, screens and navigation\n");
+  const auto built = BuildNeutralScene(*neutral, PortugueseCatalog(CatalogKind::kScenes));
+  const auto before = ReadArchive(*neutral);
+  const auto after = built ? ReadArchive(built->bytes) : std::nullopt;
+  CHECK(before && after && before->files.size() == after->files.size());
+  size_t screens = 0;
+  for (size_t i = 0; before && after && i < before->files.size(); ++i) {
+    const std::string name = Utf16ToUtf8(before->files[i].first);
+    if (name != "join-inviteSettingsPopUp.xur" && name != "SystemLinkHostJoin.xur" &&
+        name != "matchSelectionSysLink.xur") {
       continue;
     }
-    const auto elements = ReadXurElements(pt_archive->files[i].second);
-    float width = 0;
-    for (const XurElement& e : elements) {
-      if (e.id == "inviteFriendButton") {
-        width = e.width;
+    ++screens;
+    const auto a = ReadXurElements(before->files[i].second);
+    const auto b = ReadXurElements(after->files[i].second);
+    CHECK(!a.empty() && a.size() == b.size());
+    for (size_t k = 0; k < a.size() && k < b.size(); ++k) {
+      CHECK(a[k].id == b[k].id && a[k].x == b[k].x && a[k].y == b[k].y && a[k].height == b[k].height);
+      CHECK(a[k].nav_up == b[k].nav_up && a[k].nav_down == b[k].nav_down);
+    }
+    if (name == "join-inviteSettingsPopUp.xur") {
+      CHECK(WalkPopup(b, "inviteFriendButton", true) ==
+            (std::vector<std::string>{"inviteFriendButton", "joinFriendButton", "invitePlayerButton",
+                                      "JoinPlayerButton", "host_joinSystemLink"}));
+      CHECK(WalkPopup(b, "inviteFriendButton", false).size() == 5);
+      for (const XurElement& e : b) {
+        if (e.id == "host_joinSystemLink") {
+          CHECK(e.y + e.height <= 720.0f);
+        }
       }
     }
-    CHECK(width >= 615.0f);
-    CheckPopupWithoutSystemLink(*original, pt_archive->files[i].second, width);
-    const XurElement* invite = FindXurElement(elements, "join-inviteSettingsPopUp.inviteFriendButton");
-    CHECK(invite && invite->text == u"Convidar um Amigo");
+  }
+  CHECK(screens == 3);
+
+  std::printf("every language names System Link Local Network (LAN) and keeps the rest of its menus as shipped\n");
+  const std::vector<std::string> visible = {
+      "IDS_SYSTEM_LINK", "IDS_XUIFE_SCREEN_MATCHMAKING_GAME_OPTIONS_SYSTEM_LINK", "IDS_HELP_JOIN_INVITE_SYSLINK",
+      "join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text",
+      "SystemLinkHostJoin.xus|systemLinkHostJoin.pageTitle.Text",
+      "Matchmaking\\Arena Game Options.xus|Matchmaking - Arena Game Options.Connection.ItemsText"};
+  const auto expected = [](const std::string& language, const std::map<std::string, std::u16string>& shipped) {
+    std::map<std::string, std::u16string> out = shipped;
+    for (auto& [key, text] : out) {
+      if (const auto lan = OnlineText(language, key)) text = std::u16string(*lan);
+    }
+    return out;
+  };
+  for (const std::string& key : visible) {
+    const Catalog& catalog = PortugueseCatalog(key.starts_with("IDS_") ? CatalogKind::kGameStrings : CatalogKind::kScenes);
+    const auto row = catalog.rows.find(key);
+    CHECK(row != catalog.rows.end() && !row->second.keep_english &&
+          (row->second.text.find("rede local") != std::string::npos ||
+           row->second.text.find("REDE LOCAL") != std::string::npos ||
+           row->second.text.find("Rede Local") != std::string::npos));
+  }
+  for (const char* language : {"cs-CZ", "de-DE", "en-US", "es-ES", "es-LA", "fr-FR", "hu-HU", "it-IT", "ja-JP", "ko-KR",
+                               "pl-PL", "sk-SK", "zh-TW"}) {
+    for (const std::string& key : visible) {
+      const auto lan = OnlineText(language, key);
+      const bool names_lan = !key.ends_with(".Text");  // the button and title name it in the language's own words
+      CHECK(lan && (!names_lan || lan->find(u"LAN") != std::u16string_view::npos));
+    }
+    const fs::path local = RepoRoot() / "game" / "assets" / "Local" / language;
+    const auto strings = ReadBytes(local / "GameStrings.str");
+    const auto scene = ReadBytes(local / "XUIFrontEnd" / "Scene.xzp");
+    CHECK(strings && scene);
+    if (!strings || !scene) {
+      continue;
+    }
+    const auto shipped_strings = SystemLinkTexts(*strings);
+    const auto shipped_scenes = SystemLinkSceneTexts(*scene);
+    CHECK(!shipped_strings.empty() && !shipped_scenes.empty());
+    for (const auto& [key, text] : shipped_strings) {
+      CHECK(!text.empty());
+    }
+    const auto built_strings = BuildOnlineStrings(*strings, language);
+    const auto built_scene = BuildOnlineScenes(*scene, language);
+    CHECK(built_strings && built_scene);
+    CHECK(built_strings && SystemLinkTexts(built_strings->bytes) == expected(language, shipped_strings));
+    CHECK(built_scene && SystemLinkSceneTexts(built_scene->bytes) == expected(language, shipped_scenes));
   }
 }
 
@@ -1021,7 +1022,7 @@ void TestRealGameFiles() {
   }
   std::printf("the player's English files: every row applies, none stale, every token kept\n");
   const auto built_strings = BuildStringTable(*strings, PortugueseCatalog(CatalogKind::kGameStrings));
-  CHECK(built_strings && built_strings->stats.replaced == 1410 && built_strings->stats.kept == 121 &&
+  CHECK(built_strings && built_strings->stats.replaced == 1412 && built_strings->stats.kept == 119 &&
         built_strings->stats.stale == 0 && built_strings->stats.untouched == 0);
   if (built_strings) {
     CheckStringTableTokens(*strings, built_strings->bytes);
@@ -1090,7 +1091,7 @@ int main() {
   TestOnlineWording();
   TestTokens();
   TestRealMenuGeometry();
-  TestSystemLinkEntryRemoved();
+  TestSystemLinkMenuIsShipped();
   TestStringFallbacks();
   TestRealGameFiles();
   return check::Finish("localization_tests");

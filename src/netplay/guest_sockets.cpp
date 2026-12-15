@@ -216,16 +216,21 @@ int64_t GuestSockets::SendTo(uint32_t handle, uint32_t address, uint16_t port, c
     return -1;
   }
   EnsurePort(socket);
-  // As UDP does, a datagram to nobody in the session (a System Link broadcast, say) is sent into the void.
+  // As UDP does, a datagram to nobody in the session is sent into the void.
   const NetRoute* route = RouteByAddress(routes, address);
-  if (!route) return int64_t(size);
+  const bool broadcast = address == kBroadcastAddress;
+  if (!route && !broadcast) return int64_t(size);
   LobbyDatagram datagram;
   datagram.from_port = socket.port;
   datagram.to_port = port;
   datagram.data.reserve(size + 1);
   datagram.data.push_back(kChannelDatagram);
   datagram.data.insert(datagram.data.end(), data, data + size);
-  link.Send(route->slot, datagram);
+  if (broadcast) {
+    link.Broadcast(datagram);
+  } else {
+    link.Send(route->slot, datagram);
+  }
   return int64_t(size);
 }
 
@@ -336,6 +341,17 @@ bool GuestSockets::PeerName(uint32_t handle, uint32_t& address, uint16_t& port) 
 uint16_t GuestSockets::LocalPort(uint32_t handle) const {
   const auto it = sockets_.find(handle);
   return it == sockets_.end() ? 0 : it->second.port;
+}
+
+bool GuestSockets::Listening(uint16_t port) const {
+  return std::any_of(sockets_.begin(), sockets_.end(),
+                     [port](const auto& e) { return e.second.listening && e.second.port == port; });
+}
+
+bool GuestSockets::HasStream(int slot) const {
+  return std::any_of(streams_.begin(), streams_.end(), [slot](const auto& e) {
+    return std::get<0>(e.first) == slot && !e.second.stream.failed() && !e.second.stream.finished();
+  });
 }
 
 bool GuestSockets::Signal(const Socket& socket) const {

@@ -34,6 +34,7 @@
 #include "frame_timing.h"
 #include "glyph_overlay.h"
 #include "guest_hooks.h"
+#include "guest_image.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "hang_watchdog.h"
@@ -41,7 +42,11 @@
 #include "lockstep_timing.h"
 #include "mouse_look.h"
 #include "online_bridge.h"
+#include "online_log.h"
+#include "online_refusal_text.h"
+#include "session_exit.h"
 #include "settings.h"
+#include "system_link.h"
 
 namespace {
 
@@ -76,6 +81,7 @@ int g_logged_rate = -1;
 bool g_logged_lockstep = false;
 bool g_logged_agreed = false;
 uint32_t g_seen_session = 0;
+uint64_t g_seen_partner = 0;
 bool g_was_lockstep = false;
 std::atomic<bool> g_lockstep{false};
 crackdown::coop::Agreement g_agreement;
@@ -135,6 +141,11 @@ void StoreGuest32(uint8_t* base, uint32_t addr, uint32_t value) {
 
 float LoadBEFloat(uint8_t* base, uint32_t addr) {
   return std::bit_cast<float>(LoadGuest32(base, addr));
+}
+
+float FrameDeltaSeconds(uint8_t* base) {
+  return LoadBEFloat(base, crackdown::Layout().time_scale) *
+         std::bit_cast<float>(g_step_bits.load(std::memory_order_relaxed));
 }
 
 uint8_t* GuestByte(uint8_t* base, uint32_t addr) {
@@ -248,9 +259,11 @@ void LogFrameRate(bool lockstep, int selected_rate, int session_rate, bool agree
   g_logged_agreed = agreed;
   if (lockstep) {
     if (agreed) {
-      REXLOG_INFO("Frame rate: {} co-op session, {} simulation and presentation", RateLabel(session_rate), session_rate);
+      REXLOG_INFO("Frame rate: {} co-op session ({}), {} simulation and presentation", RateLabel(session_rate),
+                  crackdown::MultiplayerModeName(), session_rate);
     } else {
-      REXLOG_INFO("Frame rate: {} selected, co-op waiting for the other player's frame rate", RateLabel(selected_rate));
+      REXLOG_INFO("Frame rate: {} selected, {} co-op waiting for the other player's frame rate", RateLabel(selected_rate),
+                  crackdown::MultiplayerModeName());
     }
   } else if (selected_rate == crackdown::kFrameRateUnlimited) {
     REXLOG_INFO("Frame rate: unlimited, game time follows the measured frame time");
@@ -260,6 +273,18 @@ void LogFrameRate(bool lockstep, int selected_rate, int session_rate, bool agree
     REXLOG_INFO("Frame rate: {} FPS, {} vblank(s) per frame", selected_rate,
                 crackdown::PresentIntervalFor(selected_rate));
   }
+}
+
+void LeaveFailedSession(PPCContext& ctx, uint8_t* base) {
+  static crackdown::SessionExit session_exit;
+  const crackdown::GuestLayout& layout = crackdown::Layout();
+  const auto step = session_exit.Run(ctx, base, layout, *crackdown::SelectedGuest().calls, double(NowNs()) * 1e-9);
+  if (step == crackdown::SessionExit::Step::kNone) return;
+  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "leaving the failed network game mode={} step={} frame={}",
+                         crackdown::MultiplayerModeName(),
+                         step == crackdown::SessionExit::Step::kAccept ? "dialog ok" : "main menu",
+                         crackdown::lockstep::LogicalTick(base, layout));
+  if (step == crackdown::SessionExit::Step::kAccept) crackdown::ShowOnlineRefusal("network_game_ended");
 }
 
 }  // namespace
@@ -272,6 +297,11 @@ void crackdown::hooks::FrameLoop(PPCContext& ctx, uint8_t* base, GuestFunction o
     g_seen_session = session;
     g_logged_agreed = false;
     g_agreement.Reset();
+  }
+  // A different System Link partner in the same session agrees its own rate.
+  if (const uint64_t partner = lockstep ? crackdown::SystemLinkPartner() : 0; partner && partner != g_seen_partner) {
+    if (g_seen_partner) g_agreement.Reset();
+    g_seen_partner = partner;
   }
   const int selected_rate = SelectedFrameRate();
   const bool peer_present = lockstep && !g_agreement.agreed() && crackdown::CoopPeerPresent();
@@ -293,6 +323,7 @@ void crackdown::hooks::FrameLoop(PPCContext& ctx, uint8_t* base, GuestFunction o
   crackdown::NoteGuestFrame();
   crackdown::PumpOnlineNetwork();
   crackdown::NoteLockstepFrame(lockstep, crackdown::lockstep::LogicalTick(base, crackdown::Layout()));
+  LeaveFailedSession(ctx, base);
   original(ctx, base);
   if (!lockstep) {
     g_pacing.Stop();
@@ -324,7 +355,7 @@ void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFun
     return;
   }
   g_pacing.Update();
-  crackdown::coop::RecordSyncTick(ctx, base, tick, float(step));
+  crackdown::coop::RecordSyncTick(ctx, base, tick, float(step), FrameDeltaSeconds(base));
 }
 
 // The frame delta getter. With the fixed step on (30), the original always returns timescale/30, the same value
@@ -332,8 +363,7 @@ void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFun
 // rates; it is what keeps camera and animation on the same compensated clock as the simulation update. The time scale
 // is a float, 1.0 unless the game scales time.
 void crackdown::hooks::FrameDelta(PPCContext& ctx, uint8_t* base) {
-  ctx.f1.f64 = double(LoadBEFloat(base, crackdown::Layout().time_scale) *
-                      std::bit_cast<float>(g_step_bits.load(std::memory_order_relaxed)));
+  ctx.f1.f64 = double(FrameDeltaSeconds(base));
 }
 
 void crackdown::hooks::TimingUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {

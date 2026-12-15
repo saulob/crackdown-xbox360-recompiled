@@ -1,0 +1,10 @@
+# Base guest: kind role symbol
+hook ocean_height sub_825D44D0
+run tiled_offset sub_825A7068
+run floor sub_82AB5EC8
+run wave_clock sub_825CD930
+host frame_delta sub_8254C568
+host wave_setup sub_825CDD08
+value kTitleUpdate6 0
+value kGameModeGlobal 0
+value kMultiplayerObjectGlobal 0

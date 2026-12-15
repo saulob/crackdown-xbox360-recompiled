@@ -76,8 +76,12 @@ std::vector<LocatorDescriptor> Tu6LocatorInventory() {
       {0x7D8802A6u, 0x487EEA65u, 0x9421FF80u, 0x3D6082E8u, 0x814B9A14u, 0x896A000Du, 0x2B0B0000u, 0x419A001Cu});
   add("Orb map", "OrbListDescriptorShown", kExp, 0x824324E0u,
       {0x7D8802A6u, 0x48715045u, 0x9421FF40u, 0x3FE082E8u, 0x7C7A1B78u, 0x807FB3DCu, 0x2B030000u, 0x409A0010u});
-  add("Online menu", "SystemLinkHandlerBound", kExp, 0x8271C328u,
+  add("System Link", "NetworkStart", kExp, 0x824B38E8u,
+      {0x7D8802A6u, 0x48693C45u, 0x9421FF70u, 0x3D6082E8u, 0x908100ACu, 0x7CDD3378u, 0x3BC00001u, 0x57AA063Eu});
+  add("System Link", "MultiplayerMenuBuilt", kExp, 0x8271C328u,
       {0x7D8802A6u, 0x4842B1F9u, 0x9421FF50u, 0x3B800000u, 0xF8A100D0u, 0x3D60820Fu, 0xF8C100D8u, 0x7C7B1B78u});
+  add("System Link", "NetworkStop", kExp, 0x824B3280u,
+      {0x7D8802A6u, 0x486942B1u, 0x9421FF00u, 0x3B800000u, 0x8964000Cu, 0x7C7B1B78u, 0x2B0B0000u, 0x3FA082E8u});
   return inventory;
 }
 

@@ -6,10 +6,14 @@
 
 #include <imgui.h>
 
+#include "launcher_l10n.h"
 #include "trg/platform.h"
 
 namespace trg::update {
 namespace {
+
+using crackdown::Tr;
+using crackdown::TrFormat;
 
 bool Visible(const UpdateSnapshot& snapshot) {
   return snapshot.state == UpdateState::kAvailable || snapshot.state == UpdateState::kDownloading ||
@@ -94,22 +98,22 @@ UpdateUiAction DrawUpdateBanner(const UpdateSnapshot& snapshot, const trg::Theme
 
   switch (snapshot.state) {
     case UpdateState::kChecking:
-      title = "Checking for updates";
+      title = Tr("Checking for updates");
       break;
     case UpdateState::kAvailable:
-      title = "Update available";
+      title = Tr("Update available");
       break;
     case UpdateState::kDownloading:
-      title = "Downloading update";
+      title = Tr("Downloading update");
       break;
     case UpdateState::kVerifying:
-      title = "Verifying update";
+      title = Tr("Verifying update");
       break;
     case UpdateState::kReadyToRestart:
-      title = "Update ready";
+      title = Tr("Update ready");
       break;
     case UpdateState::kFailed:
-      title = snapshot.retry_check ? "Update check failed" : "Update failed";
+      title = Tr(snapshot.retry_check ? "Update check failed" : "Update failed");
       break;
     default:
       break;
@@ -120,10 +124,10 @@ UpdateUiAction DrawUpdateBanner(const UpdateSnapshot& snapshot, const trg::Theme
     ImGui::TextUnformatted(title.c_str());
     ImGui::PopFont();
     ImGui::PushFont(regular, 11.5f * s);
-    const float link_width = ImGui::CalcTextSize("Release notes").x;
+    const float link_width = ImGui::CalcTextSize(Tr("Release notes")).x;
     ImGui::SameLine();
     ImGui::SetCursorPosX(std::max(padding, width - padding - link_width));
-    if (ImGui::TextLink("Release notes")) {
+    if (ImGui::TextLink(Tr("Release notes"))) {
       trg::OpenUrl(snapshot.release_url);
     }
     ImGui::PopFont();
@@ -132,48 +136,55 @@ UpdateUiAction DrawUpdateBanner(const UpdateSnapshot& snapshot, const trg::Theme
   }
 
   if (snapshot.state == UpdateState::kChecking) {
-    WrappedText("Contacting GitHub...", body_size, regular, theme.dim, wrap_width);
+    WrappedText(Tr("Contacting GitHub..."), body_size, regular, theme.dim, wrap_width);
   } else if (snapshot.state == UpdateState::kAvailable) {
-    detail = "Version " + snapshot.latest_version + " is available";
+    detail = TrFormat("Version %s is available", {snapshot.latest_version});
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
-    detail = "You are using " + snapshot.current_version;
+    detail = TrFormat("You are using %s", {snapshot.current_version});
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
     if (snapshot.install_supported) {
-      if (AccentButton("UPDATE NOW", theme, ImVec2(-FLT_MIN, button_height))) {
+      if (AccentButton(Tr("UPDATE NOW"), theme, ImVec2(-FLT_MIN, button_height))) {
         action = UpdateUiAction::kDownload;
       }
     } else {
-      WrappedText(snapshot.install_unsupported_reason.empty() ? "Automatic installation is not available."
-                                                              : snapshot.install_unsupported_reason,
+      WrappedText(Tr(snapshot.install_unsupported_reason.empty() ? std::string("Automatic installation is not available.")
+                                                                 : snapshot.install_unsupported_reason),
                   body_size, regular, theme.dim, wrap_width);
     }
   } else if (snapshot.state == UpdateState::kDownloading) {
-    detail = snapshot.progress >= 0.0f
-                 ? "Downloading update " + std::to_string(int(std::clamp(snapshot.progress, 0.0f, 1.0f) * 100.0f + 0.5f)) +
-                       "%"
-                 : "Downloading update";
+    detail = Tr("Downloading update");
+    if (snapshot.progress >= 0.0f) {
+      detail += " " + std::to_string(int(std::clamp(snapshot.progress, 0.0f, 1.0f) * 100.0f + 0.5f)) + "%";
+    }
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, theme.accent);
     ImGui::ProgressBar(std::clamp(snapshot.progress, 0.0f, 1.0f), ImVec2(-FLT_MIN, 6.0f * s), "");
     ImGui::PopStyleColor();
   } else if (snapshot.state == UpdateState::kVerifying) {
-    WrappedText("Checking the download and preparing the files.", body_size, regular, theme.dim, wrap_width);
+    WrappedText(Tr("Checking the download and preparing the files."), body_size, regular, theme.dim, wrap_width);
   } else if (snapshot.state == UpdateState::kReadyToRestart) {
-    detail = "Version " + snapshot.latest_version + " is ready. The launcher will restart.";
+    detail = TrFormat("Version %s is ready. The launcher will restart.", {snapshot.latest_version});
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
-    if (AccentButton("RESTART TO UPDATE", theme, ImVec2(-FLT_MIN, button_height))) {
+    if (AccentButton(Tr("RESTART TO UPDATE"), theme, ImVec2(-FLT_MIN, button_height))) {
       action = UpdateUiAction::kRestart;
     }
   } else if (snapshot.state == UpdateState::kFailed) {
-    WrappedText(snapshot.retry_check ? "Check your connection and try again." : snapshot.error, body_size, regular,
-                theme.dim, wrap_width);
+    WrappedText(Tr(snapshot.error), body_size, regular, theme.dim, wrap_width);
     if (snapshot.retry_available) {
       ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
-      if (AccentButton("RETRY", theme, ImVec2(-FLT_MIN, button_height))) {
+      const long long wait = snapshot.retry_at - UnixSeconds();
+      if (wait > 0) {
+        const std::string text = wait >= 120 ? TrFormat("Try again in %s min", {std::to_string((wait + 59) / 60)})
+                                             : TrFormat("Try again in %s s", {std::to_string(wait)});
+        WrappedText(text, body_size, regular, theme.dim, wrap_width);
+      }
+      ImGui::BeginDisabled(wait > 0);
+      if (AccentButton(Tr("RETRY"), theme, ImVec2(-FLT_MIN, button_height))) {
         action = UpdateUiAction::kRetry;
       }
+      ImGui::EndDisabled();
     }
   }
 

@@ -1,0 +1,14 @@
+# Title Update 6 guest: kind role symbol
+run host_abort sub_82407708
+run abort_send sub_824C8448
+run abort_received sub_824C8368
+host guest_sleep sub_827CCB08
+host lan_signal sub_823B8C80
+host broadcast sub_824BA7F0
+host send_to_host sub_824BA200
+host network_error sub_82406A78
+value kTitleUpdate6 1
+value kNetworkGlobal 0x82E79C44
+value kNetworkRunning 0x82E2C020
+value kSessionGlobal 0x82E7B33C
+value kLanManagerGlobal 0x82E7B334

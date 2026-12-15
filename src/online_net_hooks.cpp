@@ -1,5 +1,5 @@
-// The title's XNet and socket imports while a LIVE session is open: peers are synthetic XNet addresses, and the session's
-// stream and VDP sockets are GuestSockets handles whose traffic goes through online_bridge.cpp.
+// The title's XNet and socket imports while a LIVE or System Link session is open: peers are synthetic XNet addresses,
+// and the session's sockets are GuestSockets handles whose traffic goes through online_bridge.cpp.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -32,6 +32,7 @@
 #include "socket_select.h"
 #include "socket_trace.h"
 #include "sync_checksum_dump.h"
+#include "system_link.h"
 
 namespace crackdown {
 namespace {
@@ -43,8 +44,11 @@ constexpr uint32_t kSocketError = 0xFFFFFFFF;
 constexpr uint32_t kSockStream = 1;
 constexpr uint32_t kSockDgram = 2;
 constexpr uint32_t kTcp = 6;
+constexpr uint32_t kUdp = 17;
 constexpr uint32_t kVdp = 254;
 constexpr uint32_t kTooManySockets = 10024;  // WSAEMFILE
+constexpr uint32_t kWsaFault = 10014;
+constexpr uint32_t kSockaddrBytes = 16;
 constexpr uint32_t kFionbio = 0x8004667E;
 constexpr uint32_t kFionread = 0x4004667F;
 constexpr uint32_t kConnectStatusPending = 1;
@@ -62,6 +66,15 @@ thread_local uint32_t t_last_error = 0;
 uint32_t Fail(uint32_t error) {
   t_last_error = error;
   return kSocketError;
+}
+
+// Winsock's rules: the data buffer is writable, and a source address wants a writable length of at least a sockaddr_in.
+bool RecvFromArgumentsValid(const guest::CheckedMemory& memory, uint32_t buffer, uint32_t length, uint32_t from_name,
+                            uint32_t from_length) {
+  if (!memory || (length && !memory.Writable(buffer, length))) return false;
+  if (!from_name) return true;
+  const std::optional<uint32_t> room = from_length ? memory.Load32(from_length) : std::nullopt;
+  return room && *room >= kSockaddrBytes && memory.Writable(from_length, 4) && memory.Writable(from_name, kSockaddrBytes);
 }
 
 bool Owns(uint32_t handle) {
@@ -149,7 +162,7 @@ std::set<uint32_t> g_qos_results;
 void hooks::NetCreateKey(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t id = ctx.r3.u32;
   const uint32_t key = ctx.r4.u32;
-  if (!id || !key || !LiveSessionOpen()) {
+  if (!id || !key || !SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
@@ -160,7 +173,7 @@ void hooks::NetCreateKey(PPCContext& ctx, uint8_t* base, GuestFunction original)
 
 // XNetRegisterKey and XNetUnregisterKey: the keys secure nothing on synthetic addresses.
 void hooks::NetKeyRegistration(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!LiveSessionOpen()) {
+  if (!SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
@@ -171,7 +184,8 @@ void hooks::NetKeyRegistration(PPCContext& ctx, uint8_t* base, GuestFunction ori
 void hooks::NetXnAddrToInAddr(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t xnaddr = ctx.r3.u32;
   const uint32_t out = ctx.r5.u32;
-  const std::optional<uint64_t> xuid = xnaddr && out && LiveNow() ? XnAddrXuid(Host(base, xnaddr)) : std::nullopt;
+  const std::optional<uint64_t> xuid =
+      xnaddr && out && (LiveNow() || SystemLinkOpen()) ? XnAddrXuid(Host(base, xnaddr)) : std::nullopt;
   if (!xuid) {
     original(ctx, base);
     return;
@@ -200,7 +214,7 @@ void hooks::NetInAddrToXnAddr(PPCContext& ctx, uint8_t* base, GuestFunction orig
   const uint32_t kid = ctx.r5.u32;
   const PeerRoute* route = nullptr;
   std::vector<PeerRoute> routes;
-  if (xnaddr && IsSyntheticAddress(address) && LiveSessionOpen()) {
+  if (xnaddr && IsSyntheticAddress(address) && SessionSocketsOpen()) {
     routes = ActiveRoutes();
     route = RouteForAddress(routes, address);
   }
@@ -216,7 +230,7 @@ void hooks::NetInAddrToXnAddr(PPCContext& ctx, uint8_t* base, GuestFunction orig
 // (IN_ADDR)
 void hooks::NetConnect(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t address = ctx.r3.u32;
-  if (!IsSyntheticAddress(address) || !LiveSessionOpen()) {
+  if (!IsSyntheticAddress(address) || !SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
@@ -232,7 +246,7 @@ void hooks::NetConnect(PPCContext& ctx, uint8_t* base, GuestFunction original) {
 // (IN_ADDR). The title spins on this without sleeping, so while the route is coming the spin pumps the network.
 void hooks::NetConnectStatus(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t address = ctx.r3.u32;
-  if (!IsSyntheticAddress(address) || !LiveSessionOpen()) {
+  if (!IsSyntheticAddress(address) || !SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
@@ -265,6 +279,10 @@ void hooks::NetConnectStatus(PPCContext& ctx, uint8_t* base, GuestFunction origi
 void hooks::NetTitleXnAddr(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t xnaddr = ctx.r3.u32;
   original(ctx, base);
+  if (const uint64_t local = xnaddr ? SystemLinkXuid() : 0) {
+    WriteXnAddr(Host(base, xnaddr), local, SystemLinkAddress(local));
+    return;
+  }
   const LiveProfile live = xnaddr ? CurrentLive() : LiveProfile{};
   if (!live.available) return;
   WriteXnAddr(Host(base, xnaddr), live.xuid, ActiveSyntheticAddress(live.xuid));
@@ -276,11 +294,11 @@ void hooks::NetQosListen(PPCContext& ctx, uint8_t* base, GuestFunction original)
   const uint32_t data = ctx.r4.u32;
   const uint32_t size = ctx.r5.u32;
   const uint32_t flags = ctx.r7.u32;
-  if (!LiveSessionOpen()) {
+  if (!SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
-  if ((flags & kQosSetData) && data && size && size <= 512) {
+  if (LiveSessionOpen() && (flags & kQosSetData) && data && size && size <= 512) {
     const uint8_t* bytes = Host(base, data);
     Online().SetPlayerMatchQos(std::vector<uint8_t>(bytes, bytes + size));
   }
@@ -294,7 +312,7 @@ void hooks::NetQosLookup(PPCContext& ctx, uint8_t* base, GuestFunction original)
   const uint32_t stack = ctx.r1.u32;
   const uint32_t event = LoadBE32(Host(base, stack), 100);
   const uint32_t result_ptr = LoadBE32(Host(base, stack), 108);
-  if (!LiveNow() || !xnaddrs || !result_ptr || count == 0 || count > 64) {
+  if (SystemLinkOpen() || !LiveNow() || !xnaddrs || !result_ptr || count == 0 || count > 64) {
     original(ctx, base);
     return;
   }
@@ -349,14 +367,14 @@ void hooks::NetQosRelease(PPCContext& ctx, uint8_t* base, GuestFunction original
   ctx.r3.u64 = 0;
 }
 
-// (af, type, protocol): the session's TCP streams and VDP datagrams only.
+// (af, type, protocol): the session's TCP streams and VDP datagrams, and System Link's UDP search socket.
 void hooks::SockSocket(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   t_last_error = 0;
   const uint32_t type = ctx.r4.u32;
   const uint32_t protocol = ctx.r5.u32;
   const bool stream = type == kSockStream && protocol == kTcp;
-  const bool datagram = type == kSockDgram && protocol == kVdp;
-  if ((!stream && !datagram) || !LiveSessionOpen()) {
+  const bool datagram = type == kSockDgram && (protocol == kVdp || (protocol == kUdp && SystemLinkOpen()));
+  if ((!stream && !datagram) || !SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }
@@ -465,7 +483,8 @@ void hooks::SockGetName(PPCContext& ctx, uint8_t* base, GuestFunction original) 
     port = Sockets().LocalPort(handle);
   }
   const LiveProfile live = CurrentLive();
-  WriteSockaddr(base, ctx.r4.u32, ctx.r5.u32, live.available ? ActiveSyntheticAddress(live.xuid) : 0, port);
+  const uint64_t local = SystemLinkOpen() ? SystemLinkXuid() : live.available ? live.xuid : 0;
+  WriteSockaddr(base, ctx.r4.u32, ctx.r5.u32, local ? ActiveSyntheticAddress(local) : 0, port);
   ctx.r3.u64 = 0;
 }
 
@@ -539,15 +558,16 @@ void NoteLockstepFrame(bool active, uint32_t frame) {
   const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch());
   if (const auto report = g_lockstep_monitor.Observe(active, frame, now.count())) {
-    CRACKDOWN_ONLINE_EVENT("[XSESSION]", "co-op lockstep {} frame={} still_ms={} {}",
-                           LockstepEventName(report->event), report->frame, report->still_ms, TrafficText());
+    CRACKDOWN_ONLINE_EVENT("[XSESSION]", "co-op lockstep {} mode={} frame={} still_ms={} {}",
+                           LockstepEventName(report->event), MultiplayerModeName(), report->frame, report->still_ms,
+                           TrafficText());
   }
 }
 
 // (network manager, error type). Type 2 is the lockstep timeout, "The other player's system is not responding".
 void hooks::NetworkErrorRaised(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "game network error type={} frame={} {}", ctx.r4.u32,
-                         lockstep::LogicalTick(base, Layout()), TrafficText());
+  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "game network error mode={} type={} frame={} {}", MultiplayerModeName(),
+                         ctx.r4.u32, lockstep::LogicalTick(base, Layout()), TrafficText());
   // Type 8 is the sync check: the players' checksums differ. The first one of a run is dumped so the two players'
   // logs can be compared tick by tick.
   static std::atomic<bool> dumped{false};
@@ -564,6 +584,36 @@ void hooks::NetworkErrorRaised(PPCContext& ctx, uint8_t* base, GuestFunction ori
       WriteOnlineLog(dump_budget, "[XSESSION]", line, OnlineLogKind::kEvent);
     }
   }
+  original(ctx, base);
+}
+
+// The host's abort of the network game: it sends message 173, which the other player raises as network error 0.
+void hooks::HostNetworkGameAborted(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "host aborts the network game mode={} caller={:08X} frame={} {}",
+                         MultiplayerModeName(), uint32_t(ctx.lr), lockstep::LogicalTick(base, Layout()), TrafficText());
+  original(ctx, base);
+}
+
+// The frontend network screens' leave virtual, which aborts the network game while it is still running. The caller
+// and the screen's state (+120), cleanup flag (+60) and network object (+56, its +140 flag) name what made it leave.
+void hooks::NetworkScreenLeave(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  const guest::CheckedMemory memory = guest::CheckedMemory::ForGuestThread();
+  const uint32_t screen = ctx.r3.u32;
+  const auto state = memory ? memory.Load32(screen + 120) : std::nullopt;
+  const auto cleaned = memory ? memory.Load32(screen + 60) : std::nullopt;
+  const auto network = memory ? memory.Load32(screen + 56) : std::nullopt;
+  const auto flag = network && *network ? memory.Load32(*network + 140) : std::nullopt;
+  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "network screen leaves mode={} caller={:08X} state={} cleanup={} object={:08X} "
+                         "object_flag={} frame={}",
+                         MultiplayerModeName(), uint32_t(ctx.lr), state.value_or(0xFFFFFFFF),
+                         cleaned.value_or(0xFFFFFFFF), network.value_or(0), flag.value_or(0xFFFFFFFF),
+                         lockstep::LogicalTick(base, Layout()));
+  original(ctx, base);
+}
+
+void hooks::HostAbortReceived(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  CRACKDOWN_ONLINE_EVENT("[XSESSION]", "the host ended the network game (message 173) mode={} frame={} {}",
+                         MultiplayerModeName(), lockstep::LogicalTick(base, Layout()), TrafficText());
   original(ctx, base);
 }
 
@@ -674,12 +724,21 @@ void hooks::SockRecv(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   ctx.r3.u64 = received < 0 ? Fail(error) : uint32_t(received);
 }
 
-// (socket, buffer, length, flags, sockaddr*, int*)
+// (socket, buffer, length, flags, sockaddr* from, int* fromlen): the sixth argument is r8, and r9 holds whatever the
+// caller left in it.
 void hooks::SockRecvFrom(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   t_last_error = 0;
   const uint32_t handle = ctx.r3.u32;
   if (!Owns(handle)) {
     original(ctx, base);
+    return;
+  }
+  const uint32_t buffer = ctx.r4.u32;
+  const uint32_t length = ctx.r5.u32;
+  const uint32_t from_name = ctx.r7.u32;
+  const uint32_t from_length = ctx.r8.u32;
+  if (!RecvFromArgumentsValid(guest::CheckedMemory::ForGuestThread(), buffer, length, from_name, from_length)) {
+    ctx.r3.u64 = Fail(kWsaFault);
     return;
   }
   PumpSockets();
@@ -688,14 +747,14 @@ void hooks::SockRecvFrom(PPCContext& ctx, uint8_t* base, GuestFunction original)
   np::GuestSockets::Received from;
   {
     auto lock = SocketsLock();
-    received = Sockets().Recv(handle, Host(base, ctx.r4.u32), ctx.r5.u32, error, &from);
+    received = Sockets().Recv(handle, Host(base, buffer), length, error, &from);
   }
   if (received < 0) {
     ctx.r3.u64 = Fail(error);
     return;
   }
-  TraceTransfer(handle, false, Host(base, ctx.r4.u32), received);
-  WriteSockaddr(base, ctx.r8.u32, ctx.r9.u32, from.address, from.port);
+  TraceTransfer(handle, false, Host(base, buffer), received);
+  if (from_name) WriteSockaddr(base, from_name, from_length, from.address, from.port);
   ctx.r3.u64 = uint32_t(received);
 }
 
@@ -727,7 +786,7 @@ void hooks::SockLastError(PPCContext& ctx, uint8_t* base, GuestFunction original
 // (count, events, wait all, milliseconds, alertable). Data for the taken-over sockets arrives only when something
 // pumps, which a thread blocked in one long wait would never do; the wait is cut into short slices instead.
 void hooks::SockWaitForEvents(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!LiveSessionOpen()) {
+  if (!SessionSocketsOpen()) {
     original(ctx, base);
     return;
   }

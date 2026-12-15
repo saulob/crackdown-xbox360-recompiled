@@ -31,7 +31,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // Bumped when the built files change for the same inputs, so caches rebuild.
-constexpr std::string_view kGeneratorVersion = "ptbr-7";
+constexpr std::string_view kGeneratorVersion = "ptbr-9";
 constexpr std::string_view kMountPath = "\\Device\\CrackdownPtBr";
 constexpr std::string_view kGameDevice = "/Device/Harddisk0/Partition1";
 constexpr std::string_view kUpdateDevice = "/Device/Harddisk0/PartitionUpdate";
@@ -738,7 +738,7 @@ void RouteFreeForAllText() {
 
 namespace {
 
-constexpr std::string_view kOnlineGeneratorVersion = "online-2";
+constexpr std::string_view kOnlineGeneratorVersion = "online-4";
 constexpr std::string_view kOnlineMountPath = "\\Device\\CrackdownOnline";
 constexpr std::string_view kOnlinePackScene = "Scene_CommonDLC.xzp";
 constexpr std::string_view kOnlinePackNeutral = "neutral/Scene_CommonDLC.xzp";
@@ -773,8 +773,7 @@ bool PrepareOnlineGame(const fs::path& game_root, std::string_view language, con
     summary = "the language's text files are missing";
     return false;
   }
-  const auto neutral_path = FindGameFile(game_root, "XUIFrontEnd/Scene.xzp");
-  const std::string stamp = OnlineStamp({strings_path, scene_path, neutral_path}, language);
+  const std::string stamp = OnlineStamp({strings_path, scene_path}, language);
   if (IsBuilt(folder, stamp, {"GameStrings.str", "XUIFrontEnd/Scene.xzp"})) {
     summary = "cached";
     return true;
@@ -791,23 +790,16 @@ bool PrepareOnlineGame(const fs::path& game_root, std::string_view language, con
     summary = "a text file has an unexpected layout";
     return false;
   }
-  // The menu fit is an extra: a neutral scene that cannot be read or is not the shipped one leaves the wording alone.
-  const auto neutral = neutral_path ? ReadFile(*neutral_path) : std::nullopt;
-  const auto built_neutral = neutral ? BuildTrimmedNeutralScene(*neutral) : std::nullopt;
-  const bool serve_neutral = built_neutral && built_neutral->stats.replaced != 0;
   std::error_code ec;
   fs::remove(folder / "stamp", ec);
-  fs::remove(folder / kNeutralScene, ec);
   if (!WriteFile(folder / "GameStrings.str", built_strings->bytes) ||
       !WriteFile(folder / "XUIFrontEnd" / "Scene.xzp", built_scene->bytes) ||
-      (serve_neutral && !WriteFile(folder / kNeutralScene, built_neutral->bytes)) ||
       !MirrorRest(strings_path->parent_path(), folder, {"GameStrings.str", "XUIFrontEnd/Scene.xzp"}) ||
       !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
     summary = "cannot write " + folder.string();
     return false;
   }
-  summary = Describe("strings", built_strings->stats) + "; " + Describe("scenes", built_scene->stats) +
-            (serve_neutral ? "; multiplayer popup without System Link" : "; multiplayer popup kept");
+  summary = Describe("strings", built_strings->stats) + "; " + Describe("scenes", built_scene->stats);
   return true;
 }
 
@@ -981,23 +973,6 @@ bool LinkOnlineNameFolders(rex::filesystem::IFileSystem& file_system, const Onli
     REXLOG_WARN("Online wording: the game's wording kept, the prepared files are not reachable: {}", failure);
     g_online_active.store(false, std::memory_order_relaxed);
     return false;
-  }
-  std::error_code probe;
-  if (fs::is_regular_file(folders.game / kNeutralScene, probe)) {
-    const ServedFile neutral[] = {{"XUIFrontEnd/Scene.xzp", kNeutralScene}};
-    std::vector<FileLink> neutral_links;
-    std::string neutral_failure;
-    LinkFiles(file_system, kOnlineMountPath, kGameDevice, "game", folders.language, folders.game, neutral, neutral_links,
-              neutral_failure);
-    if (neutral_failure.empty()) {
-      neutral_failure = VerifyLinks(file_system, GuestPath(kGameDevice, local), neutral_links, "the game folder");
-    }
-    if (!neutral_failure.empty()) {
-      for (const FileLink& link : neutral_links) {
-        (void)file_system.Unlink(link.original);
-      }
-      REXLOG_WARN("Online wording: the multiplayer popup keeps its shipped layout, {}", neutral_failure);
-    }
   }
   {
     const bool route = !folders.free_for_all.empty();

@@ -22,12 +22,15 @@
 #include "online_log.h"
 #include "online_runtime.h"
 #include "player_match.h"
+#include "system_link.h"
 
 namespace crackdown {
 namespace {
 
 namespace np = netplay;
 
+// Where a System Link host listens for players joining.
+constexpr uint16_t kSystemLinkHostPort = 1002;
 
 // Transport: one mux per party generation on the gameplay socket; each participant joins it once its path is chosen.
 std::mutex g_lobby_mutex;
@@ -116,6 +119,19 @@ void ApplyEventLevels(const std::vector<np::EventLevel>& levels) {
   for (const np::EventLevel& level : levels) SetGuestEvent(level.event, level.signaled);
 }
 
+void CreateSocketsLocked() {
+  if (!g_sockets) g_sockets = std::make_unique<np::GuestSockets>(uint32_t(OnlineNowSeconds() * 1000) | 1);
+}
+
+void EndSocketSession() {
+  std::lock_guard<std::mutex> lock(g_sockets_mutex);
+  if (g_sockets) {
+    g_sockets->EndSession();
+    ApplyEventLevels(g_sockets->EventLevels());
+  }
+  g_routed_slots.clear();
+}
+
 // Called with g_sockets_mutex held.
 void PumpSocketsLocked(const std::vector<PeerRoute>& routes) {
   if (!g_sockets) return;
@@ -128,7 +144,7 @@ void PumpSocketsLocked(const std::vector<PeerRoute>& routes) {
     }
   }
   g_routed_slots = slots;
-  g_sockets->Pump(OnlineNowSeconds(), NetRoutesOf(routes), g_link);
+  g_sockets->Pump(OnlineNowSeconds(), NetRoutesOf(routes), Link());
   ApplyEventLevels(g_sockets->EventLevels());
 }
 
@@ -214,6 +230,7 @@ LiveProfile CurrentLive() {
 bool LiveNow() { return CurrentLive().available; }
 
 std::vector<PeerRoute> ActiveRoutes() {
+  if (SystemLinkOpen()) return SystemLinkRoutes();
   if (!OnlineRunning()) return {};
   const std::vector<online::ActivePeer> peers = Online().Peers();
   const int my_slot = Online().my_slot();
@@ -223,6 +240,7 @@ std::vector<PeerRoute> ActiveRoutes() {
 }
 
 uint32_t ActiveSyntheticAddress(uint64_t xuid) {
+  if (SystemLinkOpen()) return SystemLinkAddress(xuid);
   ActiveRoutes();
   std::lock_guard<std::mutex> lock(g_book_mutex);
   return g_addresses.AddressOf(xuid);
@@ -230,6 +248,7 @@ uint32_t ActiveSyntheticAddress(uint64_t xuid) {
 
 // The cap the other party member announces; 0 until its first probe or when only one side is known.
 int PeerCoopFrameRate() {
+  if (SystemLinkOpen()) return SystemLinkPartnerRate();
   if (!OnlineRunning()) return 0;
   const std::vector<online::ActivePeer> peers = Online().Peers();
   int rate = 0;
@@ -241,13 +260,17 @@ int PeerCoopFrameRate() {
 }
 
 bool CoopPeerPresent() {
+  if (SystemLinkOpen()) return SystemLinkPartner() != 0;
   return OnlineRunning() && !Online().Peers().empty();
 }
 
+const char* MultiplayerModeName() { return SystemLinkOpen() ? "System Link" : "Online"; }
+
 void OpenLiveSession(bool host) {
+  CloseSystemLinkSession("online session");
   {
     std::lock_guard<std::mutex> lock(g_sockets_mutex);
-    if (!g_sockets) g_sockets = std::make_unique<np::GuestSockets>(uint32_t(OnlineNowSeconds() * 1000) | 1);
+    CreateSocketsLocked();
   }
   g_session_host = host;
   if (!g_session_open.exchange(true)) {
@@ -257,19 +280,32 @@ void OpenLiveSession(bool host) {
 
 void CloseLiveSession(const char* reason) {
   if (!g_session_open.exchange(false)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_sockets_mutex);
-    if (g_sockets) {
-      g_sockets->EndSession();
-      ApplyEventLevels(g_sockets->EventLevels());
-    }
-    g_routed_slots.clear();
-  }
+  EndSocketSession();
   CRACKDOWN_ONLINE_EVENT("[XSESSION]", "closed reason={}", reason);
 }
 
 bool LiveSessionOpen() { return g_session_open; }
 bool LiveSessionHost() { return g_session_host; }
+
+void OpenSystemLinkSession() {
+  if (g_stopped || SystemLinkOpen()) return;
+  CloseLiveSession("System Link started");
+  {
+    std::lock_guard<std::mutex> lock(g_sockets_mutex);
+    CreateSocketsLocked();
+  }
+  OpenSystemLink();
+}
+
+void CloseSystemLinkSession(const char* reason) {
+  if (!SystemLinkOpen()) return;
+  // The streams' last bytes and ends leave before the peers are told goodbye.
+  PumpSockets();
+  EndSocketSession();
+  CloseSystemLink(reason);
+}
+
+bool SessionSocketsOpen() { return g_session_open || SystemLinkOpen(); }
 
 std::unique_lock<std::mutex> SocketsLock() { return std::unique_lock<std::mutex>(g_sockets_mutex); }
 
@@ -278,10 +314,22 @@ np::GuestSockets& Sockets() {
   return *g_sockets;
 }
 
-np::PeerLink& Link() { return g_link; }
+np::PeerLink& Link() { return SystemLinkOpen() ? SystemLinkPeers() : g_link; }
 
 void PumpSockets() {
   if (g_stopped) return;
+  if (SystemLinkOpen()) {
+    uint32_t busy = 0;
+    bool hosting = false;
+    {
+      std::lock_guard<std::mutex> lock(g_sockets_mutex);
+      if (g_sockets) {
+        for (int slot = 1; slot <= np::kMaxSlot; ++slot) busy |= uint32_t(g_sockets->HasStream(slot)) << slot;
+        hosting = g_sockets->Listening(kSystemLinkHostPort);
+      }
+    }
+    PumpSystemLink(busy, hosting);
+  }
   const std::vector<PeerRoute> routes = ActiveRoutes();
   std::lock_guard<std::mutex> lock(g_sockets_mutex);
   PumpSocketsLocked(routes);
@@ -342,9 +390,8 @@ void PumpOnlineNetwork() {
   std::unique_lock<std::mutex> pump(g_pump_mutex, std::try_to_lock);
   if (!pump.owns_lock()) return;
   PumpOnlineService();
-  if (!OnlineRunning()) return;
-  UpdateMatchTransport();
-  PumpSockets();
+  if (OnlineRunning()) UpdateMatchTransport();
+  if (OnlineRunning() || SystemLinkOpen()) PumpSockets();
 }
 
 void PumpWhileWaiting() {
@@ -355,6 +402,7 @@ void PumpWhileWaiting() {
 void StopOnlineNetwork() {
   if (g_stopped.exchange(true)) return;
   g_completions.Stop();
+  CloseSystemLink("shutdown");
   {
     std::lock_guard<std::mutex> pump(g_pump_mutex);
     StopOnline();

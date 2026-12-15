@@ -705,6 +705,20 @@ void TestTraceRingAndCompare() {
   const coop::Divergence d = coop::Compare(a, b);
   CHECK(d.last_equal == 12u && d.first_divergent == 13u);
   CHECK(coop::SyncTickText(a[3]).find(" | held=0") != std::string::npos);
+  for (uint32_t i = 0; i < 20; ++i) {
+    a[i].water = b[i].water = coop::WaterState{i, i, i & 1};
+    b[i].sum_bits = i;
+  }
+  b[7].water->time_bits = 0x3F800000;
+  const coop::Divergence water = coop::Compare(a, b);
+  CHECK(water.last_equal == 6u && water.first_divergent == 7u);
+  CHECK(coop::SyncTickText(b[7]).find(" water=00000007,3F800000,1 |") != std::string::npos);
+  b[7].water = a[7].water;
+  a[9].delta_bits = 1;
+  CHECK(coop::Compare(a, b).first_divergent == 9u);
+  a[9].delta_bits = 0;
+  b[11].water.reset();
+  CHECK(coop::Compare(a, b).first_divergent == 11u);
   const auto pairs = coop::PairEntries({{5, 1}, {6, 2}}, {{5, 1}, {6, 3}});
   CHECK(pairs.size() == 2 && pairs[0].remote == 1u && pairs[1].remote == 3u && pairs[1].local == 2u);
 }

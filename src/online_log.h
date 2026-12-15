@@ -33,7 +33,7 @@ class LogBudget {
 // kEvent lines are rare state changes; they also go to the diagnostic history that crash reports carry.
 enum class OnlineLogKind { kDetail, kEvent };
 
-// `prefix` is one of [ONLINE], [SIGNIN], [STARTUP], [XSTORAGE], [XFRIENDS], [XSESSION], [XNET] or [NETPLAY]. Defined with the game runtime.
+// `prefix` is one of [ONLINE], [SIGNIN], [STARTUP], [XSTORAGE], [XFRIENDS], [XSESSION], [XNET], [NETPLAY] or [SYSLINK]. Defined with the game runtime.
 void WriteOnlineLog(LogBudget& budget, std::string_view prefix, std::string_view text, OnlineLogKind kind);
 
 }  // namespace crackdown

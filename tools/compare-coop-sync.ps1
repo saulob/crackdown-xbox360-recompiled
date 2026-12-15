@@ -58,6 +58,32 @@ if ($null -eq $firstDivergent) {
     Write-Output "  host:  $($hostTicks[$firstDivergent])"
     Write-Output "  guest: $($guestTicks[$firstDivergent])"
 }
+function Split-Fields([string]$Text) {
+    $fields = [ordered]@{}
+    foreach ($token in $Text -split ' ') {
+        $pair = $token -split '=', 2
+        if ($pair.Count -eq 2) { $fields[$pair[0]] = $pair[1] }
+    }
+    return $fields
+}
+
+# The water field missing on one side is reported too: the ocean exists on one player only.
+$firstByField = [ordered]@{}
+foreach ($tick in ($hostTicks.Keys | Sort-Object)) {
+    if (-not $guestTicks.ContainsKey($tick)) { continue }
+    $h = Split-Fields $hostTicks[$tick]
+    $g = Split-Fields $guestTicks[$tick]
+    foreach ($name in @($h.Keys) + @($g.Keys) | Select-Object -Unique) {
+        if ($firstByField.Contains($name)) { continue }
+        $hv = if ($h.Contains($name)) { $h[$name] } else { '-' }
+        $gv = if ($g.Contains($name)) { $g[$name] } else { '-' }
+        if ($hv -ne $gv) { $firstByField[$name] = "tick $tick host=$hv guest=$gv" }
+    }
+}
+Write-Output 'First divergent tick per field:'
+if ($firstByField.Count -eq 0) { Write-Output '  none' }
+foreach ($name in $firstByField.Keys) { Write-Output "  ${name}: $($firstByField[$name])" }
+
 Write-Output 'The game''s own first mismatching frames:'
 Show-Mismatches $HostLog
 Show-Mismatches $GuestLog

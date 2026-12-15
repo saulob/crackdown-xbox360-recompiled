@@ -172,7 +172,7 @@ hostCriteria.xus|hostPreferences.specialtiesList.XuiRadioButton6.Text	c75b0bd83d
 InGame.xus|In Game.Paused.Text	ba5712f1baf9a258	Aguardando o Outro Jogador...
 initialScreen.xus|initialScreen.XuiText1.Text	72dfa59d3820cf7b	Pressione START
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.JoinPlayerButton.Text	fa15c825f3619bea	Entrar em uma Partida Online
-join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text	59a64d70d8460804	Hospedar/Entrar em Partida System Link
+join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.host_joinSystemLink.Text	59a64d70d8460804	Hospedar/Entrar em partida pela rede local
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.inviteFriendButton.Text	9312476772223db2	Convidar um Amigo
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.invitePlayerButton.Text	43736a8a299dd23e	Hospedar uma Partida Online
 join-inviteSettingsPopUp.xus|join-inviteSettingsPopUp.joinFriendButton.Text	e880f533eac9c2df	Juntar-se a um Amigo
@@ -352,7 +352,7 @@ solo-co-opPopUp.xus|solo-co-opSettingsPopUp.x_friendsOnline.Text	c7bd5c5022a1b4a
 solo-co-opPopUp.xus|solo-co-opSettingsPopUp.y_friendsOnline.Text	13c861a5000cd622	Y Amigos Disponíveis
 SystemLinkHostJoin.xus|systemLinkHostJoin.hostButton.Text	4b36065d99b96004	Hospedar uma Partida
 SystemLinkHostJoin.xus|systemLinkHostJoin.joinButton.Text	0f86e5d7d94d553f	Juntar-se a Outro Jogador
-SystemLinkHostJoin.xus|systemLinkHostJoin.pageTitle.Text	e092cdb90078548e	Hospedar / Entrar em Partida System Link
+SystemLinkHostJoin.xus|systemLinkHostJoin.pageTitle.Text	e092cdb90078548e	Partida pela rede local (LAN)
 timeTrial.xus|timeTrial.XuiLabel1.Text	45e6bc07722c15fe	=
 timeTrial.xus|timeTrial.XuiLabel8.Text	c768de1b44ebd44d	Os Volk
 timeTrial.xus|timeTrial.XuiLabel9.Text	4df7421a410d4cf1	Shai-Gen
@@ -418,7 +418,7 @@ XUI_MainMap.xus|NewMap.agencyIsland.Text	86f357cfb8c2c100	Agência
 XUI_MainMap.xus|NewMap.losMuertosIsland.Text	45e6bc07722c15fe	=
 XUI_MainMap.xus|NewMap.shaiGenIsland.Text	7981e84d3a0c2b3c	Shai-Gen
 XUI_MainMap.xus|NewMap.volkIsland.Text	eeaeab51ea4cb064	=
-Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Connection.ItemsText	958816354d6d9ae2	SYSTEM LINK\r\nLIVE\r\n
+Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Connection.ItemsText	958816354d6d9ae2	REDE LOCAL (LAN)\r\nLIVE\r\n
 Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Game Type.ItemsText	12b14608f8baba6f	DIREÇÃO LIVRE\r\nMATA-MATA\r\nOUTRA COISA\r\n
 Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Map.Text	ec4ecc14f8b5a115	LOCAL
 Matchmaking\Arena Game Options.xus|Matchmaking - Arena Game Options.Private.ItemsText	b7d931f7b0589df4	PARTIDA ABERTA\r\nSÓ COM CONVITE\r\n

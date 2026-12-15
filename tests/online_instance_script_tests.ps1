@@ -127,6 +127,19 @@ try {
     Check (($tab -join "`n") -notmatch 'MainPlayer|launcher_x' -and $tab.IndexOf('show_fps = true') -gt $crackdownAt) 'a table main file leaked its own keys or lost a shared one'
     Test-ReadByProduction $tabFile 'Test-tab' 'the table instance' $false
 
+    # Local Network: every start names the LAN ports, and neither -Lan nor a plain start changes Online play.
+    $lanFile = Join-Path $instances 'lan\user_data\settings.toml'
+    $plain = & $tool -Name lan -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-String
+    Check ($plain -match 'UDP 31001' -and $plain -match 'online service' -and $plain -match 'online play:\s+Off') 'a plain start hides the LAN ports or the Online play state'
+    Set-Content -LiteralPath $lanFile -Value @((Get-Content -LiteralPath $lanFile) + 'crackdown.online_enabled = true') -Encoding utf8
+    $before = Get-Content -Raw -LiteralPath $lanFile
+    $lan = & $tool -Name lan -Lan -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-String
+    Check ((Get-Content -Raw -LiteralPath $lanFile) -eq $before) '-Lan changed the instance settings'
+    Check ($lan -match 'UDP 31001' -and $lan -notmatch 'online service|7001-7004') '-Lan names the online service or no LAN ports'
+    $again = & $tool -Name lan -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-String
+    Check ((Get-Content -Raw -LiteralPath $lanFile) -eq $before -and $again -match 'online play:\s+On') 'Online play did not survive a -Lan start'
+    Test-ReadByProduction $lanFile 'Test-lan' 'the Local Network instance'
+
     $missing = Join-Path $work 'not-built.exe'
     $free = ''
     try { & $tool -Name a -CopyFrom $main -InstanceRoot $instances -Executable $missing 6>&1 | Out-Null } catch { $free = $_.Exception.Message }

@@ -77,6 +77,11 @@ bool SetNonBlocking(NativeSocket s) {
 void IgnoreConnReset(NativeSocket) {}
 #endif
 
+bool Enable(NativeSocket s, int option) {
+  const int on = 1;
+  return setsockopt(s, SOL_SOCKET, option, reinterpret_cast<const char*>(&on), sizeof on) == 0;
+}
+
 }  // namespace
 
 bool ParseIPv4(std::string_view text, uint32_t& address) {
@@ -165,7 +170,7 @@ PeerAddressKind ParsePeerAddress(std::string_view text, uint32_t& address) {
 
 UdpTransport::~UdpTransport() { Close(); }
 
-bool UdpTransport::Open(uint16_t port, bool loopback_only) {
+bool UdpTransport::Open(uint16_t port, bool loopback_only, bool broadcast, bool shared) {
   Close();
   if (!AcquireSockets()) return false;
 #if defined(_WIN32)
@@ -182,7 +187,7 @@ bool UdpTransport::Open(uint16_t port, bool loopback_only) {
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
-  if (!SetNonBlocking(s) || bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+  if ((broadcast && !Enable(s, SO_BROADCAST)) || (shared && !Enable(s, SO_REUSEADDR)) || !SetNonBlocking(s) || bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
     CloseNative(s);
     ReleaseSockets();
     return false;

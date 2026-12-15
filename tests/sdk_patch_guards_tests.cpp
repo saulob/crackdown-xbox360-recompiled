@@ -5,7 +5,6 @@
 
 #include "check.h"
 #include "main_menu_quit_state.h"
-#include "system_link_rules.h"
 
 namespace {
 
@@ -495,39 +494,20 @@ void TestRawHooksAreUnique() {
   }
 }
 
-// System Link is not offered: the host/join menu's handler attachment is hooked in both guests, with the build's own
-// show/hide function and System Link handler, and the three functions are mapped between the builds.
-void TestSystemLinkIsNotOffered() {
-  using crackdown::system_link::HandleAddress;
-  using crackdown::system_link::IsSystemLinkHandler;
-  const uint64_t member = (uint64_t(0x82663C68u) << 32) | 0u;
-  CHECK(IsSystemLinkHandler(member, 0x82663C68u));
-  CHECK(!IsSystemLinkHandler(member, 0x826DDDC8u));
-  CHECK(!IsSystemLinkHandler(member, 0u));
-  CHECK(!IsSystemLinkHandler(uint64_t(0x82663C68u), 0x82663C68u));  // the pointer is the high word
-  CHECK(!IsSystemLinkHandler(uint64_t(0x82663C6Cu) << 32, 0x82663C68u));
-  CHECK(HandleAddress(0x40000034u) == 0x40000004u);
-
+// System Link is the game's own: its menu is only watched, never hidden, and each guest's network start and stop open
+// and close it.
+void TestSystemLinkIsOffered() {
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   const std::string base_bindings = check::ReadText(root / "src/guest_bindings_base.cpp");
   const std::string tu6_bindings = check::ReadText(root / "src/guest_bindings_tu6.cpp");
-  CHECK(base_bindings.find("CRACKDOWN_BIND(82696898, SystemLinkHandlerBound)") != std::string::npos);
-  CHECK(tu6_bindings.find("CRACKDOWN_BIND(8271C328, SystemLinkHandlerBound)") != std::string::npos);
-  const size_t base_calls = base_bindings.find("CRACKDOWN_GUEST_ORIGINAL(826FA9E0),");
-  const size_t tu6_calls = tu6_bindings.find("CRACKDOWN_GUEST_ORIGINAL(82723108),");
-  CHECK(base_calls != std::string::npos && base_bindings.find("0x82663C68u,", base_calls) - base_calls < 64);
-  CHECK(tu6_calls != std::string::npos && tu6_bindings.find("0x826DDDC8u,", tu6_calls) - tu6_calls < 64);
-  const std::string map = check::ReadText(root / "config/tu6/address-map.csv");
-  CHECK(map.find("fn,control handler attach,82696898,8271C328,") != std::string::npos);
-  CHECK(map.find("call,element show,826FA9E0,82723108,") != std::string::npos);
-  CHECK(map.find("82663C68 / 826DDDC8") != std::string::npos);
-
-  // The hook never lets the handler attach, and hides the control with the guest's own show/hide function.
-  const std::string hook = check::ReadText(root / "src/menu_system_link.cpp");
-  const size_t attach = hook.find("IsSystemLinkHandler(ctx.r5.u64");
-  CHECK(attach != std::string::npos);
-  CHECK(hook.find("original(ctx, base);", attach) < hook.find("calls->element_show(ctx, base);", attach));
-  CHECK(hook.find("ctx.r4.u64 = 0;") != std::string::npos);
+  CHECK(base_bindings.find("CRACKDOWN_BIND(824613C8, NetworkStart)") != std::string::npos);
+  CHECK(base_bindings.find("CRACKDOWN_BIND(82460D60, NetworkStop)") != std::string::npos);
+  CHECK(tu6_bindings.find("CRACKDOWN_BIND(824B38E8, NetworkStart)") != std::string::npos);
+  CHECK(tu6_bindings.find("CRACKDOWN_BIND(824B3280, NetworkStop)") != std::string::npos);
+  CHECK(base_bindings.find("CRACKDOWN_BIND(82696898, MultiplayerMenuBuilt)") != std::string::npos);
+  CHECK(tu6_bindings.find("CRACKDOWN_BIND(8271C328, MultiplayerMenuBuilt)") != std::string::npos);
+  CHECK(base_bindings.find("SystemLinkHandlerBound") == std::string::npos);
+  CHECK(tu6_bindings.find("SystemLinkHandlerBound") == std::string::npos);
 }
 
 void TestFrameTimerNeverPublishesZero() {
@@ -839,7 +819,7 @@ int main() {
   TestMidasmAddressesAreUnique();
   TestRawHooksAreUnique();
   TestFrameTimerNeverPublishesZero();
-  TestSystemLinkIsNotOffered();
+  TestSystemLinkIsOffered();
   TestVectorMultiplyAddIsFused();
   TestXmaStallGuards();
   TestPresentLatencyWait();
