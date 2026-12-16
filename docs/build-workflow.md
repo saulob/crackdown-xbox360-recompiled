@@ -84,6 +84,12 @@ audio, or interactive input (the real-window `crackdown_shutdown_order_tests`) a
 reported separately as `MANUAL/SKIPPED`; `crackdown_shutdown_order_headless_tests` runs the same shutdown sequence on
 SDL's offscreen video driver and does run.
 
+`update_helper_tests` is manual as well: it copies, replaces and relaunches itself, and Windows Defender quarantines that
+fresh unsigned binary (`Trojan:Win32/Bearfoos.A!ml`). It is neither built nor run automatically, and no exclusion is added
+for it. `update_tests` covers the install transaction, the helper's exit paths up to the restart, the restart command line
+and environment, the parent wait and the helper's imports without starting a program. Only the manual test covers a real
+replace and restart through `trg-updater.exe`.
+
 `crackdown_lote1_runtime_tests` and `crackdown_lote3_audio_runtime_tests` need classes the ReXGlue modules do not export
 (`APU`, `XMADecoder`, `TitleState`, `SocketObject`). `tools\run-sdk-internal-test.ps1` builds each one inside the
 patched SDK build tree (`tests\sdk_internal\include.cmake`, injected through `CMAKE_PROJECT_INCLUDE` for that

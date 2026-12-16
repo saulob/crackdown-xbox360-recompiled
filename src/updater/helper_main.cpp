@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include "updater/helper_run.h"
 #include "updater/install_transaction.h"
 #include "updater/update_job.h"
 #include "updater/update_paths.h"
@@ -68,24 +69,9 @@ std::string ArgumentsText(const std::vector<std::string>& arguments) {
 
 }  // namespace
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
-  int argument_count = 0;
-  wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
-  if (!arguments) {
-    return kBadJob;
-  }
-  std::filesystem::path job_path;
-  for (int i = 1; i + 1 < argument_count; ++i) {
-    if (std::wstring_view(arguments[i]) == L"--job") {
-      job_path = std::filesystem::path(arguments[i + 1]);
-      ++i;
-    }
-  }
-  LocalFree(arguments);
-  if (job_path.empty()) {
-    return kBadJob;
-  }
+namespace trg::update {
 
+int RunUpdateHelper(const std::filesystem::path& job_path) {
   std::ofstream log(job_path.parent_path() / "trg-updater.log", std::ios::binary | std::ios::app);
   auto write = [&log](std::string_view text) {
     log << text << '\n';
@@ -140,4 +126,26 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   }
   write("exit code: " + std::to_string(code));
   return code;
+}
+
+}  // namespace trg::update
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+  int argument_count = 0;
+  wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+  if (!arguments) {
+    return kBadJob;
+  }
+  std::filesystem::path job_path;
+  for (int i = 1; i + 1 < argument_count; ++i) {
+    if (std::wstring_view(arguments[i]) == L"--job") {
+      job_path = std::filesystem::path(arguments[i + 1]);
+      ++i;
+    }
+  }
+  LocalFree(arguments);
+  if (job_path.empty()) {
+    return kBadJob;
+  }
+  return trg::update::RunUpdateHelper(job_path);
 }

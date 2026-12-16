@@ -57,6 +57,27 @@ std::string Hex4(uint32_t value) {
   return buf;
 }
 
+// Two slots, so a crash on another thread never reads the one being written.
+char g_critical_lines[2][384]{};
+std::atomic<int> g_critical_published{-1};
+
+void CurrentThreadName(char* out, size_t size) noexcept {
+  out[0] = '\0';
+#if defined(_WIN32)
+  wchar_t* wide = nullptr;
+  if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &wide)) && wide != nullptr) {
+    if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, static_cast<int>(size), nullptr, nullptr) == 0) {
+      out[0] = '\0';
+    }
+    LocalFree(wide);
+  }
+#else
+  if (pthread_getname_np(pthread_self(), out, size) != 0) {
+    out[0] = '\0';
+  }
+#endif
+}
+
 std::atomic<bool> g_gpu_failure_claimed{false};
 std::atomic<bool> g_gpu_failure_ready{false};
 GpuFailureSummary g_gpu_failure{};
@@ -194,6 +215,22 @@ void ResetGpuFailureSummaryForTest() noexcept {
   g_gpu_failure_ready.store(false, std::memory_order_release);
   g_gpu_failure = {};
   g_gpu_failure_claimed.store(false, std::memory_order_release);
+}
+
+void RecordCriticalLogLine(std::string_view text) noexcept {
+  const int slot = g_critical_published.load(std::memory_order_relaxed) == 0 ? 1 : 0;
+  char thread[64];
+  CurrentThreadName(thread, sizeof(thread));
+  char line[sizeof(g_critical_lines[0])];
+  std::snprintf(line, sizeof(line), "[%s] %.*s", thread[0] != '\0' ? thread : "unnamed thread",
+                static_cast<int>(std::min(text.size(), sizeof(line))), text.data());
+  CopySanitized(g_critical_lines[slot], sizeof(g_critical_lines[slot]), line);
+  g_critical_published.store(slot, std::memory_order_release);
+}
+
+const char* LastCriticalLogLine() noexcept {
+  const int slot = g_critical_published.load(std::memory_order_acquire);
+  return slot < 0 ? "" : g_critical_lines[slot];
 }
 
 std::vector<std::string> FormatSessionHeader(const SessionHardwareSummary& s) {

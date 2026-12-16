@@ -236,6 +236,7 @@ $pureGroupMap = @{
     retired_settings_tests           = @('pure', 'launcher', 'lote9', 'lote10')
     stored_settings_tests            = @('pure', 'launcher', 'lote9', 'lote10')
     packet_cancellation_tests        = @('pure', 'patches', 'lote2')
+    readback_eviction_tests          = @('pure', 'graphics', 'gpu', 'patches', 'lote2')
     native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
     splash_backdrop_tests            = @('pure', 'graphics', 'display', 'guest')
     ui_fit_tests                     = @('pure', 'graphics', 'gpu', 'display', 'guest', 'lote6', 'lote7')
@@ -286,6 +287,10 @@ function Get-DiscoveredPureTargets {
     return $found.ToArray()
 }
 
+# Defender quarantines update_helper_tests.exe (Trojan:Win32/Bearfoos.A!ml): a fresh unsigned program that copies and
+# relaunches itself. A manual step is neither built nor run.
+$updateHelperManual = 'manual: Windows Defender quarantines this self-restarting test; build target update_helper_tests in out\tests and run it yourself'
+
 function Build-TestCatalog {
     $catalog = New-Object System.Collections.Generic.List[object]
 
@@ -312,6 +317,11 @@ function Build-TestCatalog {
             $catalog.Add((Test-Step $target -Target $target -Kind 'skip' -Groups $groups -Key $target -SkipReason $reason -Nominal 0))
             continue
         }
+        if ($target -eq 'update_helper_tests') {
+            $catalog.Add((Test-Step $target -Target $target -Kind 'manual' -Groups ($groups + 'manual') -Key $target -Manual `
+                -ManualReason $updateHelperManual -Nominal 0))
+            continue
+        }
         $catalog.Add((Test-Step $target -Exe $target -Target $target -Kind 'pure' -Groups $groups -Quiet -Nominal 1))
     }
 
@@ -330,8 +340,11 @@ function Build-TestCatalog {
 
     $releaseUpdater = Join-Path $script:RepoRoot 'build-release\trg-updater-clang64\trg-updater.exe'
     if (Test-Path -LiteralPath $releaseUpdater -PathType Leaf) {
-        $catalog.Add((Test-Step 'update_helper_tests (release CLANG64 trg-updater.exe)' -Exe 'update_helper_tests' -Target 'update_helper_tests' `
-            -Key 'update_helper_tests (release updater)' -Arguments @($releaseUpdater) -Kind 'pure' -Groups @('pure', 'updater', 'lote12') -Quiet -Nominal 1))
+        $catalog.Add((Test-Step 'update_tests (release CLANG64 trg-updater.exe imports)' -Exe 'update_tests' -Target 'update_tests' `
+            -Key 'update_tests (release updater)' -Arguments @($releaseUpdater) -Kind 'pure' -Groups @('pure', 'updater', 'lote12') -Quiet -Nominal 1))
+        $catalog.Add((Test-Step 'update_helper_tests (release CLANG64 trg-updater.exe)' -Target 'update_helper_tests' `
+            -Key 'update_helper_tests (release updater)' -Kind 'manual' -Groups @('pure', 'updater', 'lote12', 'manual') -Manual `
+            -ManualReason "$updateHelperManual with $releaseUpdater" -Nominal 0))
     }
 
     $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `

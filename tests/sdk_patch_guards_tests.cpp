@@ -786,9 +786,29 @@ void TestPipelineWaitAndPerformanceSummary() {
   CHECK(d3d12.find("vulkan/") == std::string::npos);
 }
 
+// 0189, 0190: an evicted readback buffer can still have its copy pending, so both backends retire it behind the fence.
+void TestReadbackEvictionWaitsForTheFence() {
+  const std::string common = ReadPatch("0189-");
+  CHECK(ChangedLinesContain(common, "+  EvictReadbackEntries("));
+  CHECK(ChangedLinesContain(common, "-        dfn.vkDestroyBuffer(device, readback.buffers[i], nullptr);"));
+  CHECK(ChangedLinesContain(common, "-        dfn.vkFreeMemory(device, readback.memories[i], nullptr);"));
+  CHECK(ChangedLinesContain(common, "+        RetireReadbackHandles("));
+  CHECK(ChangedLinesContain(common, "+            readback, GetCurrentSubmission(),"));
+  CHECK(ChangedLinesContain(common, "destroy_buffers_,"));
+  CHECK(ChangedLinesContain(common, "+            destroy_memory_);"));
+  CHECK(common.find("d3d12/") == std::string::npos);
+
+  const std::string d3d12 = ReadPatch("0190-");
+  CHECK(ChangedLinesContain(d3d12, "+  EvictReadbackEntries("));
+  CHECK(ChangedLinesContain(d3d12, "-        readback.buffers[i]->Release();"));
+  CHECK(ChangedLinesContain(d3d12, "+        RetireReadbackResources(readback, submission_current_, resources_for_deletion_);"));
+  CHECK(d3d12.find("vulkan/") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
+  TestReadbackEvictionWaitsForTheFence();
   TestPipelineWaitAndPerformanceSummary();
   TestRoutineFileAndShutdownLogging();
   TestOpenChecksTheNodesOwnParent();

@@ -1,5 +1,7 @@
-// Updater tests: semantic versions, release parsing, SHA-256, ZIP path safety, staging validation, jobs and rollback.
+// Updater tests: semantic versions, release parsing, SHA-256, ZIP path safety, staging validation, jobs, rollback
+// and the helper's logic. Nothing here starts, copies or replaces a program.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -10,12 +12,27 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+#include "pe_imports.h"
+#include "updater/helper_run.h"
+#endif
+
 #include "updater/github_release.h"
 #include "updater/install_transaction.h"
 #include "updater/sha256.h"
 #include "updater/third_party/miniz/miniz.h"
 #include "updater/update_job.h"
 #include "updater/update_paths.h"
+#include "updater/update_platform.h"
 #include "updater/update_zip.h"
 #include "updater/url_policy.h"
 #include "updater/version.h"
@@ -597,9 +614,105 @@ void TestPaths() {
   CHECK(!IsProtectedRelativePath("LICENSE"));
 }
 
+constexpr unsigned long kNoSuchProcess = 0x7FFFFFF0;
+
+void TestWaitForProcess() {
+  std::printf("parent wait\n");
+  std::string error;
+  CHECK(WaitForProcess(kNoSuchProcess, 1000, error));
+  CHECK(!WaitForProcess(CurrentProcessId(), 1, error));
+  CHECK(error == "The launcher did not exit in time.");
+}
+
+#if defined(_WIN32)
+
+std::string Narrow(const wchar_t* text) {
+  const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+  std::string result(size_t(std::max(length, 1)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, -1, result.data(), length, nullptr, nullptr);
+  result.resize(result.size() - 1);
+  return result;
+}
+
+void TestRestartCommandLine() {
+  std::printf("restart command line\n");
+  const std::vector<std::string> arguments = {"plain",        "--user_data_root=with space", "",
+                                              "quote\"inside", "trailing\\",                  "C:\\with space\\",
+                                              "tab\there",    "caf\xC3\xA9"};
+  const std::filesystem::path program = "C:\\Program Folder\\crackdown.exe";
+  int count = 0;
+  wchar_t** parsed = CommandLineToArgvW(BuildCommandLine(program, arguments).c_str(), &count);
+  CHECK(parsed != nullptr);
+  CHECK(count == int(arguments.size()) + 1);
+  if (parsed && count == int(arguments.size()) + 1) {
+    CHECK(std::filesystem::path(parsed[0]) == program);
+    for (size_t i = 0; i < arguments.size(); ++i) {
+      CHECK(Narrow(parsed[i + 1]) == arguments[i]);
+    }
+  }
+  LocalFree(parsed);
+}
+
+void TestUpdateEnvironment() {
+  std::printf("restart environment\n");
+  const wchar_t block[] =
+      L"=C:=C:\\\0A=1\0CD_UPDATE_TEST=1\0cd_update_test_release_json=x\0CD_UPDATE_TEST_CURRENT_VERSION=1\0"
+      L"CD_UPDATE_TEST_ASSET_SHA256=1\0CD_UPDATE_TEST_OTHER=2\0B=\0";
+  const wchar_t kept[] = L"=C:=C:\\\0A=1\0CD_UPDATE_TEST_OTHER=2\0B=\0";
+  CHECK(FilterUpdateTestEnvironment(block) == std::vector<wchar_t>(std::begin(kept), std::end(kept)));
+}
+
+void TestHelperRefusals() {
+  std::printf("helper refusals\n");
+  TempDir temp;
+  CHECK(RunUpdateHelper(temp.path / "missing job.txt") == 2);
+  std::string log = ReadFile(temp.path / "trg-updater.log");
+  CHECK(log.find("job read failed") != std::string::npos);
+  CHECK(log.find("exit code: 2") != std::string::npos);
+
+  // The launcher named to be restarted does not exist, so nothing is started.
+  UpdateJob job;
+  const std::filesystem::path install = MakeJob(job, temp.path, "../evil\n");
+  job.parent_pid = kNoSuchProcess;
+  const std::filesystem::path job_file = temp.path / "job.txt";
+  std::string error;
+  CHECK(WriteUpdateJob(job_file, job, error));
+  CHECK(RunUpdateHelper(job_file) == 4);
+  log = ReadFile(job.log_file);
+  CHECK(log.find("parent exited") != std::string::npos);
+  CHECK(log.find("install result: ") != std::string::npos);
+  CHECK(log.find("could not restart the previous launcher") != std::string::npos);
+  CHECK(std::filesystem::exists(job_file));
+  CHECK(std::filesystem::is_empty(install));
+}
+
+void TestHelperImports(const std::filesystem::path& helper) {
+  std::printf("helper imports\n");
+  const std::vector<std::string> imports = pe_imports::ImportedLibraries(helper);
+  CHECK(!imports.empty());
+  for (const std::string& library : imports) {
+    if (!pe_imports::IsSystemLibrary(library)) {
+      std::printf("  helper imports %s\n", library.c_str());
+    }
+    CHECK(pe_imports::IsSystemLibrary(library));
+  }
+}
+
+#else
+
+void TestUpdateEnvironment() {
+  std::printf("restart environment\n");
+  const char* const entries[] = {"A=1", "CD_UPDATE_TEST=1", "CD_UPDATE_TEST_RELEASE_JSON=x",
+                                 "CD_UPDATE_TEST_CURRENT_VERSION=1", "CD_UPDATE_TEST_ASSET_SHA256=1",
+                                 "CD_UPDATE_TEST_OTHER=2", "B=", nullptr};
+  CHECK((FilterUpdateTestEnvironment(entries) == std::vector<std::string>{"A=1", "CD_UPDATE_TEST_OTHER=2", "B="}));
+}
+
+#endif
+
 }  // namespace
 
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   TestVersions();
   TestReleases();
@@ -612,6 +725,13 @@ int main() {
   TestPackagingNames();
   TestUrlPolicy();
   TestPaths();
+  TestWaitForProcess();
+  TestUpdateEnvironment();
+#if defined(_WIN32)
+  TestRestartCommandLine();
+  TestHelperRefusals();
+  TestHelperImports(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(CRACKDOWN_UPDATER_EXE));
+#endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

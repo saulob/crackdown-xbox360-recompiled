@@ -106,53 +106,46 @@ bool IsUpdateTestVariable(const wchar_t* entry) {
   return false;
 }
 
-std::vector<wchar_t> FilteredEnvironment() {
-  std::vector<wchar_t> result;
-  LPWCH block = GetEnvironmentStringsW();
-  if (!block) {
-    return result;
+std::wstring QuoteArgument(const std::wstring& argument) {
+  if (argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+    return argument;
   }
+  std::wstring quoted = L"\"";
+  size_t backslashes = 0;
+  for (const wchar_t c : argument) {
+    if (c == L'\\') {
+      ++backslashes;
+    } else if (c == L'"') {
+      quoted.append(backslashes * 2 + 1, L'\\');
+      quoted += L'"';
+      backslashes = 0;
+    } else {
+      quoted.append(backslashes, L'\\');
+      backslashes = 0;
+      quoted += c;
+    }
+  }
+  quoted.append(backslashes * 2, L'\\');
+  quoted += L'"';
+  return quoted;
+}
+
+}  // namespace
+
+std::vector<wchar_t> FilterUpdateTestEnvironment(const wchar_t* block) {
+  std::vector<wchar_t> result;
   for (const wchar_t* entry = block; *entry; entry += std::wcslen(entry) + 1) {
     if (IsUpdateTestVariable(entry)) {
       continue;
     }
     result.insert(result.end(), entry, entry + std::wcslen(entry) + 1);
   }
-  FreeEnvironmentStringsW(block);
   result.push_back(L'\0');
   return result;
 }
 
-}  // namespace
-
-bool LaunchApplication(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
-                       const std::filesystem::path& working_directory, std::string& error,
-                       bool clear_update_test_environment) {
-  auto quote = [](const std::wstring& argument) {
-    if (argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
-      return argument;
-    }
-    std::wstring quoted = L"\"";
-    size_t backslashes = 0;
-    for (const wchar_t c : argument) {
-      if (c == L'\\') {
-        ++backslashes;
-      } else if (c == L'"') {
-        quoted.append(backslashes * 2 + 1, L'\\');
-        quoted += L'"';
-        backslashes = 0;
-      } else {
-        quoted.append(backslashes, L'\\');
-        backslashes = 0;
-        quoted += c;
-      }
-    }
-    quoted.append(backslashes * 2, L'\\');
-    quoted += L'"';
-    return quoted;
-  };
-
-  std::wstring command_line = quote(executable.wstring());
+std::wstring BuildCommandLine(const std::filesystem::path& executable, const std::vector<std::string>& arguments) {
+  std::wstring command_line = QuoteArgument(executable.wstring());
   for (const std::string& argument : arguments) {
     const int length = MultiByteToWideChar(CP_UTF8, 0, argument.c_str(), int(argument.size()), nullptr, 0);
     std::wstring wide(size_t(std::max(length, 0)), L'\0');
@@ -160,8 +153,15 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
       MultiByteToWideChar(CP_UTF8, 0, argument.c_str(), int(argument.size()), wide.data(), length);
     }
     command_line += L' ';
-    command_line += wide.empty() ? L"\"\"" : quote(wide);
+    command_line += wide.empty() ? L"\"\"" : QuoteArgument(wide);
   }
+  return command_line;
+}
+
+bool LaunchApplication(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
+                       const std::filesystem::path& working_directory, std::string& error,
+                       bool clear_update_test_environment) {
+  std::wstring command_line = BuildCommandLine(executable, arguments);
 
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
@@ -170,11 +170,13 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
   DWORD creation_flags = 0;
   LPVOID environment_block = nullptr;
   if (clear_update_test_environment) {
-    environment = FilteredEnvironment();
-    if (environment.empty()) {
+    LPWCH block = GetEnvironmentStringsW();
+    if (!block) {
       error = "Could not prepare the program environment.";
       return false;
     }
+    environment = FilterUpdateTestEnvironment(block);
+    FreeEnvironmentStringsW(block);
     environment_block = environment.data();
     creation_flags |= CREATE_UNICODE_ENVIRONMENT;
   }
@@ -277,6 +279,20 @@ bool HasOriginalAppImage(std::filesystem::path& path) {
   return true;
 }
 
+std::vector<std::string> FilterUpdateTestEnvironment(const char* const* entries) {
+  std::vector<std::string> result;
+  for (const char* const* entry = entries; entry && *entry; ++entry) {
+    const std::string_view text(*entry);
+    const std::string_view name = text.substr(0, text.find('='));
+    if (name == "CD_UPDATE_TEST" || name == "CD_UPDATE_TEST_CURRENT_VERSION" ||
+        name == "CD_UPDATE_TEST_RELEASE_JSON" || name == "CD_UPDATE_TEST_ASSET_SHA256") {
+      continue;
+    }
+    result.emplace_back(text);
+  }
+  return result;
+}
+
 bool LaunchApplication(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
                        const std::filesystem::path&, std::string& error, bool clear_update_test_environment) {
   std::vector<std::string> storage;
@@ -293,16 +309,7 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
   std::vector<char*> envp;
   char** child_environment = environ;
   if (clear_update_test_environment) {
-    for (char** entry = environ; entry && *entry; ++entry) {
-      const std::string_view text(*entry);
-      const size_t equals = text.find('=');
-      const std::string_view name = text.substr(0, equals);
-      if (name == "CD_UPDATE_TEST" || name == "CD_UPDATE_TEST_CURRENT_VERSION" ||
-          name == "CD_UPDATE_TEST_RELEASE_JSON" || name == "CD_UPDATE_TEST_ASSET_SHA256") {
-        continue;
-      }
-      environment.emplace_back(text);
-    }
+    environment = FilterUpdateTestEnvironment(environ);
     envp.reserve(environment.size() + 1);
     for (std::string& entry : environment) {
       envp.push_back(entry.data());

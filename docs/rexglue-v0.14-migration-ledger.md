@@ -8,7 +8,7 @@
   `C4F7B96A4BCAC0694C6DCCE1C7023AD9252B609C93E438F0C637D8353BBD0D48`; both match the digests GitHub publishes for the
   release. Every runtime file hash in `baseline.env` comes from these two archives.
 - **Original inventory**: `146` patches (`125` Windows, `111` Linux)
-- **Final inventory**: `149` patches (`143` Windows, `114` Linux), 0186 to 0188 included (see Patches added during and
+- **Final inventory**: `151` patches (`145` Windows, `115` Linux), 0186 to 0190 included (see Patches added during and
   after the migration)
 - **Selector**: `patches/rexglue-sdk-stack.env` names `rexglue-sdk-v0.14`. `patches/rexglue-sdk-v0.13`, `patches/rexglue-sdk-v0.12`
   and `patches/rexglue-sdk` (v0.10.0) stay in the tree, inactive, as references and rollback stacks.
@@ -208,6 +208,8 @@ the resolved branches. 0164 and 0165 patch submodules whose pins did not change,
 | :--- | :--- | :--- |
 | `0187-gpu-pipeline-wait-and-performance-summary.patch` | shared | Lote 20. `gpu.xenos.async_shader_wait_ms` (default 0, the upstream behaviour) gives each frame a total budget to wait for pipelines still being created before it skips the draws that need them; the Vulkan creation threads signal a condition variable the wait uses. `gpu.xenos.performance_summary` (default off) logs, every 10 seconds, frame times, blocked time per side, draws, resolves, submissions, pipeline waits split into drawn, timed out, skipped without budget and failed, device local memory and the most used render targets and resolves. The limit is `FRAME LIMIT` when the frame time sits on a whole number of guest vertical blanks (`XenosGraphicsDriverBase::GetVblankIntervalMs`) while the guest holds the command processor for a tenth of it; the first draw is a share of each frame's own draws and p99 never exceeds the longest frame. Adds `pipeline_creation.h` and `performance_summary.h` and members and one virtual to the base `CommandProcessor`, which each backend module links statically; no public header or interface version changes. Adapted from Marvel: Ultimate Alliance 0048, 0130 and 0170 |
 | `0188-d3d12-pipeline-wait-loader-threads-and-video-memory.windows.patch` | windows | Lote 20. D3D12 side of 0187: `IssueDraw` uses the wait budget, and the creation threads signal when a pipeline is done. The stored pipeline loader no longer starts one creation and one translation thread per logical processor less one: both follow `pipeline_creation_threads`, which the title caps by the host's memory, as the Vulkan loader already did. The summary's fence and submission thread waits, submission count and `IDXGIAdapter3::QueryVideoMemoryInfo` local usage and budget |
+| `0189-gpu-readback-eviction-fence.patch` | shared | Over 256 entries, `EvictOldReadbackBuffers` released readback buffers whose copy the GPU had not run. The eviction moves to `readback_eviction.h`; Vulkan hands the handles to `destroy_buffers_` and `destroy_memory_`. Both eviction declarations lose `const`; no class layout or public header changes |
+| `0190-d3d12-readback-eviction-fence.windows.patch` | windows | D3D12 side of 0189: the resources go to `resources_for_deletion_`, released when the submission completes |
 
 ## API and ABI
 

@@ -11,11 +11,13 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "crash_report.h"
+#include "diagnostics.h"
 #include "log_filter.h"
 #include "log_path.h"
 #include "session_log.h"
@@ -542,6 +544,20 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     REXLOG_INFO("game minimal segment");
     return 0;
   }
+  if (mode == L"gpu-fatal") {
+    SetDetailedLogging(true);
+    std::error_code ec;
+    const std::filesystem::path active = crackdown::ActiveLogFile();
+    const std::filesystem::path absolute = std::filesystem::absolute(active, ec);
+    crackdown::InstallCrashReporting(Utf8(ec ? active : absolute).c_str());
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    crackdown::InstallRuntimeAbortReport();
+    std::thread([] {
+      SetThreadDescription(GetCurrentThread(), L"GPU Commands");
+      REXGPU_ERROR("D3D12 device removed: HRESULT 0x887A0006, DEVICE_HUNG");
+      REX_FATAL("D3D12 device lost in FenceWait (CheckSubmissionFence/wait): code=0x887A0005 reason=0x887A0006");
+    }).join();
+  }
   if (mode == L"crash" || mode == L"crash-transition" || mode == L"crash-detailed") {
     if (mode == L"crash-detailed") {
       SetDetailedLogging(true);
@@ -695,7 +711,19 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(!AnyFile(handoff_crash, "crash-", ".txt"));
   CHECK(AnyFile(handoff_crash, "", ".dmp"));
 
+  const std::filesystem::path gpu_fatal = root / "child_gpu_fatal";
+  std::filesystem::create_directories(gpu_fatal);
+  CHECK(RunChild(L"--child gpu-fatal \"" + gpu_fatal.wstring() + L"\"") == 3u);
+  const std::filesystem::path gpu_fatal_log = OnlyLog(gpu_fatal);
+  CHECK(!gpu_fatal_log.empty());
+  const std::string gpu_fatal_text = gpu_fatal_log.empty() ? std::string() : ReadText(gpu_fatal_log);
+  CHECK(Has(gpu_fatal_text, "Last critical message: [GPU Commands] D3D12 device lost in FenceWait"));
+  CHECK(Has(gpu_fatal_text, "gpu t"));
+  CHECK(Has(gpu_fatal_text, "] D3D12 device removed: HRESULT 0x887A0006"));
+  CHECK(AnyFile(gpu_fatal, "", ".dmp"));
+
   std::error_code ec;
+  std::filesystem::remove_all(root / "child_gpu_fatal", ec);
   std::filesystem::remove_all(root / "child_clean", ec);
   std::filesystem::remove_all(root / "child_hard_exit", ec);
   std::filesystem::remove_all(root / "child_stop_title", ec);

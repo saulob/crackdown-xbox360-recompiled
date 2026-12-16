@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace crackdown {
@@ -74,6 +75,12 @@ bool RecordGpuDeviceLossDiagnostic(const char* backend, const char* operation, c
                                    const char* details = nullptr) noexcept;
 GpuFailureSummary LastGpuFailureSummary() noexcept;
 void ResetGpuFailureSummaryForTest() noexcept;
+
+// A runtime fatal logs its reason just before it aborts; the crash report repeats that line.
+// Call from the thread that logged it, one at a time.
+void RecordCriticalLogLine(std::string_view text) noexcept;
+// "[thread name] message" of the last recorded line, or empty.
+const char* LastCriticalLogLine() noexcept;
 
 struct SessionHardwareSummary {
   std::string session_id;

@@ -37,7 +37,12 @@ if(WIN32)
     set_property(TARGET trg-updater PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_compile_options(trg-updater PRIVATE -Wall -Wextra)
 
-    # The test is also the program the helper restarts, which the helper starts without a console.
+    target_sources(update_tests PRIVATE ../src/updater/helper_main.cpp)
+    target_compile_definitions(update_tests PRIVATE CRACKDOWN_UPDATER_EXE="$<TARGET_FILE:trg-updater>")
+    add_dependencies(update_tests trg-updater)
+
+    # Manual in tools\test.ps1. The test is also the program the helper restarts, which the helper starts without a
+    # console.
     crackdown_add_test(update_helper_tests SOURCES update_helper_tests.cpp)
     set_target_properties(update_helper_tests PROPERTIES WIN32_EXECUTABLE ON)
     target_link_options(update_helper_tests PRIVATE "-Wl,/entry:mainCRTStartup")

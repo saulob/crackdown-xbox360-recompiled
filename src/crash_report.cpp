@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -13,6 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <io.h>
 
 #include <csignal>
 #else
@@ -328,6 +330,7 @@ void FillBuildFields(CrashReport& report) {
   report.game_version = kGameVersion;
   report.code_revision = CRACKDOWN_BUILD_REVISION;
   report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.critical_line = LastCriticalLogLine();
   if (g_build_config[0] != '\0') {
     report.build_config = g_build_config;
   }
@@ -472,6 +475,25 @@ void WriteAbortReportAndDump() {
   }
 }
 
+// A launcher shows the end of the console output, so the reason goes after the runtime's own backtrace. Written to the
+// handle: the CRT stream lock may be held by a thread that never releases it.
+void EchoCriticalLine() {
+  const char* line = LastCriticalLogLine();
+  const int descriptor = _fileno(stderr);
+  if (line[0] == '\0' || descriptor < 0) {
+    return;
+  }
+  const HANDLE handle = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
+  if (handle == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  DWORD written = 0;
+  constexpr char kLabel[] = "Last critical message: ";
+  WriteFile(handle, kLabel, sizeof(kLabel) - 1, &written, nullptr);
+  WriteFile(handle, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
+  WriteFile(handle, "\n", 1, &written, nullptr);
+}
+
 void HandleRuntimeAbort(int signal) {
   if (crash_detail::EnterCrashWrite()) {
     GlobalLifecycle().RecordExit(ExitClassification::kTerminalRuntimeFailure);
@@ -483,6 +505,7 @@ void HandleRuntimeAbort(int signal) {
   if (previous != SIG_DFL && previous != SIG_IGN && previous != SIG_ERR) {
     previous(signal);
   }
+  EchoCriticalLine();
 }
 
 void CacheLogFile(const char* utf8_log_file) {
@@ -589,6 +612,13 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   writer.Text("Fault domain: ");
   writer.Text(report.guest.is_guest_fault ? "guest" : "host");
   writer.Char('\n');
+
+  if (report.critical_line != nullptr && report.critical_line[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Last critical message: ");
+    writer.Text(report.critical_line);
+    writer.Char('\n');
+  }
 
   Prefix(writer, report);
   writer.Text("Exception code: ");
@@ -935,6 +965,7 @@ void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, con
   report.game_version = kGameVersion;
   report.code_revision = CRACKDOWN_BUILD_REVISION;
   report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.critical_line = LastCriticalLogLine();
   report.build_config = g_build_config[0] ? g_build_config : BuildConfigurationName();
   report.session_id = g_session_id[0] ? g_session_id : nullptr;
   report.renderer = g_renderer[0] ? g_renderer : "Vulkan";
@@ -994,6 +1025,12 @@ void WritePosixReport(int signal, const siginfo_t* info, const void* context) {
 void HandleFatalSignal(int signal, siginfo_t* info, void* context) {
   if (crash_detail::EnterCrashWrite() && g_log_path[0] != '\0') {
     WritePosixReport(signal, info, context);
+  }
+  if (const char* line = LastCriticalLogLine(); signal == SIGABRT && line[0] != '\0') {
+    constexpr char kLabel[] = "Last critical message: ";
+    (void)!write(STDERR_FILENO, kLabel, sizeof(kLabel) - 1);
+    (void)!write(STDERR_FILENO, line, strlen(line));
+    (void)!write(STDERR_FILENO, "\n", 1);
   }
   sigset_t unblock;
   sigemptyset(&unblock);

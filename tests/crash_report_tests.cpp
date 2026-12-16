@@ -11,9 +11,11 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "crash_dump.h"
 #include "crash_report.h"
+#include "diagnostics.h"
 #include "lifecycle.h"
 #include "test_isolation.h"
 
@@ -43,6 +45,9 @@ int g_checks = 0;
 bool Has(const std::string& text, const char* needle) {
   return text.find(needle) != std::string::npos;
 }
+
+constexpr const char* kDeviceLost =
+    "D3D12 device lost in FenceWait (CheckSubmissionFence/wait): code=0x887A0005 reason=0x887A0006";
 
 #if defined(_WIN32)
 int CountOf(const std::string& text, const char* needle) {
@@ -75,6 +80,32 @@ crackdown::CrashReport BaseReport() {
   report.stack_pointer = 0x000000A1B2C3D4E0ull;
   report.frame_pointer = 0x000000A1B2C3D500ull;
   return report;
+}
+
+void TestCriticalLine() {
+  std::printf("the critical line is named, flattened, bounded and printed only when there is one\n");
+  CHECK(!Has(Format(BaseReport()), "Last critical message:"));
+
+  crackdown::RecordCriticalLogLine("first line\r\nsecond line");
+  const std::string flattened = crackdown::LastCriticalLogLine();
+  CHECK(!flattened.empty() && flattened.front() == '[');
+  CHECK(Has(flattened, "] first line  second line"));
+
+  crackdown::RecordCriticalLogLine(std::string(4000, 'x'));
+  CHECK(std::strlen(crackdown::LastCriticalLogLine()) < 400);
+
+  crackdown::RecordCriticalLogLine("held by a crash writer");
+  const char* held = crackdown::LastCriticalLogLine();
+  crackdown::RecordCriticalLogLine("logged meanwhile");
+  CHECK(Has(held, "held by a crash writer"));
+  CHECK(Has(crackdown::LastCriticalLogLine(), "logged meanwhile"));
+
+  crackdown::RecordCriticalLogLine(kDeviceLost);
+  crackdown::CrashReport report = BaseReport();
+  report.critical_line = crackdown::LastCriticalLogLine();
+  const std::string text = Format(report);
+  CHECK(Has(text, "Last critical message: ["));
+  CHECK(Has(text, kDeviceLost));
 }
 
 std::string AccessViolationText(uint64_t kind) {
@@ -352,6 +383,20 @@ int RunChildMode(const std::wstring& mode, const std::string& log) {
     crackdown::InstallRuntimeAbortReport();
     crackdown::InstallRuntimeAbortReport();
     std::abort();
+  } else if (mode == L"gpu-thread-abort") {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    g_child_log = log;
+    FILE* redirected = nullptr;
+    if (freopen_s(&redirected, (log + ".stderr").c_str(), "wb", stderr) != 0) {
+      return 1;
+    }
+    std::signal(SIGABRT, &EarlierAbortHandler);
+    crackdown::InstallRuntimeAbortReport();
+    std::thread([] {
+      SetThreadDescription(GetCurrentThread(), L"GPU Commands");
+      crackdown::RecordCriticalLogLine(kDeviceLost);
+      std::abort();
+    }).join();
   } else if (mode == L"corruption") {
     RaiseException(0xC0000374u, 0, 0, nullptr);
   } else if (mode == L"access-violation") {
@@ -452,6 +497,25 @@ void TestRuntimeAbortAppendsBlockThenChains() {
   CHECK(iso.SafeCleanup());
 }
 
+void TestGpuThreadAbortNamesTheFailure() {
+  std::printf("an abort on the GPU thread reports the fatal line, and repeats it last on stderr\n");
+  auto iso = TempDir();
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path log = iso.ChildPath("crackdown_003.log");
+  WriteText(log, "run started\n");
+
+  CHECK(RunChild(L"--child gpu-thread-abort \"" + log.wstring() + L"\"", iso.path()) == 3u);
+
+  const std::string text = ReadText(log);
+  CHECK(CountOf(text, "CRASH REPORT") == 1);
+  CHECK(Has(text, "Last critical message: [GPU Commands] D3D12 device lost in FenceWait (CheckSubmissionFence/wait)"));
+  CHECK(Has(text, "reason=0x887A0006"));
+  CHECK(crackdown::ValidateMinidumpHeader(iso.ChildPath("crackdown_003.dmp")));
+  CHECK(Has(ReadText(iso.ChildPath("crackdown_003.log.stderr")), "Last critical message: [GPU Commands] D3D12 device lost"));
+  CHECK(iso.SafeCleanup());
+}
+
 void TestIntentionalExitHasNoBlock() {
   std::printf("intentional hard exit and normal return leave no crash block\n");
   auto iso = TempDir();
@@ -523,6 +587,41 @@ void TestPosixFatalSignalSubprocess() {
   CHECK(iso.SafeCleanup());
 }
 
+void TestPosixGpuThreadAbort() {
+  std::printf("an abort on the GPU thread reports the fatal line and repeats it on stderr\n");
+  auto iso = crackdown::test_isolation::IsolatedTempDir::Create(
+      "crackdown_posix_gpu_abort", crackdown::test_isolation::RepoRootFromSrcDir());
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path log = iso.ChildPath("posix_abort.log");
+  const std::filesystem::path errors = iso.ChildPath("posix_abort.stderr");
+
+  const pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    if (!std::freopen(errors.string().c_str(), "wb", stderr)) _exit(1);
+    crackdown::InstallCrashReporting(log.string().c_str());
+    std::thread([] {
+      crackdown::RecordCriticalLogLine(kDeviceLost);
+      std::abort();
+    }).join();
+    _exit(0);
+  }
+  if (pid > 0) {
+    int status = 0;
+    CHECK(waitpid(pid, &status, 0) == pid);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    std::ifstream report(log, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(report)), std::istreambuf_iterator<char>());
+    CHECK(Has(text, "Last critical message: ["));
+    CHECK(Has(text, kDeviceLost));
+    std::ifstream echo(errors, std::ios::binary);
+    const std::string echoed((std::istreambuf_iterator<char>(echo)), std::istreambuf_iterator<char>());
+    CHECK(Has(echoed, "Last critical message: ["));
+  }
+  CHECK(iso.SafeCleanup());
+}
+
 #endif
 
 }  // namespace
@@ -552,15 +651,18 @@ int main() {
   TestGuestAndHostContextFormatting();
   TestRuntimeAbortNamesGuestCallSite();
   TestRecursionGuard();
+  TestCriticalLine();
 #if defined(_WIN32)
   TestInstallOnce();
   TestRealCrashAppendsToActiveLog();
   TestRealAccessViolationBlock();
   TestRuntimeAbortAppendsBlockThenChains();
+  TestGpuThreadAbortNamesTheFailure();
   TestIntentionalExitHasNoBlock();
   crackdown::ShutdownCrashDumpSupport();
 #else
   TestPosixFatalSignalSubprocess();
+  TestPosixGpuThreadAbort();
 #endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

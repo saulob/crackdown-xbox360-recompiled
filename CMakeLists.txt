@@ -543,7 +543,11 @@ endfunction()
 crackdown_add_logging_test(crackdown_active_log_tests
     tests/active_log_tests.cpp
     src/active_log.cpp
+    src/diagnostics.cpp
+    src/lifecycle.cpp
     src/log_filter.cpp
+    src/privacy.cpp
+    src/system_info.cpp
 )
 crackdown_add_logging_test(crackdown_log_filter_tests
     tests/log_filter_tests.cpp

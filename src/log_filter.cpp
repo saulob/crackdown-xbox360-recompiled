@@ -6,11 +6,13 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #include <rex/logging/logger.h>
 
+#include "diagnostics.h"
 #include "settings.h"
 
 namespace crackdown {
@@ -67,6 +69,18 @@ constexpr std::string_view kEssentialInfo[] = {
     "NATIVE_UI_HD ",
 };
 
+// The runtime's crash reporter writes "system" lines after the fatal one that explains the abort.
+void KeepForCrashReport(const rex::log::Message& message) {
+  if (message.category == "system") {
+    return;
+  }
+  if (message.level == rex::log::Level::kCritical) {
+    RecordCriticalLogLine(message.text);
+  } else if (message.level == rex::log::Level::kError && message.category == "gpu") {
+    RecordDiagnosticEvent(DiagnosticCategory::kGpu, std::string(message.text).c_str());
+  }
+}
+
 // The logger calls Write under its sink mutex, so the file sink needs no lock of its own.
 class SessionLogSink final : public rex::log::ILogSink {
  public:
@@ -78,6 +92,7 @@ class SessionLogSink final : public rex::log::ILogSink {
   const std::filesystem::path& path() const { return file_->GetPath(); }
 
   void Write(const rex::log::Message& message) override {
+    KeepForCrashReport(message);
     if (minimal() && !ShouldLogInMinimalMode(message.level, message.category, message.text)) {
       return;
     }

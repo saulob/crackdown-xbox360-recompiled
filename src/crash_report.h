@@ -85,6 +85,7 @@ struct CrashReport {
   const char* last_transition = nullptr;
   const char* code_revision = nullptr;
   const char* runtime_fingerprint = nullptr;
+  const char* critical_line = nullptr;
   uint32_t executable_timestamp = 0;
   uint32_t executable_image_size = 0;
   uint64_t uptime_ms = 0;

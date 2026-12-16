@@ -5,8 +5,8 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 108 patches are common, 35 are Windows only and
-6 are Linux only, so 143 apply on Windows and 114 apply on Linux. The Vulkan patches are common because the Windows
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 109 patches are common, 36 are Windows only and
+6 are Linux only, so 145 apply on Windows and 115 apply on Linux. The Vulkan patches are common because the Windows
 runtime builds the same Vulkan backend; the launcher still offers only Direct3D 12 on Windows. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
@@ -158,6 +158,8 @@ and the GPU plugin.
 | 0186 | all | a command processor stopped by `Shutdown` is not an error: a `WAIT_REG_MEM` the shutdown abandons logs once what it polled, marks the packet cancelled (`packet_cancelled_`), the primary ring, indirect buffer and single packet loops classify the outcome with `ClassifyPacketOutcome` and log a cancellation as information without the assert, and no further packet runs after it; a failure without a cancelled wait keeps the error and the assert |
 | 0187 | all | `gpu.xenos.async_shader_wait_ms` (default 0; Crackdown sets 4-16 ms from the frame rate): a frame waits up to that total for pipelines still being created before it skips their draws, on a condition variable the Vulkan creation threads signal; `gpu.xenos.performance_summary` (default off) logs every 10 seconds frame times (average, p99, longest), draws, resolves and submissions per frame, the command processor's blocked time on the GPU, the submission thread, guest register waits and idle, pipeline waits (drawn, timed out, skipped without budget, failed), device local memory and budget, the limiting side (a frame time on a whole number of vertical blanks with the guest holding the command processor is `FRAME LIMIT`), and the most used render targets and resolves with the first draw as a share of each frame's own draws; p99 never exceeds the longest frame |
 | 0188 | windows | D3D12 side of 0187 (wait budget in `IssueDraw`, `creation_done` signal, fence/submission waits, `QueryVideoMemoryInfo`); the stored pipeline loader's creation and translation threads follow `pipeline_creation_threads` instead of one per logical processor less one |
+| 0189 | all | a resolve or memory export readback buffer evicted over the 256 entry cap could still have its copy pending; eviction moves to `readback_eviction.h` and Vulkan releases the buffers behind the submission fence |
+| 0190 | windows | D3D12 side of 0189: evicted readback buffers go to `resources_for_deletion_` |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

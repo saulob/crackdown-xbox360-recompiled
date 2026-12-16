@@ -4,7 +4,8 @@
 # Returns the ledger header counts, the Stage 1 inventory rows, the Stage 2 decision rows and the legacy
 # setting alias rows.
 function Read-RexgluePatchLedger([string]$LedgerPath) {
-    $text = [IO.File]::ReadAllText($LedgerPath)
+    # The row patterns end in $, which a CRLF checkout would not match.
+    $text = [IO.File]::ReadAllText($LedgerPath).Replace("`r`n", "`n")
     $header = [regex]::Match($text, '\*\*Original inventory\*\*: `(?<total>\d+)` total \(`(?<windows>\d+)` Windows, `(?<linux>\d+)` Linux\)')
     $inventory = [Collections.Generic.List[object]]::new()
     foreach ($m in [regex]::Matches($text, '(?m)^\|\s*(?<index>\d+)\s*\|\s*`(?<name>[^`]+\.patch)`\s*\|\s*(?<platform>shared|windows|linux)\s*\|\s*\*\*(?<class>[A-H])\*\*\s*\|')) {
