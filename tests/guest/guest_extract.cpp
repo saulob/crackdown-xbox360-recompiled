@@ -123,7 +123,10 @@ int main(int argc, char** argv) {
          << "void GuestIndirectCall(PPCContext& ctx, u8* base, u32 target);\n"
          << "[[noreturn]] void GuestUnexpected(const char* symbol);\n"
          << "#undef REX_CALL_INDIRECT_FUNC\n"
-         << "#define REX_CALL_INDIRECT_FUNC(x) GuestIndirectCall(ctx, base, static_cast<u32>(x))\n";
+         << "#define REX_CALL_INDIRECT_FUNC(x) GuestIndirectCall(ctx, base, static_cast<u32>(x))\n"
+         // Extracted code runs without the runtime's guest clock; a timebase read is a constant.
+         << "#undef REX_QUERY_TIMEBASE\n"
+         << "#define REX_QUERY_TIMEBASE() u64(0)\n";
   std::set<std::string> declared = provided;
   declared.insert(stubs.begin(), stubs.end());
   for (const auto& [symbol, name] : definitions) {

@@ -28,13 +28,16 @@ struct CrashModuleRef {
 };
 
 constexpr size_t kCrashReportMaxParameters = 15;
-constexpr size_t kCrashReportMaxFrames = 16;
+constexpr size_t kCrashReportMaxFrames = 32;
 constexpr size_t kCrashReportMaxEvents = 12;
 
 struct CrashFrame {
   uint64_t address = 0;
   CrashModuleRef module;
+  uint32_t guest_function = 0;
 };
+
+constexpr size_t kCrashGuestNonvolatileGprs = 19;
 
 struct CrashGuestContext {
   bool valid = false;
@@ -58,10 +61,13 @@ struct CrashGuestContext {
   uint32_t r10 = 0;
   uint32_t r11 = 0;
   uint32_t r12 = 0;
+  uint32_t nonvolatile[kCrashGuestNonvolatileGprs] = {};  // r13..r31
+  uint32_t last_indirect_target = 0;
 };
 
 struct CrashReport {
   CrashLogTime time;
+  bool runtime_abort = false;
   uint32_t code = 0;
   uint32_t flags = 0;
   uint64_t address = 0;
@@ -77,6 +83,10 @@ struct CrashReport {
   const char* renderer = nullptr;
   const char* startup_phase = nullptr;
   const char* last_transition = nullptr;
+  const char* code_revision = nullptr;
+  const char* runtime_fingerprint = nullptr;
+  uint32_t executable_timestamp = 0;
+  uint32_t executable_image_size = 0;
   uint64_t uptime_ms = 0;
   bool has_context = false;
   uint64_t instruction_pointer = 0;
@@ -97,6 +107,14 @@ void SetCrashSessionContext(const char* session_id, const char* build_config, co
 using CrashGuestContextProvider = bool (*)(uint64_t host_rip, uint64_t fault_address,
                                            CrashGuestContext* out);
 void SetCrashGuestContextProvider(CrashGuestContextProvider provider);
+
+// Registers an optional resolver naming the guest function whose generated code holds a host address (0 for none).
+using CrashGuestFunctionResolver = uint32_t (*)(uint64_t host_address);
+void SetCrashGuestFunctionResolver(CrashGuestFunctionResolver resolver);
+
+// Windows: a runtime fatal ends in std::abort, which never reaches the unhandled exception filter. Writes the block
+// for it and then runs the SIGABRT handler installed before, so call it after the runtime installed its own.
+void InstallRuntimeAbortReport();
 
 // Symbolic name of a common Windows exception code ("STATUS_HEAP_CORRUPTION" for 0xC0000374), or
 // nullptr for codes outside the short table.

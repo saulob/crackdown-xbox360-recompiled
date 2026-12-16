@@ -1,0 +1,22 @@
+set(CRACKDOWN_CHARACTER_PROXY_SOURCES character_proxy_guest_tests.cpp ../src/crash_dump.cpp ../src/crash_report.cpp
+    ../src/diagnostics.cpp ../src/lifecycle.cpp ../src/privacy.cpp ../src/system_info.cpp)
+# The child crash test checks these two lines of the report.
+function(crackdown_character_proxy_crash target)
+    target_compile_definitions(${target} PRIVATE CRACKDOWN_CODE_REVISION="cdn4mhpns-test-revision"
+        CRACKDOWN_RUNTIME_FINGERPRINT="0123456789AB")
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE shell32 dbghelp)
+    else()
+        target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+endfunction()
+if(EXISTS "${CRACKDOWN_REPO_ROOT}/generated/default/crackdown_pch.h")
+    crackdown_add_test(character_proxy_guest_base_tests SOURCES ${CRACKDOWN_CHARACTER_PROXY_SOURCES} SDK_HEADERS)
+    crackdown_use_guest(character_proxy_guest_base_tests character_proxy_base "${CRACKDOWN_REPO_ROOT}/generated/default")
+    crackdown_character_proxy_crash(character_proxy_guest_base_tests)
+endif()
+if(EXISTS "${CRACKDOWN_REPO_ROOT}/generated/tu6/crackdown_pch.h")
+    crackdown_add_test(character_proxy_guest_tu6_tests SOURCES ${CRACKDOWN_CHARACTER_PROXY_SOURCES} SDK_HEADERS)
+    crackdown_use_guest(character_proxy_guest_tu6_tests character_proxy_tu6 "${CRACKDOWN_REPO_ROOT}/generated/tu6")
+    crackdown_character_proxy_crash(character_proxy_guest_tu6_tests)
+endif()

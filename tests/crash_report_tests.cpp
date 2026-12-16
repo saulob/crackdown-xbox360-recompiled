@@ -2,6 +2,7 @@
 // process that raises real Windows exceptions to prove the block lands in the current run's log
 // while no crash-*.txt or *.dmp appears. Run: crackdown_crash_report_tests
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -205,6 +206,51 @@ void TestGuestAndHostContextFormatting() {
   CHECK(Has(guest_text, "Guest GPR: r3=0x11111111"));
 }
 
+// The runtime's invalid-call fatal names only the target; the call site and each frame's guest function come from here.
+void TestRuntimeAbortNamesGuestCallSite() {
+  std::printf("a runtime abort names the guest call site, the indirect target and each frame's guest function\n");
+  crackdown::CrashReport report = BaseReport();
+  report.runtime_abort = true;
+  report.code = 0x40000015u;
+  report.code_revision = "3371892a6c1d";
+  report.runtime_fingerprint = "C910B35B18E6";
+  report.executable_timestamp = 0x6B1D485Eu;
+  report.executable_image_size = 0x066E5000u;
+  report.guest.valid = true;
+  report.guest.guest_thread_id = 5;
+  report.guest.lr = 0x822ED720u;
+  report.guest.ctr = 0x3ECCCCCDu;
+  report.guest.last_indirect_target = 0x3ECCCCCDu;
+  report.guest.nonvolatile[28 - 13] = 0x4A001230u;
+  report.guest.nonvolatile[31 - 13] = 0x7000FF10u;
+  report.frames[0] = {0x0000000144237A4Bull, {"crackdown.exe", 0x0000000140000000ull, true}, 0x822ED1D0u};
+  report.frames[1] = {0x0000000143459FEEull, {"crackdown.exe", 0x0000000140000000ull, true}, 0x822ED748u};
+  report.frames[2] = {0x00007FFB12345678ull, {"rexppc.dll", 0x00007FFB12340000ull, true}};
+  report.frame_count = 3;
+  const std::string text = Format(report);
+  CHECK(Has(text, "Runtime abort (SIGABRT)"));
+  CHECK(!Has(text, "Windows unhandled exception"));
+  CHECK(Has(text, "Exception code: 0x40000015"));
+  CHECK(Has(text, "Code revision: 3371892a6c1d"));
+  CHECK(Has(text, "Runtime fingerprint: C910B35B18E6"));
+  CHECK(Has(text, "Executable: timestamp=0x6B1D485E image_size=0x066E5000"));
+  CHECK(Has(text, "Guest PowerPC context: thread=0x00000005 last_indirect=0x3ECCCCCD call_site=0x822ED71C\n"));
+  CHECK(Has(text, "lr=0x822ED720 ctr=0x3ECCCCCD"));
+  CHECK(Has(text, " r28=0x4A001230 r29=0x00000000 r30=0x00000000 r31=0x7000FF10"));
+  CHECK(Has(text, "#00 0x0000000144237A4B crackdown.exe + 0x0000000004237A4B guest=0x822ED1D0"));
+  CHECK(Has(text, "#01 0x0000000143459FEE crackdown.exe + 0x0000000003459FEE guest=0x822ED748"));
+  CHECK(Has(text, "#02 0x00007FFB12345678 rexppc.dll + 0x0000000000005678\n"));
+
+  report.guest.ctr = 0x82100000u;
+  CHECK(!Has(Format(report), "call_site="));
+
+  crackdown::CrashReport plain = BaseReport();
+  const std::string plain_text = Format(plain);
+  CHECK(Has(plain_text, "Windows unhandled exception"));
+  CHECK(!Has(plain_text, "Executable:"));
+  CHECK(!Has(plain_text, "guest="));
+}
+
 void TestRecursionGuard() {
   std::printf("crash writer recursion guard\n");
   crackdown::crash_detail::ResetCrashWrite();
@@ -287,11 +333,26 @@ DWORD RunChild(const std::wstring& arguments, const std::filesystem::path& worki
   return exit_code;
 }
 
+std::string g_child_log;
+
+// Stands in for the runtime's own SIGABRT reporter, which must still run after the block.
+void EarlierAbortHandler(int) {
+  std::ofstream out(g_child_log, std::ios::binary | std::ios::app);
+  out << "earlier abort handler ran\n";
+}
+
 int RunChildMode(const std::wstring& mode, const std::string& log) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
   crackdown::InstallCrashReporting(log.c_str());
   crackdown::InstallCrashReporting(log.c_str());
-  if (mode == L"corruption") {
+  if (mode == L"abort") {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    g_child_log = log;
+    std::signal(SIGABRT, &EarlierAbortHandler);
+    crackdown::InstallRuntimeAbortReport();
+    crackdown::InstallRuntimeAbortReport();
+    std::abort();
+  } else if (mode == L"corruption") {
     RaiseException(0xC0000374u, 0, 0, nullptr);
   } else if (mode == L"access-violation") {
     ULONG_PTR parameters[2] = {1, 0x1234};
@@ -362,6 +423,32 @@ void TestRealAccessViolationBlock() {
   CHECK(!AnyFile(dir, "crash-", ".txt"));
   CHECK(crackdown::ValidateMinidumpHeader(iso.ChildPath("run_av.dmp")));
   CHECK(Has(text, "Minidump: run_av.dmp"));
+  CHECK(iso.SafeCleanup());
+}
+
+void TestRuntimeAbortAppendsBlockThenChains() {
+  std::printf("a runtime abort appends one block and a minidump, then runs the earlier SIGABRT handler\n");
+  auto iso = TempDir();
+  CHECK(iso.ok());
+  if (!iso.ok()) return;
+  const std::filesystem::path log = iso.ChildPath("crackdown_002.log");
+  WriteText(log, "run started\n");
+
+  CHECK(RunChild(L"--child abort \"" + log.wstring() + L"\"", iso.path()) == 3u);
+
+  const std::string text = ReadText(log);
+  CHECK(CountOf(text, "CRASH REPORT") == 1);
+  CHECK(Has(text, "Runtime abort (SIGABRT)"));
+  CHECK(Has(text, "Exception code: 0x40000015"));
+  CHECK(Has(text, "Executable: timestamp=0x"));
+  CHECK(Has(text, "Code revision: "));
+  CHECK(Has(text, "Stack trace: "));
+  CHECK(!Has(text, "Guest PowerPC context:"));
+  CHECK(crackdown::ValidateMinidumpHeader(iso.ChildPath("crackdown_002.dmp")));
+  CHECK(Has(text, "Minidump: crackdown_002.dmp"));
+  const size_t block = text.find("CRASH REPORT");
+  const size_t earlier = text.find("earlier abort handler ran");
+  CHECK(earlier != std::string::npos && block != std::string::npos && earlier > block);
   CHECK(iso.SafeCleanup());
 }
 
@@ -463,11 +550,13 @@ int main() {
   TestStackFrames();
   TestParametersBounded();
   TestGuestAndHostContextFormatting();
+  TestRuntimeAbortNamesGuestCallSite();
   TestRecursionGuard();
 #if defined(_WIN32)
   TestInstallOnce();
   TestRealCrashAppendsToActiveLog();
   TestRealAccessViolationBlock();
+  TestRuntimeAbortAppendsBlockThenChains();
   TestIntentionalExitHasNoBlock();
   crackdown::ShutdownCrashDumpSupport();
 #else

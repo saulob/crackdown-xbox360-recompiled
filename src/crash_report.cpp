@@ -13,6 +13,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <csignal>
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -22,6 +24,7 @@
 #include <unistd.h>
 #endif
 
+#include "build_revision.h"
 #include "crash_dump.h"
 #include "lifecycle.h"
 #include "system_info.h"
@@ -42,6 +45,7 @@ char g_session_id[96]{};
 char g_build_config[32]{};
 char g_renderer[64]{};
 std::atomic<CrashGuestContextProvider> g_guest_provider{nullptr};
+std::atomic<CrashGuestFunctionResolver> g_function_resolver{nullptr};
 
 void CopyFixedText(char* dst, size_t size, const char* src) {
   if (!dst || size == 0) {
@@ -80,6 +84,8 @@ char g_minidump_status[512]{};
 char g_minidump_line[640]{};
 CrashReport g_report;
 volatile LONG g_filter_installed = 0;
+volatile LONG g_abort_installed = 0;
+_crt_signal_t g_previous_abort = SIG_DFL;
 #else
 constexpr const char* kArchitecture =
 #if defined(__aarch64__)
@@ -289,10 +295,55 @@ void FillFrames(CrashReport& report) {
   void* addresses[kCrashReportMaxFrames] = {};
   const USHORT count = RtlCaptureStackBackTrace(0, kCrashReportMaxFrames, addresses, nullptr);
   report.frame_count = count < kCrashReportMaxFrames ? count : static_cast<uint32_t>(kCrashReportMaxFrames);
+  const CrashGuestFunctionResolver resolver = g_function_resolver.load(std::memory_order_acquire);
   for (uint32_t i = 0; i < report.frame_count; ++i) {
     report.frames[i].address = reinterpret_cast<uint64_t>(addresses[i]);
     FillModule(report.frames[i].module, addresses[i]);
+    if (resolver) {
+      report.frames[i].guest_function = resolver(report.frames[i].address);
+    }
   }
+}
+
+// Names the exact executable without a PDB: its link timestamp and image size match the shipped file.
+void FillExecutableIdentity(CrashReport& report) {
+  const auto* image = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+  if (!image) {
+    return;
+  }
+  const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+    return;
+  }
+  const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE) {
+    return;
+  }
+  report.executable_timestamp = nt->FileHeader.TimeDateStamp;
+  report.executable_image_size = nt->OptionalHeader.SizeOfImage;
+}
+
+void FillBuildFields(CrashReport& report) {
+  report.architecture = kArchitecture;
+  report.game_version = kGameVersion;
+  report.code_revision = CRACKDOWN_BUILD_REVISION;
+  report.runtime_fingerprint = RuntimePatchFingerprint();
+  if (g_build_config[0] != '\0') {
+    report.build_config = g_build_config;
+  }
+  if (g_session_id[0] != '\0') {
+    report.session_id = g_session_id;
+  }
+  if (g_renderer[0] != '\0') {
+    report.renderer = g_renderer;
+  }
+  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
+  const char* transition = GlobalLifecycle().last_transition();
+  if (transition && transition[0] != '\0') {
+    report.last_transition = transition;
+  }
+  report.uptime_ms = ProcessUptimeMs();
+  FillExecutableIdentity(report);
 }
 
 void AppendRawToLog(const char* data, size_t length) {
@@ -335,23 +386,7 @@ void FillReport(CrashReport& report, const EXCEPTION_POINTERS* info) {
   }
   report.thread_id = GetCurrentThreadId();
   report.process_id = GetCurrentProcessId();
-  report.architecture = kArchitecture;
-  report.game_version = kGameVersion;
-  if (g_build_config[0] != '\0') {
-    report.build_config = g_build_config;
-  }
-  if (g_session_id[0] != '\0') {
-    report.session_id = g_session_id;
-  }
-  if (g_renderer[0] != '\0') {
-    report.renderer = g_renderer;
-  }
-  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
-  const char* transition = GlobalLifecycle().last_transition();
-  if (transition && transition[0] != '\0') {
-    report.last_transition = transition;
-  }
-  report.uptime_ms = ProcessUptimeMs();
+  FillBuildFields(report);
   FillModule(report.faulting_module, record.ExceptionAddress);
   FillContext(report, info->ContextRecord);
   FillFrames(report);
@@ -401,6 +436,55 @@ LONG WINAPI HandleUnhandledException(EXCEPTION_POINTERS* info) {
   return EXCEPTION_EXECUTE_HANDLER;
 }
 
+constexpr uint32_t kStatusFatalAppExit = 0x40000015u;
+
+void FillAbortReport(CrashReport& report) {
+  SYSTEMTIME now{};
+  GetLocalTime(&now);
+  report.time = {now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds};
+  report.runtime_abort = true;
+  report.code = kStatusFatalAppExit;
+  report.thread_id = GetCurrentThreadId();
+  report.process_id = GetCurrentProcessId();
+  FillBuildFields(report);
+  FillFrames(report);
+  if (auto* provider = g_guest_provider.load(std::memory_order_acquire)) {
+    provider(0, 0, &report.guest);
+  }
+  report.event_count = static_cast<uint32_t>(
+      GlobalDiagnosticHistory().Snapshot(report.events, kCrashReportMaxEvents));
+}
+
+void WriteAbortReportAndDump() {
+  g_report = CrashReport{};
+  FillAbortReport(g_report);
+  AppendRawToLog(g_report_buffer, FormatCrashReport(g_report, g_report_buffer, sizeof(g_report_buffer)));
+  g_minidump_status[0] = '\0';
+  WriteCrashMinidump(g_utf8_log_path, g_session_id, nullptr, g_report.thread_id, g_minidump_status,
+                     sizeof(g_minidump_status));
+  if (g_minidump_status[0] != '\0') {
+    CrashWriter writer(g_minidump_line, sizeof(g_minidump_line));
+    Prefix(writer, g_report);
+    writer.Text("Minidump: ");
+    writer.Text(g_minidump_status);
+    writer.Char('\n');
+    AppendRawToLog(g_minidump_line, writer.Finish());
+  }
+}
+
+void HandleRuntimeAbort(int signal) {
+  if (crash_detail::EnterCrashWrite()) {
+    GlobalLifecycle().RecordExit(ExitClassification::kTerminalRuntimeFailure);
+    if (g_log_path[0] != L'\0') {
+      WriteAbortReportAndDump();
+    }
+  }
+  const _crt_signal_t previous = g_previous_abort;
+  if (previous != SIG_DFL && previous != SIG_IGN && previous != SIG_ERR) {
+    previous(signal);
+  }
+}
+
 void CacheLogFile(const char* utf8_log_file) {
   g_log_path[0] = L'\0';
   g_utf8_log_path[0] = '\0';
@@ -433,6 +517,20 @@ void SetCrashSessionContext(const char* session_id, const char* build_config, co
 
 void SetCrashGuestContextProvider(CrashGuestContextProvider provider) {
   g_guest_provider.store(provider, std::memory_order_release);
+}
+
+void SetCrashGuestFunctionResolver(CrashGuestFunctionResolver resolver) {
+  g_function_resolver.store(resolver, std::memory_order_release);
+}
+
+void InstallRuntimeAbortReport() {
+#if defined(_WIN32)
+  if (InterlockedCompareExchange(&g_abort_installed, 1, 0) != 0) {
+    return;
+  }
+  const _crt_signal_t previous = std::signal(SIGABRT, &HandleRuntimeAbort);
+  g_previous_abort = previous == SIG_ERR ? SIG_DFL : previous;
+#endif
 }
 
 const char* ExceptionCodeName(uint32_t code) {
@@ -478,7 +576,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   Separator(writer, report);
 
   Prefix(writer, report);
-  writer.Text("Windows unhandled exception\n");
+  writer.Text(report.runtime_abort ? "Runtime abort (SIGABRT)\n" : "Windows unhandled exception\n");
 
   if (report.session_id != nullptr && report.session_id[0] != '\0') {
     Prefix(writer, report);
@@ -574,6 +672,26 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     writer.Text(report.game_version);
     writer.Char('\n');
   }
+  if (report.code_revision != nullptr && report.code_revision[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Code revision: ");
+    writer.Text(report.code_revision);
+    writer.Char('\n');
+  }
+  if (report.runtime_fingerprint != nullptr && report.runtime_fingerprint[0] != '\0') {
+    Prefix(writer, report);
+    writer.Text("Runtime fingerprint: ");
+    writer.Text(report.runtime_fingerprint);
+    writer.Char('\n');
+  }
+  if (report.executable_timestamp != 0) {
+    Prefix(writer, report);
+    writer.Text("Executable: timestamp=");
+    writer.Hex(report.executable_timestamp, 8);
+    writer.Text(" image_size=");
+    writer.Hex(report.executable_image_size, 8);
+    writer.Char('\n');
+  }
   if (report.build_config != nullptr && report.build_config[0] != '\0') {
     Prefix(writer, report);
     writer.Text("Build config: ");
@@ -638,6 +756,15 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
         writer.Text(report.guest.guest_fault_region);
       }
     }
+    if (report.guest.last_indirect_target != 0) {
+      writer.Text(" last_indirect=");
+      writer.Hex(report.guest.last_indirect_target, 8);
+      // Recompiled code keeps no guest PC; a failed bctrl leaves the target in ctr and its return address in lr.
+      if (static_cast<uint32_t>(report.guest.ctr) == report.guest.last_indirect_target && report.guest.lr >= 4) {
+        writer.Text(" call_site=");
+        writer.Hex(static_cast<uint32_t>(report.guest.lr) - 4, 8);
+      }
+    }
     writer.Char('\n');
 
     Prefix(writer, report);
@@ -675,6 +802,16 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     writer.Text(" r12=");
     writer.Hex(report.guest.r12, 8);
     writer.Char('\n');
+
+    Prefix(writer, report);
+    writer.Text("Guest GPR:");
+    for (size_t i = 0; i < kCrashGuestNonvolatileGprs; ++i) {
+      writer.Text(" r");
+      writer.Dec(13 + i);
+      writer.Char('=');
+      writer.Hex(report.guest.nonvolatile[i], 8);
+    }
+    writer.Char('\n');
   }
 
   if (report.frame_count == 0) {
@@ -702,6 +839,10 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
         writer.Hex(ModuleOffset(frame.address, frame.module.base), 16);
       } else {
         writer.Text(" [unknown module]");
+      }
+      if (frame.guest_function != 0) {
+        writer.Text(" guest=");
+        writer.Hex(frame.guest_function, 8);
       }
       writer.Char('\n');
     }
@@ -785,12 +926,15 @@ void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, con
   timespec wall{};
   clock_gettime(CLOCK_REALTIME, &wall);
   report.time = UtcTimeFromUnixSeconds(int64_t(wall.tv_sec), int(wall.tv_nsec / 1000000));
+  report.runtime_abort = signal == SIGABRT;
   report.code = CodeForSignal(signal, info ? info->si_code : 0);
   report.address = info ? reinterpret_cast<uint64_t>(info->si_addr) : 0;
   report.thread_id = static_cast<uint32_t>(syscall(SYS_gettid));
   report.process_id = static_cast<uint32_t>(getpid());
   report.architecture = kArchitecture;
   report.game_version = kGameVersion;
+  report.code_revision = CRACKDOWN_BUILD_REVISION;
+  report.runtime_fingerprint = RuntimePatchFingerprint();
   report.build_config = g_build_config[0] ? g_build_config : BuildConfigurationName();
   report.session_id = g_session_id[0] ? g_session_id : nullptr;
   report.renderer = g_renderer[0] ? g_renderer : "Vulkan";

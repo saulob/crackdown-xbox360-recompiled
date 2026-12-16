@@ -1,0 +1,1 @@
+crackdown_add_test(guest_function_lookup_tests SOURCES guest_function_lookup_tests.cpp SDK_HEADERS)

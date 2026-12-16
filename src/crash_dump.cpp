@@ -352,12 +352,6 @@ bool WriteCrashMinidump(const char* utf8_log_path, const char* session_id, void*
                         uint32_t faulting_thread_id, char* status_out, size_t status_size,
                         uint32_t timeout_ms) {
 #if defined(_WIN32)
-  if (!exception_pointers) {
-    if (status_out && status_size > 0) {
-      CopyText(status_out, status_size, "not written (no native exception context)");
-    }
-    return false;
-  }
   if (!g_dump_thread || !g_request_event || !g_done_event) {
     if (status_out && status_size > 0) {
       CopyText(status_out, status_size, "not written (crash dump thread not initialized)");

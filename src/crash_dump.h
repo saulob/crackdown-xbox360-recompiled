@@ -32,7 +32,7 @@ void ShutdownCrashDumpSupport();
 
 // Windows: requests a conservative minidump on the dedicated thread with a bounded wait.
 // Never overwrites an existing dump and prevents duplicate dumps for the same terminal failure.
-// `exception_pointers` must be a valid Windows EXCEPTION_POINTERS* kept alive until this returns.
+// `exception_pointers` is null or a valid Windows EXCEPTION_POINTERS* kept alive until this returns.
 // Returns true if a valid minidump was written.
 bool WriteCrashMinidump(const char* utf8_log_path, const char* session_id, void* exception_pointers,
                         uint32_t faulting_thread_id, char* status_out, size_t status_size,
