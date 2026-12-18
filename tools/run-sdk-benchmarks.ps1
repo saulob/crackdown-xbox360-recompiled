@@ -71,7 +71,6 @@ function Write-ComparisonReport([string[]]$BaselineCsvs, [string[]]$CandidateCsv
     Write-Output "Baseline CSV:  $($BaselineCsvs -join '; ')"
     Write-Output "Candidate CSV: $($CandidateCsvs -join '; ')"
     Write-Output "Comparison:    $($outcome.Path)"
-    return $outcome
 }
 
 if ($compact) {
@@ -110,7 +109,7 @@ if ($compact) {
 }
 
 if ($compareMode) {
-    $null = Write-ComparisonReport $compareBaseline $compareCandidate
+    Write-ComparisonReport $compareBaseline $compareCandidate
     exit 0
 }
 . (Join-Path $PSScriptRoot 'build-common.ps1')
@@ -119,6 +118,6 @@ $info = Get-BenchmarkInfo $Root
 Invoke-SdkBenchmark $info $Filter $Jobs '' '' $Repeat $Affinity
 # A compact run compares in its own process, so that the report is part of its share file.
 if ($script:BenchmarkResult.Status -eq 'passed' -and $baselineFiles.Count -and -not $env:CRACKDOWN_VALIDATION_SUITES) {
-    $null = Write-ComparisonReport $baselineFiles $script:BenchmarkResult.Csvs
+    Write-ComparisonReport $baselineFiles $script:BenchmarkResult.Csvs
 }
 exit $(switch ($script:BenchmarkResult.Status) { 'passed' { 0 } 'blocked' { 78 } default { 1 } })

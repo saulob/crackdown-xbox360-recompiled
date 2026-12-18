@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -626,9 +627,110 @@ void TestInstalledAtlasKeepsItsSizeUnderD3dxDefault() {
   CHECK(crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(3, 100)) == 4);
 }
 
+struct InstalledFont {
+  std::vector<uint8_t> abc;
+  std::vector<uint8_t> dds;
+};
+
+InstalledFont InstallFont(uint32_t source_width, uint32_t source_height, uint32_t scale) {
+  auto metrics = ParseAbc(SyntheticAbc());
+  CHECK(metrics.has_value());
+  CHECK(ScaleGlyphRects(*metrics, scale));
+  return {WriteAbc(*metrics), WriteDdsBc3(Upscale(MakeImage(source_width, source_height), scale), true)};
+}
+
+std::string Issue(const InstalledFont& font, uint32_t source_width, uint32_t source_height, uint32_t scale) {
+  return InstalledFontIssue(font.abc, font.dds, source_width, source_height, scale);
+}
+
+// The scale that Render resolution and Internal render resolution select must yield metrics, texture and mip chain that
+// agree, for every combination and for Sharp HUD Text on or off (the vector redraw only changes pixels and rects inside
+// the same texture).
+void TestInstalledFontIsConsistentAtEveryRenderSetting() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  std::map<uint32_t, InstalledFont> built;
+  for (int scale = 1; scale <= 4; ++scale) {
+    for (int percent : {100, 75, 50}) {
+      const uint32_t atlas_scale = crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(scale, percent));
+      auto it = built.find(atlas_scale);
+      if (it == built.end()) {
+        it = built.emplace(atlas_scale, InstallFont(kW, kH, atlas_scale)).first;
+      }
+      CHECK(Issue(it->second, kW, kH, atlas_scale).empty());
+    }
+  }
+  CHECK(built.count(2) == 1 && built.count(4) == 1 && built.count(3) == 0);
+}
+
+// Crackdown 1.0.0 installed 3x atlases at 3 x source; the game then loaded them rounded up to a power of two, so the
+// metrics no longer matched the texture. Such leftovers must be reported so they are rebuilt.
+void TestOldThreeTimesAtlasIsRejected() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  const InstalledFont old = InstallFont(kW, kH, 3);
+  CHECK(!Issue(old, kW, kH, 4).empty());
+  CHECK(!Issue(old, kW, kH, 3).empty());
+  CHECK(!Issue(old, kW, kH, 2).empty());
+
+  const InstalledFont current = InstallFont(kW, kH, 4);
+  CHECK(Issue(current, kW, kH, 4).empty());
+  CHECK(!Issue(current, kW, kH, 2).empty());
+
+}
+
+// The reported case: a 1024x2048 source installed as 3072x6144 while the GPU texture was 4096x8192.
+void TestReportedAtlasSizeMismatch() {
+  InstalledFont font = InstallFont(1024, 128, 4);
+  CHECK(Issue(font, 1024, 128, 4).empty());
+  PutLe32(font.dds, 12, 6144);
+  PutLe32(font.dds, 16, 3072);
+  CHECK(!Issue(font, 1024, 2048, 4).empty());
+  CHECK(!Issue(font, 1024, 2048, 3).empty());
+  PutLe32(font.dds, 12, 8192);
+  PutLe32(font.dds, 16, 4096);
+  CHECK(!Issue(font, 1024, 2048, 4).empty());
+}
+
+void TestInstalledFontDetectsBrokenParts() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  const InstalledFont font = InstallFont(kW, kH, 2);
+  CHECK(Issue(font, kW, kH, 2).empty());
+  CHECK(!Issue(font, kW, kH, 0).empty());
+
+  InstalledFont truncated = font;
+  truncated.dds.resize(truncated.dds.size() - 16);
+  CHECK(!Issue(truncated, kW, kH, 2).empty());
+
+  InstalledFont no_mips = font;
+  PutLe32(no_mips.dds, 28, 1);
+  CHECK(!Issue(no_mips, kW, kH, 2).empty());
+
+  InstalledFont bad_abc = font;
+  bad_abc.abc.resize(bad_abc.abc.size() - 3);
+  CHECK(!Issue(bad_abc, kW, kH, 2).empty());
+
+  InstalledFont unscaled = font;
+  unscaled.abc = WriteAbc([] {
+    auto m = ParseAbc(SyntheticAbc());
+    CHECK(ScaleGlyphRects(*m, 4));
+    m->glyphs[1].x1 = 5000;
+    return *m;
+  }());
+  CHECK(!Issue(unscaled, kW, kH, 2).empty());
+
+  const InstalledFont cjk = InstallFont(704, 96, 2);
+  CHECK(Issue(cjk, 704, 96, 2).empty());
+}
+
 }  // namespace
 
 int main() {
+  TestInstalledFontIsConsistentAtEveryRenderSetting();
+  TestOldThreeTimesAtlasIsRejected();
+  TestReportedAtlasSizeMismatch();
+  TestInstalledFontDetectsBrokenParts();
   TestInstalledAtlasKeepsItsSizeUnderD3dxDefault();
   TestAbcRoundTrip();
   TestScaleGlyphRects();

@@ -117,4 +117,9 @@ Image Resample(const Image& src, Rect src_rect, uint32_t out_width, uint32_t out
 // centered. False (dst untouched) when a rect is empty or outside its image.
 bool PasteFit(Image& dst, Rect dst_rect, const Image& src, Rect src_rect);
 
+// Why an installed font would draw wrong glyphs, or an empty string when its metrics, texture size, mip chain and glyph
+// rects agree with a source atlas of source_width x source_height scaled by `scale`.
+std::string InstalledFontIssue(std::span<const uint8_t> abc, std::span<const uint8_t> dds, uint32_t source_width,
+                               uint32_t source_height, uint32_t scale);
+
 }  // namespace crackdown::font_atlas

@@ -348,6 +348,11 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
     hash.Update(value.data(), value.size() + 1);
   }
   const std::string stamp = HexDigest(hash.Finish());
+  auto header_word = [&](size_t offset) {
+    return dds->size() >= offset + 4 ? uint32_t((*dds)[offset]) | uint32_t((*dds)[offset + 1]) << 8 |
+                                           uint32_t((*dds)[offset + 2]) << 16 | uint32_t((*dds)[offset + 3]) << 24
+                                     : 0u;
+  };
 
   const std::filesystem::path cache_root = user_data_root / std::string(kTitleFolder) / "glyphs";
   const std::filesystem::path language_root = cache_root / std::string(language_key);
@@ -356,9 +361,11 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
   uint32_t glyph_count = 0;
   if (const auto cached = ReadFile(folder / "stamp"); cached && std::string(cached->begin(), cached->end()) == stamp) {
     buttons = ReadRects(folder / "rects.txt");
-    if (const auto cached_abc = buttons ? ReadFile(folder / kFontFiles[0]) : std::nullopt) {
-      const auto metrics = fa::ParseAbc(*cached_abc);
-      glyph_count = metrics ? uint32_t(metrics->glyphs.size()) : 0;
+    const auto cached_abc = buttons ? ReadFile(folder / kFontFiles[0]) : std::nullopt;
+    const auto cached_dds = cached_abc ? ReadFile(folder / kFontFiles[1]) : std::nullopt;
+    if (cached_dds &&
+        fa::InstalledFontIssue(*cached_abc, *cached_dds, header_word(16), header_word(12), atlas_scale).empty()) {
+      glyph_count = uint32_t(fa::ParseAbc(*cached_abc)->glyphs.size());
     }
   }
   if (!buttons || !glyph_count) {
@@ -373,11 +380,6 @@ bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, r
     REXLOG_INFO("Button glyphs: built the {} font in {}", language_key, folder.string());
   }
   {
-    auto header_word = [&](size_t offset) {
-      return dds->size() >= offset + 4 ? uint32_t((*dds)[offset]) | uint32_t((*dds)[offset + 1]) << 8 |
-                                             uint32_t((*dds)[offset + 2]) << 16 | uint32_t((*dds)[offset + 3]) << 24
-                                       : 0u;
-    };
     const uint32_t width = header_word(16) * atlas_scale;
     const uint32_t height = header_word(12) * atlas_scale;
     REXLOG_INFO("NATIVE_UI_HD font atlas: {} source {}x{}, installed {}x{} at {}x ({} KiB BC3 with mips), logical canvas "

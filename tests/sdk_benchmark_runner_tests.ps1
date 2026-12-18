@@ -248,16 +248,21 @@ exit (Invoke-CompactScript '$($child.Replace("'", "''"))' ([ordered]@{}) 'SDK be
     Check ($result.Code -eq 1 -and $result.Out.Contains('not valid')) 'a CSV that is reported but does not exist fails the run despite exit code 0'
 
     # The script's own argument checks stop before any workspace is read.
-    function Invoke-Runner([string[]]$Arguments) {
+    function Invoke-Runner([string[]]$Arguments, [string]$Child = '') {
         $saved = $ErrorActionPreference
+        $savedChild = $env:CRACKDOWN_VALIDATION_CHILD
+        $env:CRACKDOWN_VALIDATION_CHILD = $Child
         $ErrorActionPreference = 'Continue'
         $text = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $tools 'run-sdk-benchmarks.ps1') @Arguments 2>&1 | Out-String
         $code = $LASTEXITCODE
         $ErrorActionPreference = $saved
+        $env:CRACKDOWN_VALIDATION_CHILD = $savedChild
         return [pscustomobject]@{ Code = $code; Text = $text }
     }
     $compare = Invoke-Runner @('-Compare', "$before15,$csvOk")
     Check ($compare.Code -eq 0 -and $compare.Text.Contains('1 faster, 1 slower')) 'two existing CSV files of the same SDK compare without a run'
+    $childCompare = Invoke-Runner @('-Compare', "$before15,$csvOk") '1'
+    Check ($childCompare.Code -eq 0 -and $childCompare.Text.Contains('1 faster, 1 slower') -and $childCompare.Text -match 'Comparison:\s+\S*comparison-.*\.md' -and -not $childCompare.Text.Contains('Configuring') -and -not $childCompare.Text.Contains('Building')) 'a comparison run inside a validation child prints its summary and report path and starts no run'
     $refused = Invoke-Runner @('-Compare', "$before15,$csvOk", '-Baseline', $before15)
     Check ($refused.Code -ne 0 -and $refused.Text -match 'does not take -Baseline') '-Compare and -Baseline together are refused'
     $missing = Invoke-Runner @('-Baseline', (Join-Path $work 'no-such.csv'))
