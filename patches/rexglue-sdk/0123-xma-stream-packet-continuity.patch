@@ -1,52 +1,229 @@
-diff --git a/include/rex/audio/xma/context.h b/include/rex/audio/xma/context.h
---- a/include/rex/audio/xma/context.h
-+++ b/include/rex/audio/xma/context.h
-@@ -268,10 +268,10 @@ class XmaContext {
+diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp
+index 21b87bf..23843a8 100644
+--- a/src/kernel/xma/context.cpp
++++ b/src/kernel/xma/context.cpp
+@@ -16,6 +16,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
++#include <utility>
  
-   kPacketInfo GetPacketInfo(uint8_t* packet, uint32_t frame_offset);
-   uint32_t GetAmountOfBitsToRead(uint32_t remaining_stream_bits, uint32_t frame_size);
--  const uint8_t* GetNextPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index,
--                               uint32_t current_input_packet_count);
--  uint32_t GetNextPacketReadOffset(uint8_t* buffer, uint32_t next_packet_index,
--                                   uint32_t current_input_packet_count);
-+  const uint8_t* GetNextPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index);
-+  static bool IsContinuationPending(const XMA_CONTEXT_DATA* data, uint32_t next_packet_index,
-+                                    uint32_t current_input_packet_count);
-+  void AdvanceToPacket(XMA_CONTEXT_DATA* data, uint32_t packet_index);
-   uint8_t* GetCurrentInputBuffer(XMA_CONTEXT_DATA* data);
+ #include "kernel/xma/context.h"
+ #include "kernel/xma/decoder.h"
+@@ -208,6 +209,8 @@ void XMAContext::ResetDecoderState() {
+   current_frame_remaining_subframes_ = 0;
+   loop_frame_output_limit_ = 0;
+   loop_start_skip_pending_ = false;
++  pending_packet_ = 0;
++  pending_packet_buffer_ = 0;
+ }
  
-   void Decode(XMA_CONTEXT_DATA* data);
-@@ -324,6 +324,10 @@ class XmaContext {
-   uint8_t loop_frame_output_limit_ = 0;
-   bool loop_start_skip_pending_ = false;
+ void XMAContext::Disable() {
+@@ -280,39 +283,55 @@ u32 XMAContext::GetAmountOfBitsToRead(u32 remaining_stream_bits, u32 frame_size)
+   return std::min(remaining_stream_bits, frame_size);
+ }
  
-+  // Packet skip carried into an input buffer that was not valid yet when the stream reached it.
-+  uint32_t pending_packet_ = 0;
-+  uint8_t pending_packet_buffer_ = 0;
+-const u8* XMAContext::GetNextPacket(XMA_CONTEXT_DATA* data, u32 next_packet_index,
+-                                    u32 current_input_packet_count) const {
+-  if (next_packet_index < current_input_packet_count) {
+-    return GetAddressSpace()->TranslatePhysical(data->GetCurrentInputBufferAddress()) +
+-           size_t{next_packet_index} * kBytesPerPacket;
++const u8* XMAContext::GetNextPacket(XMA_CONTEXT_DATA* data, u32 next_packet_index) const {
++  const u32 packet_counts[2] = {data->input_buffer_0_packet_count,
++                                data->input_buffer_1_packet_count};
++  xma::StreamPacket loc;
++  if (!xma::LocateStreamPacket(data->current_buffer, next_packet_index, packet_counts, &loc)) {
++    return nullptr;
+   }
+-
+-  const u8 next_buffer_index = data->current_buffer ^ 1;
+-  if (!data->IsInputBufferValid(next_buffer_index)) {
++  if (!data->IsInputBufferValid(loc.buffer)) {
+     return nullptr;
+   }
+-
+-  const u32 next_buffer_address = data->GetInputBufferAddress(next_buffer_index);
+-  if (!next_buffer_address) {
++  const u32 addr = data->GetInputBufferAddress(loc.buffer);
++  if (!addr) {
+     REXAPU_FAIL(nullptr, "XMAContext {}: Buffer marked valid but has null pointer!", GetID());
+   }
+-
+-  return GetAddressSpace()->TranslatePhysical(next_buffer_address);
++  return GetAddressSpace()->TranslatePhysical(addr) + static_cast<size_t>(loc.packet) * kBytesPerPacket;
+ }
+ 
+-u32 XMAContext::GetNextPacketReadOffset(u8* buffer, u32 next_packet_index,
+-                                        u32 current_input_packet_count) {
+-  while (next_packet_index < current_input_packet_count) {
+-    u8* next_packet = buffer + size_t{next_packet_index} * kBytesPerPacket;
+-    const u32 packet_frame_offset = xma::GetPacketFrameOffset(next_packet);
+-
+-    if (packet_frame_offset <= kMaxFrameSizeInBits) {
+-      return (next_packet_index * kBitsPerPacket) + packet_frame_offset;
+-    }
+-    next_packet_index++;
++bool XMAContext::IsContinuationPending(const XMA_CONTEXT_DATA* data, u32 next_packet_index,
++                                       u32 current_input_packet_count) {
++  if (next_packet_index < current_input_packet_count) {
++    return false;
+   }
++  return !data->IsInputBufferValid(data->current_buffer ^ 1);
++}
+ 
+-  return kBitsPerPacketHeader;
++void XMAContext::AdvanceToPacket(XMA_CONTEXT_DATA* data, u32 packet_index) {
++  const u32 packet_counts[2] = {data->input_buffer_0_packet_count,
++                                data->input_buffer_1_packet_count};
++  const bool valid[2] = {data->input_buffer_0_valid && data->input_buffer_0_ptr,
++                         data->input_buffer_1_valid && data->input_buffer_1_ptr};
++  const auto adv = xma::AdvanceStream(
++      data->current_buffer, packet_index, packet_counts, valid,
++      [this, data](u8 buf, u32 pkt) -> u32 {
++        const u32 addr = data->GetInputBufferAddress(buf);
++        const u8* p =
++            GetAddressSpace()->TranslatePhysical(addr) + size_t{pkt} * kBytesPerPacket;
++        return xma::GetPacketFrameOffset(p);
++      });
++  for (u32 i = 0; i < adv.buffers_finished; ++i) {
++    SwapInputBuffer(data);
++  }
++  if (adv.found) {
++    data->input_buffer_read_offset = adv.read_offset;
++    pending_packet_ = 0;
++  } else {
++    data->input_buffer_read_offset = kBitsPerPacketHeader;
++    pending_packet_ = adv.pending_packet;
++    pending_packet_buffer_ = data->current_buffer;
++  }
+ }
+ 
+ memory::RingBuffer XMAContext::PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data) {
+@@ -557,6 +576,13 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+     }
+   }
+ 
++  if (const u32 pending_packet = std::exchange(pending_packet_, 0);
++      pending_packet && data->current_buffer == pending_packet_buffer_ &&
++      data->input_buffer_read_offset == kBitsPerPacketHeader) {
++    AdvanceToPacket(data, pending_packet);
++    return;
++  }
 +
-   // Start-padding realignment state. Attributes belong to the frame whose
-   // samples are still being assembled, so they land one decode after the frame
-   // they describe.
-diff --git a/include/rex/audio/xma/helpers.h b/include/rex/audio/xma/helpers.h
---- a/include/rex/audio/xma/helpers.h
-+++ b/include/rex/audio/xma/helpers.h
-@@ -43,4 +43,59 @@ inline uint8_t GetPacketSkipCount(const uint8_t* packet) {
+   u8* current_input_buffer = GetCurrentInputBuffer(data);
+ 
+   input_buffer_.fill(0);
+@@ -602,12 +628,7 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+   const u8 skip_count = xma::GetPacketSkipCount(packet);
+ 
+   if (skip_count == 0xFF) {
+-    u32 next_input_offset =
+-        GetNextPacketReadOffset(current_input_buffer, packet_index + 1, current_input_packet_count);
+-    if (next_input_offset == kBitsPerPacketHeader) {
+-      SwapInputBuffer(data);
+-    }
+-    data->input_buffer_read_offset = next_input_offset;
++    AdvanceToPacket(data, static_cast<u32>(packet_index) + 1);
+     return;
+   }
+ 
+@@ -616,9 +637,12 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+   const u32 next_packet_index = packet_index + packet_to_skip;
+ 
+   if (packet_info.current_frame_size == 0) {
+-    const u8* next_packet = GetNextPacket(data, next_packet_index, current_input_packet_count);
++    const u8* next_packet = GetNextPacket(data, next_packet_index);
+     if (!next_packet) {
+-      SwapInputBuffer(data);
++      if (IsContinuationPending(data, next_packet_index, current_input_packet_count)) {
++        return;
++      }
++      AdvanceToPacket(data, next_packet_index);
+       return;
+     }
+     std::memcpy(input_buffer_.data(), packet + kBytesPerPacketHeader, kBytesPerPacketData);
+@@ -652,8 +676,11 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+ 
+   if (packet_info.IsLastFrameInPacket()) {
+     if (stream.GetBitsRemaining() < packet_info.current_frame_size) {
+-      const u8* next_packet = GetNextPacket(data, next_packet_index, current_input_packet_count);
++      const u8* next_packet = GetNextPacket(data, next_packet_index);
+       if (!next_packet) {
++        if (IsContinuationPending(data, next_packet_index, current_input_packet_count)) {
++          return;
++        }
+         data->error_status = 4;
+         return;
+       }
+@@ -724,22 +751,7 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+     return;
+   }
+ 
+-  u32 next_input_offset =
+-      GetNextPacketReadOffset(current_input_buffer, next_packet_index, current_input_packet_count);
+-
+-  if (next_input_offset == kBitsPerPacketHeader) {
+-    SwapInputBuffer(data);
+-    if (data->IsAnyInputBufferValid()) {
+-      next_input_offset = xma::GetPacketFrameOffset(
+-          GetAddressSpace()->TranslatePhysical(data->GetCurrentInputBufferAddress()));
+-
+-      if (next_input_offset > kMaxFrameSizeInBits) {
+-        SwapInputBuffer(data);
+-        return;
+-      }
+-    }
+-  }
+-  data->input_buffer_read_offset = next_input_offset;
++  AdvanceToPacket(data, next_packet_index);
+ }
+ 
+ void XMAContext::ConvertFrame(const u8** samples, bool is_two_channel, u8* output_buffer) {
+diff --git a/src/kernel/xma/context.h b/src/kernel/xma/context.h
+index de6bb53..69db6e9 100644
+--- a/src/kernel/xma/context.h
++++ b/src/kernel/xma/context.h
+@@ -261,9 +261,10 @@ class XMAContext {
+ 
+   PacketFrame GetPacketInfo(u8* packet, u32 frame_offset);
+   u32 GetAmountOfBitsToRead(u32 remaining_stream_bits, u32 frame_size);
+-  const u8* GetNextPacket(XMA_CONTEXT_DATA* data, u32 next_packet_index,
+-                          u32 current_input_packet_count) const;
+-  u32 GetNextPacketReadOffset(u8* buffer, u32 next_packet_index, u32 current_input_packet_count);
++  const u8* GetNextPacket(XMA_CONTEXT_DATA* data, u32 next_packet_index) const;
++  static bool IsContinuationPending(const XMA_CONTEXT_DATA* data, u32 next_packet_index,
++                                    u32 current_input_packet_count);
++  void AdvanceToPacket(XMA_CONTEXT_DATA* data, u32 packet_index);
+   u8* GetCurrentInputBuffer(XMA_CONTEXT_DATA* data) const;
+ 
+   /**
+@@ -330,6 +331,8 @@ class XMAContext {
+ 
+   u8 loop_frame_output_limit_ = 0;
+   bool loop_start_skip_pending_ = false;
++  u32 pending_packet_ = 0;
++  u8 pending_packet_buffer_ = 0;
+ 
+   bool carry_valid_ = false;
+   /**
+diff --git a/src/kernel/xma/packet.h b/src/kernel/xma/packet.h
+index 3f592b7..a6d3fc1 100644
+--- a/src/kernel/xma/packet.h
++++ b/src/kernel/xma/packet.h
+@@ -48,4 +48,54 @@ inline u8 GetPacketSkipCount(const u8* packet) {
    return packet[3];
  }
  
-+static constexpr uint32_t kBitsPerPacket = 2048 * 8;
++static constexpr u32 kBitsPerPacket = 2048 * 8;
 +
-+// Packet of an interleaved XMA stream addressed from the start of the current input buffer.
-+// Skip counts do not restart at a buffer boundary, so indices past the current buffer address
-+// packets inside the other buffer.
 +struct StreamPacket {
-+  uint8_t buffer = 0;
-+  uint32_t packet = 0;
++  u8 buffer = 0;
++  u32 packet = 0;
 +};
 +
-+inline bool LocateStreamPacket(uint8_t current_buffer, uint32_t packet_index,
-+                               const uint32_t packet_counts[2], StreamPacket* location) {
-+  uint8_t buffer = current_buffer;
++inline bool LocateStreamPacket(u8 current_buffer, u32 packet_index, const u32 packet_counts[2],
++                               StreamPacket* location) {
++  u8 buffer = current_buffer;
 +  if (packet_index >= packet_counts[buffer]) {
 +    packet_index -= packet_counts[buffer];
 +    buffer ^= 1;
@@ -58,23 +235,21 @@ diff --git a/include/rex/audio/xma/helpers.h b/include/rex/audio/xma/helpers.h
 +  return true;
 +}
 +
-+// First packet from packet_index onward in which a frame begins, across both input buffers.
 +struct StreamAdvance {
-+  uint32_t buffers_finished = 0;
++  u32 buffers_finished = 0;
 +  bool found = false;
-+  uint32_t read_offset = 0;
-+  uint32_t pending_packet = 0;
++  u32 read_offset = 0;
++  u32 pending_packet = 0;
 +};
 +
 +template <typename FrameOffsetOf>
-+StreamAdvance AdvanceStream(uint8_t current_buffer, uint32_t packet_index,
-+                            const uint32_t packet_counts[2], const bool valid[2],
-+                            FrameOffsetOf frame_offset_of) {
++StreamAdvance AdvanceStream(u8 current_buffer, u32 packet_index, const u32 packet_counts[2],
++                            const bool valid[2], FrameOffsetOf frame_offset_of) {
 +  StreamAdvance result;
-+  uint8_t buffer = current_buffer;
++  u8 buffer = current_buffer;
 +  while (result.buffers_finished < 2 && valid[buffer]) {
 +    for (; packet_index < packet_counts[buffer]; ++packet_index) {
-+      const uint32_t frame_offset = frame_offset_of(buffer, packet_index);
++      const u32 frame_offset = frame_offset_of(buffer, packet_index);
 +      if (frame_offset < kBitsPerPacket) {
 +        result.found = true;
 +        result.read_offset = packet_index * kBitsPerPacket + frame_offset;
@@ -89,195 +264,4 @@ diff --git a/include/rex/audio/xma/helpers.h b/include/rex/audio/xma/helpers.h
 +  return result;
 +}
 +
- }  // namespace rex::audio::xma
-diff --git a/src/audio/xma_context.cpp b/src/audio/xma_context.cpp
---- a/src/audio/xma_context.cpp
-+++ b/src/audio/xma_context.cpp
-@@ -11,6 +11,7 @@
- 
- #include <algorithm>
- #include <cstring>
-+#include <utility>
- 
- #include <rex/audio/xma/context.h>
- #include <rex/audio/xma/decoder.h>
-@@ -245,6 +246,8 @@ void XmaContext::ResetDecoderState() {
-   current_frame_remaining_subframes_ = 0;
-   loop_frame_output_limit_ = 0;
-   loop_start_skip_pending_ = false;
-+  pending_packet_ = 0;
-+  pending_packet_buffer_ = 0;
- }
- 
- void XmaContext::Disable() {
-@@ -322,40 +325,50 @@ uint32_t XmaContext::GetAmountOfBitsToRead(uint32_t remaining_stream_bits, uint3
-   return std::min(remaining_stream_bits, frame_size);
- }
- 
--const uint8_t* XmaContext::GetNextPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index,
--                                         uint32_t current_input_packet_count) {
--  if (next_packet_index < current_input_packet_count) {
--    return memory()->TranslatePhysical(data->GetCurrentInputBufferAddress()) +
--           next_packet_index * kBytesPerPacket;
--  }
--
--  const uint8_t next_buffer_index = data->current_buffer ^ 1;
--  if (!data->IsInputBufferValid(next_buffer_index)) {
-+const uint8_t* XmaContext::GetNextPacket(XMA_CONTEXT_DATA* data, uint32_t next_packet_index) {
-+  const uint32_t packet_counts[2] = {data->input_buffer_0_packet_count,
-+                                     data->input_buffer_1_packet_count};
-+  xma::StreamPacket next;
-+  if (!xma::LocateStreamPacket(data->current_buffer, next_packet_index, packet_counts, &next) ||
-+      !data->IsInputBufferValid(next.buffer)) {
-     return nullptr;
-   }
- 
--  const uint32_t next_buffer_address = data->GetInputBufferAddress(next_buffer_index);
--  if (!next_buffer_address) {
-+  const uint32_t buffer_address = data->GetInputBufferAddress(next.buffer);
-+  if (!buffer_address) {
-     REXAPU_ERROR("XmaContext {}: Buffer marked valid but has null pointer!", id());
-     return nullptr;
-   }
- 
--  return memory()->TranslatePhysical(next_buffer_address);
-+  return memory()->TranslatePhysical(buffer_address) + next.packet * kBytesPerPacket;
- }
- 
--uint32_t XmaContext::GetNextPacketReadOffset(uint8_t* buffer, uint32_t next_packet_index,
--                                             uint32_t current_input_packet_count) {
--  while (next_packet_index < current_input_packet_count) {
--    uint8_t* next_packet = buffer + (next_packet_index * kBytesPerPacket);
--    const uint32_t packet_frame_offset = xma::GetPacketFrameOffset(next_packet);
-+bool XmaContext::IsContinuationPending(const XMA_CONTEXT_DATA* data, uint32_t next_packet_index,
-+                                       uint32_t current_input_packet_count) {
-+  return next_packet_index >= current_input_packet_count &&
-+         !data->IsInputBufferValid(data->current_buffer ^ 1);
-+}
- 
--    if (packet_frame_offset <= kMaxFrameSizeinBits) {
--      return (next_packet_index * kBitsPerPacket) + packet_frame_offset;
--    }
--    next_packet_index++;
-+void XmaContext::AdvanceToPacket(XMA_CONTEXT_DATA* data, uint32_t packet_index) {
-+  const uint32_t packet_counts[2] = {data->input_buffer_0_packet_count,
-+                                     data->input_buffer_1_packet_count};
-+  const bool valid[2] = {data->input_buffer_0_valid && data->input_buffer_0_ptr,
-+                         data->input_buffer_1_valid && data->input_buffer_1_ptr};
-+  const xma::StreamAdvance next = xma::AdvanceStream(
-+      data->current_buffer, packet_index, packet_counts, valid, [&](uint8_t buffer, uint32_t packet) {
-+        return xma::GetPacketFrameOffset(memory()->TranslatePhysical(data->GetInputBufferAddress(buffer)) +
-+                                         packet * kBytesPerPacket);
-+      });
-+
-+  for (uint32_t i = 0; i < next.buffers_finished; ++i) {
-+    SwapInputBuffer(data);
-   }
--
--  return kBitsPerPacketHeader;
-+  if (next.found) {
-+    data->input_buffer_read_offset = next.read_offset;
-+    return;
-+  }
-+  pending_packet_ = next.pending_packet;
-+  pending_packet_buffer_ = data->current_buffer;
- }
- 
- memory::RingBuffer XmaContext::PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data) {
-@@ -395,6 +408,14 @@ kPacketInfo XmaContext::GetPacketInfo(uint8_t* packet, uint32_t frame_offset) {
- 
-   while (true) {
-     if (stream.BitsRemaining() < kBitsPerFrameHeader) {
-+      // Count a frame whose 15-bit header begins in the final bits of this packet so the
-+      // preceding frame is not treated as the last frame in the packet.
-+      if (stream.BitsRemaining()) {
-+        if (stream.offset_bits() == frame_offset) {
-+          packet_info.current_frame_ = packet_info.frame_count_;
-+        }
-+        packet_info.frame_count_++;
-+      }
-       break;
-     }
- 
-@@ -591,6 +612,14 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
-     }
-   }
- 
-+  // Apply a carried packet skip once the refilled buffer is valid unless the guest moved read_offset.
-+  if (const uint32_t pending_packet = std::exchange(pending_packet_, 0);
-+      pending_packet && data->current_buffer == pending_packet_buffer_ &&
-+      data->input_buffer_read_offset == kBitsPerPacketHeader) {
-+    AdvanceToPacket(data, pending_packet);
-+    return;
-+  }
-+
-   uint8_t* current_input_buffer = GetCurrentInputBuffer(data);
- 
-   input_buffer_.fill(0);
-@@ -636,12 +665,7 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
- 
-   // Full packet skip (0xFF) -- no new frames begin in this packet.
-   if (skip_count == 0xFF) {
--    uint32_t next_input_offset =
--        GetNextPacketReadOffset(current_input_buffer, packet_index + 1, current_input_packet_count);
--    if (next_input_offset == kBitsPerPacketHeader) {
--      SwapInputBuffer(data);
--    }
--    data->input_buffer_read_offset = next_input_offset;
-+    AdvanceToPacket(data, packet_index + 1);
-     return;
-   }
- 
-@@ -651,8 +675,12 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
- 
-   // Frame header split across packet boundary.
-   if (packet_info.current_frame_size_ == 0) {
--    const uint8_t* next_packet = GetNextPacket(data, next_packet_index, current_input_packet_count);
-+    const uint8_t* next_packet = GetNextPacket(data, next_packet_index);
-     if (!next_packet) {
-+      // Wait for the guest to refill the continuation buffer instead of dropping this frame.
-+      if (IsContinuationPending(data, next_packet_index, current_input_packet_count)) {
-+        return;
-+      }
-       SwapInputBuffer(data);
-       return;
-     }
-@@ -685,9 +713,12 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
- 
-   if (packet_info.isLastFrameInPacket()) {
-     if (stream.BitsRemaining() < packet_info.current_frame_size_) {
--      const uint8_t* next_packet =
--          GetNextPacket(data, next_packet_index, current_input_packet_count);
-+      const uint8_t* next_packet = GetNextPacket(data, next_packet_index);
-       if (!next_packet) {
-+        // Wait for the guest to refill the continuation buffer instead of latching error 4.
-+        if (IsContinuationPending(data, next_packet_index, current_input_packet_count)) {
-+          return;
-+        }
-         data->error_status = 4;
-         return;
-       }
-@@ -770,22 +801,7 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
-     return;
-   }
- 
--  uint32_t next_input_offset =
--      GetNextPacketReadOffset(current_input_buffer, next_packet_index, current_input_packet_count);
--
--  if (next_input_offset == kBitsPerPacketHeader) {
--    SwapInputBuffer(data);
--    if (data->IsAnyInputBufferValid()) {
--      next_input_offset = xma::GetPacketFrameOffset(
--          memory()->TranslatePhysical(data->GetCurrentInputBufferAddress()));
--
--      if (next_input_offset > kMaxFrameSizeinBits) {
--        SwapInputBuffer(data);
--        return;
--      }
--    }
--  }
--  data->input_buffer_read_offset = next_input_offset;
-+  AdvanceToPacket(data, next_packet_index);
- }
- 
- void XmaContext::ConvertFrame(const uint8_t** samples, bool is_two_channel,
+ }  // namespace rex::kernel::xma

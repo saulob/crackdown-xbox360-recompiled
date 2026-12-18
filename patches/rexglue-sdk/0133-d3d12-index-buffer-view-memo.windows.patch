@@ -2,22 +2,11 @@ Keeps one index buffer binding across draws in a D3D12 submission. Aligned guest
 shared memory buffer and start at guest_index_base via StartIndexLocation, avoiding redundant IASetIndexBuffer
 calls. Unaligned bases, converted buffers and memexport scratch buffers keep their own views.
 
-diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
---- a/include/rex/graphics/d3d12/command_processor.h
-+++ b/include/rex/graphics/d3d12/command_processor.h
-@@ -810,6 +810,8 @@ class D3D12CommandProcessor : public CommandProcessor {
- 
-   // Current primitive topology.
-   D3D_PRIMITIVE_TOPOLOGY primitive_topology_;
-+  // Index buffer view of the submission's command list, SizeInBytes 0 if none is set.
-+  D3D12_INDEX_BUFFER_VIEW current_index_buffer_view_ = {};
- 
-   // Temporary storage for memexport stream constants used in the draw.
-   std::vector<draw_util::MemExportRange> memexport_ranges_;
-diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
---- a/src/graphics/d3d12/command_processor.cpp
-+++ b/src/graphics/d3d12/command_processor.cpp
-@@ -2803,6 +2803,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index c874a0c..75fc133 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -2581,6 +2581,7 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
        index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
      }
      ID3D12Resource* scratch_index_buffer = nullptr;
@@ -25,15 +14,15 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
      switch (primitive_processing_result.index_buffer_type) {
        case PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA: {
          if (memexport_used) {
-@@ -2823,8 +2824,15 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+@@ -2599,8 +2600,15 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
                                  D3D12_RESOURCE_STATE_INDEX_BUFFER);
            index_buffer_view.BufferLocation = scratch_index_buffer->GetGPUVirtualAddress();
          } else {
 -          index_buffer_view.BufferLocation =
 -              shared_memory_->GetGPUAddress() + primitive_processing_result.guest_index_base;
-+          uint32_t index_size_log2 = index_buffer_view.Format == DXGI_FORMAT_R16_UINT ? 1 : 2;
-+          uint32_t guest_index_base = primitive_processing_result.guest_index_base;
-+          if (guest_index_base & ((uint32_t(1) << index_size_log2) - 1)) {
++          u32 index_size_log2 = index_buffer_view.Format == DXGI_FORMAT_R16_UINT ? 1 : 2;
++          u32 guest_index_base = primitive_processing_result.guest_index_base;
++          if (guest_index_base & ((static_cast<u32>(1) << index_size_log2) - 1)) {
 +            index_buffer_view.BufferLocation = shared_memory_->GetGPUAddress() + guest_index_base;
 +          } else {
 +            index_buffer_view.BufferLocation = shared_memory_->GetGPUAddress();
@@ -43,8 +32,8 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
          }
        } break;
        case PrimitiveProcessor::ProcessedIndexBufferType::kHostConverted:
-@@ -2840,7 +2848,12 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
-         assert_unhandled_case(primitive_processing_result.index_buffer_type);
+@@ -2616,7 +2624,12 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+         REX_UNHANDLED_CASE(primitive_processing_result.index_buffer_type);
          return false;
      }
 -    deferred_command_list_.D3DIASetIndexBuffer(&index_buffer_view);
@@ -57,16 +46,16 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
      if (memexport_used) {
        shared_memory_->UseForWriting();
      } else {
-@@ -2850,7 +2863,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
-     PROFILE_DRAW_CALL();
-     PROFILE_VERTICES(primitive_processing_result.host_draw_vertex_count);
+@@ -2626,7 +2639,7 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+     REX_PERF_INC("draw_calls");
+     REX_PERF_ADD("vertices_processed", primitive_processing_result.host_draw_vertex_count);
      deferred_command_list_.D3DDrawIndexedInstanced(
 -        primitive_processing_result.host_draw_vertex_count, 1, 0, 0, 0);
 +        primitive_processing_result.host_draw_vertex_count, 1, start_index, 0, 0);
      if (scratch_index_buffer != nullptr) {
        ReleaseScratchGPUBuffer(scratch_index_buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
      }
-@@ -3605,6 +3618,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -3374,6 +3387,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
        sampler_bindful_heap_current_ = nullptr;
      }
      primitive_topology_ = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
@@ -74,3 +63,15 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
  
      render_target_cache_->BeginSubmission();
  
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index 6e97a39..1b23d75 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -766,6 +766,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+   D3D12_GPU_DESCRIPTOR_HANDLE gpu_handle_samplers_pixel_;
+ 
+   D3D_PRIMITIVE_TOPOLOGY primitive_topology_;
++  D3D12_INDEX_BUFFER_VIEW current_index_buffer_view_ = {};
+ 
+   std::vector<draw_state::MemExportRange> memexport_ranges_;
+   /** The vertex fetch and memexport ranges of a draw, requested in one call. */

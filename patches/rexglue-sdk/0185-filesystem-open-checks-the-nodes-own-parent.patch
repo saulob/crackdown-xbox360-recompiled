@@ -1,0 +1,26 @@
+Open checks that a file is still on disk against the parent that holds its node, not the folder of the requested path.
+
+FileSystem::OpenFrom resolves the node of a request through the links and then asked the folder of the requested path
+whether the node had vanished. For a link that names a file of another mount that folder belongs to another provider:
+HasChildVanished read the node's backing path through the folder's layers, found nothing, dropped the backings of a node
+the other mount still serves and answered not found, while Stat of the same path succeeded. With more layers in the
+node's mount than in the folder's, the layer index was out of range. The node's own parent now makes the check, which
+keeps the stale file detection of every plain path and of links inside one mount. Shared.
+
+diff --git a/src/filesystem/file_system.cpp b/src/filesystem/file_system.cpp
+index 3af67da..b7114c0 100644
+--- a/src/filesystem/file_system.cpp
++++ b/src/filesystem/file_system.cpp
+@@ -213,8 +213,10 @@ Result<Opened> FileSystem::OpenFrom(Node* root, std::string_view requested,
+       return Err<Opened>(
+           BuildError(FileSystemError::kIsDirectory, std::format("'{}' is a directory", path)));
+     }
+-    if (parent && parent->HasChildVanished(*node)) {
+-      parent->RemoveChild(*node);
++    // A link can name a node of another folder or mount, whose layers only its own parent knows.
++    Node* owner = parent ? node->GetParent() : nullptr;
++    if (owner && owner->HasChildVanished(*node)) {
++      owner->RemoveChild(*node);
+       node = nullptr;
+     }
+   }

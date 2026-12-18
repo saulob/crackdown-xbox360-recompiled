@@ -234,6 +234,34 @@ try {
     Remove-Item -LiteralPath $verified -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# The estimate a compact parent run draws: one marker line at most every two seconds, none without a sink.
+$etaLines = New-Object System.Collections.Generic.List[string]
+$etaReporter = New-Reporter @((Known 'a' 100), (Known 'b' 100))
+$etaReporter.EtaSink = { param([string]$Line) $etaLines.Add($Line) }.GetNewClosure()
+Start-ProgressGroup $etaReporter 'a' 0
+Equal $etaLines.Count 1 'the estimate is sent when a group starts'
+Check ($etaLines[0] -match '^@@crackdown-eta\|.+\|~?\d\d:\d\d$') 'the estimate marker carries the ETA text and the finish time'
+$null = Update-Progress $etaReporter 1 -Force
+Equal $etaLines.Count 1 'the estimate is not repeated within two seconds'
+$null = Update-Progress $etaReporter 3 -Force
+Equal $etaLines.Count 2 'the estimate is repeated after two seconds'
+$quietReporter = New-Reporter @((Known 'a' 100))
+Start-ProgressGroup $quietReporter 'a' 0
+$null = Update-Progress $quietReporter 5 -Force
+Check ($null -eq $quietReporter.EtaSink) 'a run without a parent sends no estimate'
+
+# A history of near-zero durations never produces absurd percentages or regressions.
+Equal (Format-Change 0.3 0.01) '+0s' 'a change against a base of about nothing shows no percentage'
+Equal (Format-Change 90 60) '+30s, +50.0%' 'a change against a real base keeps its percentage'
+$tiny = New-Reporter @((Known 'tiny' 0.02))
+Start-ProgressGroup $tiny 'tiny' 0
+Complete-ProgressGroup $tiny 'PASS' 40
+Equal (Get-Regressions $tiny).Count 0 'a group whose history is a fraction of a second is never reported as a regression'
+$real = New-Reporter @((Known 'real' 20))
+Start-ProgressGroup $real 'real' 0
+Complete-ProgressGroup $real 'PASS' 60
+Equal (Get-Regressions $real).Count 1 'a group three times slower than a real history is still reported'
+
 if ($failures) { Write-Host "$failures of $checks progress script checks failed"; exit 1 }
 Write-Host "progress_script_tests: passed ($checks checks)"
 exit 0

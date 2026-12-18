@@ -1,18 +1,29 @@
 Linux half of 0098: builds the GPU plugin with ThinLTO in Release on Linux/Clang so the command processor's
 per-draw path can inline across its translation units.
 
-diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
---- a/src/graphics/CMakeLists.txt
-+++ b/src/graphics/CMakeLists.txt
-@@ -113,6 +113,11 @@ target_include_directories(rexgpu-xenos PRIVATE
+diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
+index d4a0d53..debd0cc 100644
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -170,6 +170,10 @@ if (WIN32)
+   target_link_libraries(rexgpu-xenos-base PUBLIC dxgi synchronization)
+ endif ()
  
- target_compile_options(rexgpu-xenos PRIVATE -Wno-unused-variable)
- 
-+if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-+    target_compile_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-flto=thin>)
-+    target_link_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-flto=thin>)
-+endif()
++if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++  target_compile_options(rexgpu-xenos-base PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++endif ()
 +
- rex_target_pch(rexgpu-xenos
-     <mutex>
-     <unordered_map>
+ rexgpu_xenos_library(
+   rexgpu-xenos-null gpu-xenos-null "ReXGlue null Xenos GPU" null/null_xenos_provider.cpp
+   null/null_xenos_graphics_driver.cpp null/null_command_processor.cpp
+@@ -182,6 +186,10 @@ rexgpu_xenos_library(
+   ${REXGPU_XENOS_VULKAN_ALL}
+ )
+ target_compile_definitions(rexgpu-xenos-vulkan PRIVATE REX_GPU_XENOS_STATIC)
++if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++  target_compile_options(rexgpu-xenos-vulkan PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++  target_link_options(rexgpu-xenos-vulkan PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++endif ()
+ target_link_libraries(
+   rexgpu-xenos-vulkan
+   PRIVATE rexgpu-xenos-base

@@ -15,12 +15,11 @@ When `build.ps1` prints `Guest code: stale`, regenerate the guest code once, the
   `generated\codegen-inputs.stamp`, and stops when they differ. A patch that touches `src/codegen/` changes the
   codegen tool too: `codegen.ps1` then builds `rexglue.exe` from the patches into `out\rexglue-codegen` and uses it,
   and the stamp records that tool, so adding or editing such a patch makes the guest code stale. The tool identity
-  includes the SDK commit of the active stack, so a new SDK makes the guest code stale even when the codegen patches
-  are the same. When `tools\rexglue\win-amd64` holds another SDK version, `codegen.ps1` moves it aside to
+  includes the SDK commit `patches\rexglue-sdk\baseline.env` pins, so a new SDK makes the guest code stale even when the
+  codegen patches are the same. When `tools\rexglue\win-amd64` holds another SDK version, `codegen.ps1` moves it aside to
   `win-amd64-<version>` and extracts the pinned release.
 - **ReXGlue runtime and GPU plugin** (`tools\rexglue\win-amd64`) are checked by content hash on every build. The
-  fingerprint covers the baseline of the active stack (`patches\rexglue-sdk-stack.env` names it, currently
-  `patches\rexglue-sdk-v0.14\baseline.env`), the build settings in
+  fingerprint covers the baseline (`patches\rexglue-sdk\baseline.env`, ReXGlue 0.15.0), the build settings in
   `tools\rexruntime-patch.ps1`, the toolchain and every `*.patch` file. When it does not match, `build.ps1` rebuilds
   the runtime itself, or restores the stock files when there are no patches. Adding, editing, renaming or removing a
   patch is enough; nothing else needs to change.
@@ -70,6 +69,7 @@ clone at the same path as the one it was made in; member and other external func
     .\tools\test.ps1 -Filter <regex>         # filter tests by regex (combinable with -Group / -Lote1 / -RuntimeTests)
     .\tools\test.ps1 -ListGroups             # list all available test groups and member tests without building
     .\tools\test.ps1 -Jobs <N>               # override memory-aware compile concurrency (or CRACKDOWN_TEST_JOBS)
+    .\tools\test.ps1 -Group all -Verbose     # every build and test line in the terminal, as plain lines
     .\tools\build.ps1 -Target <names>        # build specific targets (e.g. crackdown_shutdown_order_tests for manual run)
     .\tools\test-release-check.ps1           # the release scanner accepts a clean folder and refuses player data and game files
     .\tools\package-release.ps1              # local Release build and dist\Crackdown-v<version>-windows-x64.zip
@@ -83,6 +83,101 @@ fingerprint and stage the verified `rexruntime*.dll` before running. Tests that 
 audio, or interactive input (the real-window `crackdown_shutdown_order_tests`) are never executed automatically and are
 reported separately as `MANUAL/SKIPPED`; `crackdown_shutdown_order_headless_tests` runs the same shutdown sequence on
 SDL's offscreen video driver and does run.
+
+### SDK benchmarks
+
+    .\tools\run-sdk-benchmarks.ps1                              # the pinned ReXGlue 0.15.0, validated
+    .\tools\run-sdk-benchmarks.ps1 -Baseline out\benchmarks\x.csv # then compared with an earlier CSV
+    .\tools\run-sdk-benchmarks.ps1 -Compare a.csv,b.csv           # two existing CSV files, nothing runs
+    .\tools\run-sdk-benchmarks.ps1 -Filter '[clock]'              # a Catch2 filter
+    .\tools\run-sdk-benchmarks.ps1 -Repeat 3 -Affinity PCores    # three runs, pinned to the performance cores
+    .\tools\run-sdk-benchmarks.ps1 -Compare "a1.csv;a2.csv,b1.csv;b2.csv"   # several runs a side
+    bash tools/run-sdk-benchmarks.sh [--verbose] [--repeat N] [--affinity auto|pcores|none] [CATCH2_FILTER]    # Linux
+
+The benchmarks use the same compact run as the tests: one progress area (phase, bar when the compile gives a count, current
+benchmark, elapsed time, ETA only when it can be computed) and the whole output in `benchmark.log` of the run's folder
+`out\logs\validation\run_NNN`, with the share file (below). The CSV files are kept in `out\benchmarks` and printed with their
+absolute paths; a comparison writes `comparison-<time>.md` beside the newer CSV, with the confidence intervals of both runs
+and a verdict per benchmark only when the intervals do not overlap. Two runs of the same SDK (before and after a patch) are
+compared the same way with `-Baseline` or `-Compare`. Exit codes: 0 done, 1 a failure, 2 a workspace that cannot be
+measured. `-Verbose` prints every line as well. Nothing is built by `tools\test.ps1`, and no test group runs benchmarks; the
+first benchmark run builds the SDK tests in the SDK workspace.
+
+Each CSV is kept with the conditions it was made under, beside it: `<csv>.environment.json` (CPU, performance and efficient
+cores, affinity, power plan or governor, clock, processor load and the busiest programs when the run started, Release
+flags and their hash, LTO/PGO targets, instrumentation, whether the harness compiles like the shipped code, Catch2 seed,
+samples, SDK commit, patch fingerprint and times) and the Catch2 XML. The compile commands are read from the build tree
+while the tests are on, since the configuration is restored afterwards. `-Repeat N` configures once, builds `unit_tests`
+once and runs the target N times. `-Affinity Auto` (the default) pins only this process and the tools it starts, and only
+while the benchmarks run, to the performance cores of a hybrid CPU, and restores it; other processes, the power plan and
+every global setting are left alone. `None` never pins. On Linux the same record comes from `tools/benchmark_env.py` and
+`taskset` pins only the benchmark command.
+
+A comparison is marked **potentially compromised**, with its reasons, when the whole run moved together (the median ratio
+is outside x0.8 to x1.25 and half of the cases left their intervals the same way), when the empty `baseline:` reference
+benchmarks, which run no SDK code, moved by that much, when the two records differ in affinity, power plan, priority,
+optimisation, flags hash, instrumentation, topology, CPU or samples, when a harness is not equivalent, when a run started on
+a busy machine (50% load or more), or when the runs come from different machines. A different SDK commit or patch series is
+the change under test and is only said. The report then shows the raw result and the cases that moved beyond the shift of
+the run, as candidates to repeat, never as findings. Without a record, only a note says what cannot be compared. Several
+runs a side (`;` joins them) give each case the median mean and the widest interval, so it counts only when every
+candidate run lies beyond every baseline run. The terminal and `summary.txt` show the verdict (`COMPROMISED:` lines).
+
+`unit_tests` links the object files of several SDK modules into one program, while the shipped modules are DLLs whose
+`REX_*_API` symbols are `dllimport` outside their own module, and both `rexxam` and `rexui` compile `stb_image`. The
+configure includes `tests\sdk_internal\unit_tests_objects.cmake`, which links test-only copies of the object libraries
+that need it, compiled as the owner of the modules they import from and with a file-local `stb_image` in the rexui copy.
+The shipped objects and DLLs are unchanged, and no linker option forces multiple definitions or hides a warning.
+`tools\run-sdk-internal-test.ps1` uses the same copies and fails on any compiler or linker warning. Run directly it is a
+compact run as well: one progress area (configure, compile with the ninja count, test) and `run_NNN` with the whole SDK
+output, the test's assertions and the share file; a build error is shown as it happens. Started by `tools\test.ps1` it is a
+quiet group of that run instead and starts no run of its own. `-Verbose` prints every line.
+
+### Compact run and logs
+
+The report counts four kinds of diagnostic apart (`tools\_diagnostics.ps1`, `tools/_diagnostics.sh`): compiler warnings,
+linker warnings, benchmark diagnostics (the `<file>(<line>): warning:` messages that Catch2 prints while the benchmarks run) and
+runtime diagnostics (the same, or a warning printed by a running test). Only the first two are build warnings; none is hidden or
+suppressed, and every line stays in the logs.
+
+By default `tools\test.ps1` (and `tools/test.sh` on Linux) runs itself as one captured step and the terminal shows a progress
+area of four lines that is redrawn in place: phase (Configure, Compile, Tests), bar, percent, groups done of total (or the ninja
+task count while compiling), the running group, `PASS`/`FAIL`/`SKIPPED`/`BLOCKED` counters with the compiler warnings, and
+elapsed time, ETA and predicted finish time. A failing, crashed, timed out or blocked group is printed on a line of its own
+above the area the moment it ends. Passing groups are never listed. At the end one report shows the counters, the
+configure+build, execution and total times, the comparison with the previous comparable run, the failed, blocked and skipped
+groups with their reasons and the five slowest groups.
+
+Everything else is in the run's own folder, `out\logs\validation\run_NNN` (claimed atomically, so concurrent runs never share
+one, and earlier runs are never touched; `out\` is not in Git):
+
+| File | Content |
+| --- | --- |
+| `tests.log` | The script's whole output: command line, concurrency, SDK, CMake and Ninja output with the compiler warnings, the exit codes |
+| `suites\<group>.log` | Standard output and standard error of each test group, with its result |
+| `validation.log` | Everything above in one stream, each line tagged with its step, plus the setup and the per-group results with durations |
+| `summary.txt`, `summary.json` | The report, and the same data for tools, with every group's result and time (`latest\` holds a copy of the last run) |
+
+| `crackdown-validation.zip` | The one file to share, see below |
+
+Credentials in the environment are masked in every log. `-ListGroups` and a test runner started by a test print plain lines;
+`-Verbose` and `CI=1` print every line as well and still keep the run folder and the share file; `CRACKDOWN_PROGRESS=0` (forced plain lines, one status line every 30 s) and `=1` (forced
+area), `NO_COLOR=1`, `CRACKDOWN_VALIDATION_ROOT` (another log folder) and `CRACKDOWN_TEST_TIMEOUT_SECONDS` (stops a group that
+runs longer; the default is four times its expected time, at least 30 minutes, and on Linux 30 minutes) adjust it. Ctrl+C
+stops only this run's processes and leaves a partial report marked INTERRUPTED. Exit codes: 0 all passed, 1 a failure or an
+interruption, 2 blocked groups with no failure. `tests\validation_tests.ps1` and `tests\validation_sh_tests.sh` test the
+framework on synthetic processes in temporary folders.
+
+**Share file.** Every compact run (tests, SDK-internal tests, benchmarks; Windows and Linux) writes
+`out\logs\validation\run_NNN\crackdown-validation.zip` when it ends, also when it failed, was blocked, timed out or was
+interrupted, and the report ends with `Share this file:` and its absolute path. It holds `validation.log`, `summary.txt`,
+`summary.json`, the logs of the steps and groups, the full compiler output, `environment.txt` (OS, CPU, shell version,
+the setup of the run and the `CRACKDOWN_*`, `CI`, `NO_COLOR` and `TERM` variables), `commands.txt` (each command and its
+exit code), `artifacts\` (the benchmark CSV, XML and records, the baseline and the comparison report) and `manifest.txt`,
+which also lists what was left out and why. Only `.csv`, `.md`, `.json`, `.txt`, `.log` and `.xml` files of at most 64 MB are
+added; anything under `user_data`, `game`, `.git`, `.claude`, `saves` or `profiles` is refused, credentials are masked in
+every file and the user profile path is written as `~`. A problem writing the file is reported and never changes the result of
+the run; nothing opens a folder. Earlier runs are never overwritten.
 
 `update_helper_tests` is manual as well: it copies, replaces and relaunches itself, and Windows Defender quarantines that
 fresh unsigned binary (`Trojan:Win32/Bearfoos.A!ml`). It is neither built nor run automatically, and no exclusion is added

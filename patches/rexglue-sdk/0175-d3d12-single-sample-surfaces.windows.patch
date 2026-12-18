@@ -1,0 +1,405 @@
+d3d12: single-sample host render targets over the guest EDRAM layout.
+
+Render target resources, transfer pipelines and uint clear pipelines take the host sample count; the EDRAM pitch, tile
+addressing, rectangles and resolve sizes keep the guest layout. The EDRAM dump replicates a single-sample pixel into
+every guest sample it covers. A transfer destination pixel takes the guest sample 0 of its EDRAM address, loaded without
+a sample index, and the second dword of a 64bpp destination read from a 4x source is the same pixel. Transfer and dump
+shader keys carry the host_single_sample bit. Host depth copies are off for single-sample targets, so depth goes
+through the float24 conversion. The pipeline sample count and the alpha to mask sample count use the host count.
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 11bcf59..8675801 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -4079,8 +4079,10 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
+   system_constants_.textures_resolution_scaled = textures_resolution_scaled;
+ 
+   // Log2 of sample count, for alpha to mask and for ROV EDRAM addressing with MSAA.
+-  u32 sample_count_log2_x = rb_surface_info.msaa_samples >= xenos::MSAASamples::k4X ? 1 : 0;
+-  u32 sample_count_log2_y = rb_surface_info.msaa_samples >= xenos::MSAASamples::k2X ? 1 : 0;
++  xenos::MSAASamples host_msaa_samples =
++      render_target_cache_->GetHostMsaaSamples(rb_surface_info.msaa_samples);
++  u32 sample_count_log2_x = render_target_sampling::GetSampleCountLog2X(host_msaa_samples);
++  u32 sample_count_log2_y = render_target_sampling::GetSampleCountLog2Y(host_msaa_samples);
+   dirty |= system_constants_.sample_count_log2[0] != sample_count_log2_x;
+   dirty |= system_constants_.sample_count_log2[1] != sample_count_log2_y;
+   system_constants_.sample_count_log2[0] = sample_count_log2_x;
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+index 4b64949..bb578a6 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
++++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+@@ -810,7 +810,8 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
+   modification.pixel.interpolator_mask = interpolator_mask;
+   modification.pixel.interpolators_centroid =
+       interpolator_mask & ~xenos::GetInterpolatorSamplingPattern(
+-                              regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples,
++                              render_target_cache_.GetHostMsaaSamples(
++                                  regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples),
+                               regs.Get<xenos::reg::SQ_CONTEXT_MISC>().sc_sample_cntl,
+                               regs.Get<xenos::reg::SQ_INTERPOLATOR_CNTL>().sampling_pattern);
+ 
+@@ -1479,7 +1480,8 @@ bool PipelineCache::GetCurrentStateDescription(
+       }
+     }
+   }
+-  xenos::MSAASamples host_msaa_samples = regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples;
++  xenos::MSAASamples host_msaa_samples =
++      render_target_cache_.GetHostMsaaSamples(regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples);
+   if (edram_rov_used) {
+     if (host_msaa_samples == xenos::MSAASamples::k2X) {
+       // 2 is not supported in ForcedSampleCount on Nvidia.
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index db3c7ae..8e1f7dc 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -174,6 +174,7 @@ bool D3D12RenderTargetCache::Initialize() {
+         "guest resolution instead",
+         GetDrawResolutionScaleX(), GetDrawResolutionScaleY());
+   }
++  ConfigureHostSampling();
+ 
+   u32 edram_buffer_size =
+       xenos::kEDRAMSizeBytes * (GetDrawResolutionScaleX() * GetDrawResolutionScaleY());
+@@ -394,7 +395,9 @@ bool D3D12RenderTargetCache::Initialize() {
+         msaa_2x_supported_ = false;
+       }
+     }
+-    if (msaa_2x_supported_) {
++    if (IsHostSingleSample()) {
++      REXGPU_INFO("Guest MSAA render targets: host 1 sample, guest EDRAM layout kept");
++    } else if (msaa_2x_supported_) {
+       REXGPU_INFO("Guest 2x MSAA render targets: host 2x MSAA");
+     } else {
+       REXGPU_WARN(
+@@ -1487,11 +1490,8 @@ std::unique_ptr<RenderTargetCache::RenderTarget> D3D12RenderTargetCache::CreateR
+     REXGPU_FAIL(nullptr, "D3D12RenderTargetCache: Unknown {} render target format {}",
+                 key.is_depth ? "depth" : "color", static_cast<u32>(key.resource_format));
+   }
+-  if (key.msaa_samples == xenos::MSAASamples::k2X && !IsMSAA2xSupported()) {
+-    resource_desc.SampleDesc.Count = 4;
+-  } else {
+-    resource_desc.SampleDesc.Count = static_cast<UINT>(1) << static_cast<UINT>(key.msaa_samples);
+-  }
++  resource_desc.SampleDesc.Count =
++      render_target_sampling::GetBackendSampleCount(key.GetHostMsaaSamples(), IsMSAA2xSupported());
+   resource_desc.SampleDesc.Quality = 0;
+   resource_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+   resource_desc.Flags = key.is_depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+@@ -1646,7 +1646,7 @@ void D3D12RenderTargetCache::RenderTargetReused(RenderTarget& render_target,
+ 
+ bool D3D12RenderTargetCache::IsHostDepthEncodingDifferent(
+     xenos::DepthRenderTargetFormat format) const {
+-  if (AreHostRenderTargetsReduced()) {
++  if (IsHostSingleSample() || AreHostRenderTargetsReduced()) {
+     return false;
+   }
+   if (format == xenos::DepthRenderTargetFormat::kD24FS8) {
+@@ -1701,6 +1701,10 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+     TransferShaderKey key) {
+   const TransferModeTraits& mode = kTransferModes[static_cast<size_t>(key.mode)];
+   bool dest_is_stencil_bit = (mode.output == TransferOutput::kStencilBit);
++  bool dest_host_multisampled =
++      render_target_sampling::IsHostMultisampled(key.dest_msaa_samples, key.host_single_sample);
++  bool source_host_multisampled =
++      render_target_sampling::IsHostMultisampled(key.source_msaa_samples, key.host_single_sample);
+ 
+   if (dest_is_stencil_bit) {
+     auto pipelines_it = transfer_stencil_bit_pipelines_.find(key);
+@@ -1950,7 +1954,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+       rdef_binding_color.type = dxbc::RDEFInputType::kTexture;
+       rdef_binding_color.return_type =
+           source_color_is_uint ? dxbc::ResourceReturnType::kUInt : dxbc::ResourceReturnType::kFloat;
+-      if (key.source_msaa_samples != xenos::MSAASamples::k1X) {
++      if (source_host_multisampled) {
+         rdef_binding_color.dimension = dxbc::RDEFDimension::kSRVTexture2DMS;
+       } else {
+         rdef_binding_color.dimension = dxbc::RDEFDimension::kSRVTexture2D;
+@@ -1968,7 +1972,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+       rdef_binding_depth.name_ptr = rdef_xe_transfer_depth_name_ptr;
+       rdef_binding_depth.type = dxbc::RDEFInputType::kTexture;
+       rdef_binding_depth.return_type = dxbc::ResourceReturnType::kFloat;
+-      if (key.source_msaa_samples != xenos::MSAASamples::k1X) {
++      if (source_host_multisampled) {
+         rdef_binding_depth.dimension = dxbc::RDEFDimension::kSRVTexture2DMS;
+       } else {
+         rdef_binding_depth.dimension = dxbc::RDEFDimension::kSRVTexture2D;
+@@ -1983,7 +1987,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+       rdef_binding_stencil.name_ptr = rdef_xe_transfer_stencil_name_ptr;
+       rdef_binding_stencil.type = dxbc::RDEFInputType::kTexture;
+       rdef_binding_stencil.return_type = dxbc::ResourceReturnType::kUInt;
+-      if (key.source_msaa_samples != xenos::MSAASamples::k1X) {
++      if (source_host_multisampled) {
+         rdef_binding_stencil.dimension = dxbc::RDEFDimension::kSRVTexture2DMS;
+       } else {
+         rdef_binding_stencil.dimension = dxbc::RDEFDimension::kSRVTexture2D;
+@@ -2078,7 +2082,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+     kInputRegisterCount,
+   };
+ 
+-  u32 isgn_parameter_count = 1 + static_cast<u32>(key.dest_msaa_samples != xenos::MSAASamples::k1X);
++  u32 isgn_parameter_count = 1 + static_cast<u32>(dest_host_multisampled);
+ 
+   built_shader_[blob_offset_position_dwords] = static_cast<u32>(blob_position_dwords * sizeof(u32));
+   u32 isgn_position_dwords = blob_position_dwords + dxbc::kBlobHeaderSizeDwords;
+@@ -2089,7 +2093,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   u32 isgn_sv_position_name_ptr = name_ptr;
+   name_ptr += dxbc::AppendAlignedString(built_shader_, "SV_Position");
+   u32 isgn_sv_sample_index_name_ptr = name_ptr;
+-  if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
++  if (dest_host_multisampled) {
+     name_ptr += dxbc::AppendAlignedString(built_shader_, "SV_SampleIndex");
+   }
+ 
+@@ -2108,7 +2112,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+     isgn_sv_position.register_index = kInputRegisterPosition;
+     isgn_sv_position.mask = 0b1111;
+     isgn_sv_position.always_reads_mask = 0b0011;
+-    if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
++    if (dest_host_multisampled) {
+       dxbc::SignatureParameter& isgn_sv_sample_index = isgn_parameters[isgn_parameter_index++];
+       isgn_sv_sample_index.semantic_name_ptr = isgn_sv_sample_index_name_ptr;
+       isgn_sv_sample_index.system_value = dxbc::SystemValueName::kSampleIndex;
+@@ -2237,25 +2241,23 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   }
+   if (srv_index_color != UINT32_MAX) {
+     a.OpDclResource(
+-        key.source_msaa_samples != xenos::MSAASamples::k1X ? dxbc::ResourceDimension::kTexture2DMS
+-                                                           : dxbc::ResourceDimension::kTexture2D,
++        source_host_multisampled ? dxbc::ResourceDimension::kTexture2DMS
++                                 : dxbc::ResourceDimension::kTexture2D,
+         dxbc::ResourceReturnTypeX4Token(source_color_is_uint ? dxbc::ResourceReturnType::kUInt
+                                                              : dxbc::ResourceReturnType::kFloat),
+         dxbc::Src::T(dxbc::Src::kDcl, srv_index_color, kTransferSRVRegisterColor,
+                      kTransferSRVRegisterColor));
+   }
+   if (srv_index_depth != UINT32_MAX) {
+-    a.OpDclResource(key.source_msaa_samples != xenos::MSAASamples::k1X
+-                        ? dxbc::ResourceDimension::kTexture2DMS
+-                        : dxbc::ResourceDimension::kTexture2D,
++    a.OpDclResource(source_host_multisampled ? dxbc::ResourceDimension::kTexture2DMS
++                                             : dxbc::ResourceDimension::kTexture2D,
+                     dxbc::ResourceReturnTypeX4Token(dxbc::ResourceReturnType::kFloat),
+                     dxbc::Src::T(dxbc::Src::kDcl, srv_index_depth, kTransferSRVRegisterDepth,
+                                  kTransferSRVRegisterDepth));
+   }
+   if (srv_index_stencil != UINT32_MAX) {
+-    a.OpDclResource(key.source_msaa_samples != xenos::MSAASamples::k1X
+-                        ? dxbc::ResourceDimension::kTexture2DMS
+-                        : dxbc::ResourceDimension::kTexture2D,
++    a.OpDclResource(source_host_multisampled ? dxbc::ResourceDimension::kTexture2DMS
++                                             : dxbc::ResourceDimension::kTexture2D,
+                     dxbc::ResourceReturnTypeX4Token(dxbc::ResourceReturnType::kUInt),
+                     dxbc::Src::T(dxbc::Src::kDcl, srv_index_stencil, kTransferSRVRegisterStencil,
+                                  kTransferSRVRegisterStencil));
+@@ -2273,7 +2275,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   a.OpDclInputPSSIV(dxbc::InterpolationMode::kLinearNoPerspective,
+                     dxbc::Dest::V1D(kInputRegisterPosition, 0b0011),
+                     dxbc::SystemValueName::kPosition);
+-  if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
++  if (dest_host_multisampled) {
+     a.OpDclInputPSSGV(dxbc::Dest::V1D(kInputRegisterSampleIndex, 0b0001),
+                       dxbc::SystemValueName::kSampleIndex);
+   }
+@@ -2315,7 +2317,10 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+ 
+   // Source XY in r1.xy and sample in r1.z, unless unmodified in r0.xy / v#. r0.w = 64bpp half.
+ 
+-  dxbc::Src dest_sample(dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX));
++  dxbc::Src dest_sample(dest_host_multisampled
++                            ? dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX)
++                            : dxbc::Src::LU(GetSingleSampleRepresentativeSample(
++                                  key.dest_msaa_samples, msaa_2x_supported_)));
+   dxbc::Src source_sample(dest_sample);
+   u32 source_tile_pixel_x_reg = 0;
+   u32 source_tile_pixel_y_reg = 0;
+@@ -2326,8 +2331,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+         a.OpAnd(dxbc::Dest::R(1, 0b0100), dest_sample, dxbc::Src::LU(0b10));
+         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
+         a.OpBFI(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(31), dxbc::Src::LU(1),
+-                dxbc::Src::R(0, dxbc::Src::kXXXX),
+-                dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX));
++                dxbc::Src::R(0, dxbc::Src::kXXXX), dest_sample);
+         source_tile_pixel_x_reg = 1;
+       } else if (key.dest_msaa_samples == xenos::MSAASamples::k2X) {
+         // Sample 1 (native 2x) or 0 (2x as 4x) becomes samples 01, sample 0 or 3 becomes 23.
+@@ -2349,8 +2353,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+     } else {
+       if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
+         a.OpIShL(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(2));
+-        a.OpBFI(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(1), dxbc::Src::LU(1),
+-                dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX),
++        a.OpBFI(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(1), dxbc::Src::LU(1), dest_sample,
+                 dxbc::Src::R(1, dxbc::Src::kXXXX));
+         source_tile_pixel_x_reg = 1;
+         // Y is handled by common code.
+@@ -2534,7 +2537,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+            dxbc::Src::R(source_tile_pixel_y_reg, dxbc::Src::kYYYY));
+ 
+   bool source_load_is_two_dwords = !source_is_64bpp && dest_is_64bpp;
+-  if (key.source_msaa_samples != xenos::MSAASamples::k1X) {
++  if (source_host_multisampled) {
+     for (u32 i = 0; i <= static_cast<u32>(source_load_is_two_dwords); ++i) {
+       u32 source_load_register = source_load_is_two_dwords ? i : 1;
+       if (srv_index_depth != UINT32_MAX) {
+@@ -2578,7 +2581,9 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+                dxbc::Src::T(srv_index_color, kTransferSRVRegisterColor));
+       }
+       if (source_load_is_two_dwords && !i) {
+-        a.OpOr(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX), dxbc::Src::LU(1));
++        if (render_target_sampling::SecondDwordIsNextPixel(key.source_msaa_samples)) {
++          a.OpOr(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX), dxbc::Src::LU(1));
++        }
+       }
+     }
+   }
+@@ -3260,15 +3265,12 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   pipeline_desc.VS.BytecodeLength = sizeof(shaders::kPassthroughPositionXYVS);
+   pipeline_desc.PS.pShaderBytecode = built_shader_.data();
+   pipeline_desc.PS.BytecodeLength = built_shader_size_bytes;
+-  if (key.dest_msaa_samples == xenos::MSAASamples::k2X && !msaa_2x_supported_) {
+-    // Emulated 2x uses samples 0 and 3 of 4x as its samples 0 and 1.
+-    pipeline_desc.SampleMask = 0b1001;
+-    pipeline_desc.SampleDesc.Count = 4;
+-  } else {
+-    pipeline_desc.SampleMask = UINT_MAX;
+-    pipeline_desc.SampleDesc.Count = static_cast<UINT>(1)
+-                                     << static_cast<UINT>(key.dest_msaa_samples);
+-  }
++  xenos::MSAASamples dest_host_msaa_samples =
++      render_target_sampling::GetHostSamples(key.dest_msaa_samples, key.host_single_sample);
++  pipeline_desc.SampleMask =
++      render_target_sampling::GetBackendSampleMask(dest_host_msaa_samples, msaa_2x_supported_);
++  pipeline_desc.SampleDesc.Count =
++      render_target_sampling::GetBackendSampleCount(dest_host_msaa_samples, msaa_2x_supported_);
+   pipeline_desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+   pipeline_desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+   pipeline_desc.RasterizerState.DepthClipEnable = TRUE;
+@@ -3801,6 +3803,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+       u32 rt_sort_index = 0;
+       TransferShaderKey new_transfer_shader_key;
+       new_transfer_shader_key.dest_msaa_samples = dest_rt_key.msaa_samples;
++      new_transfer_shader_key.host_single_sample = dest_rt_key.host_single_sample;
+       new_transfer_shader_key.dest_resource_format = dest_rt_key.resource_format;
+       current_stencil_clear_transfers_.clear();
+       if (need_stencil_bit_draws) {
+@@ -4345,7 +4348,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+           command_processor_.SetExternalPipeline(
+               uint32_rtv_clear_pipelines_[static_cast<size_t>(
+                   dest_rt_key.GetColorFormat() == xenos::ColorRenderTargetFormat::k_32_32_FLOAT)]
+-                                         [static_cast<size_t>(dest_rt_key.msaa_samples)]);
++                                         [static_cast<size_t>(dest_rt_key.GetHostMsaaSamples())]);
+           command_processor_.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+           command_list.D3DDrawInstanced(3, 1, 0, 0);
+         } else {
+@@ -4408,7 +4411,7 @@ void D3D12RenderTargetCache::SetCommandListRenderTargets(
+         continue;
+       }
+       while (rtv_count < i) {
+-        rtv_handles[rtv_count++] = render_target->GetKey().msaa_samples != xenos::MSAASamples::k1X
++        rtv_handles[rtv_count++] = render_target->GetKey().IsHostMultisampled()
+                                        ? null_rtv_descriptor_ms_.GetHandle()
+                                        : null_rtv_descriptor_ss_.GetHandle();
+       }
+@@ -4537,6 +4540,8 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+   }
+   dxbc::ResourceReturnType source_return_type =
+       source_is_uint ? dxbc::ResourceReturnType::kUInt : dxbc::ResourceReturnType::kFloat;
++  bool dump_source_multisampled =
++      render_target_sampling::IsHostMultisampled(key.msaa_samples, key.host_single_sample);
+   u32 source_component_count =
+       key.is_depth ? 1 : xenos::GetColorRenderTargetFormatComponentCount(key.GetColorFormat());
+   bool format_is_64bpp =
+@@ -4549,7 +4554,7 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+     rdef_binding_source.name_ptr = rdef_xe_edram_dump_source_name_ptr;
+     rdef_binding_source.type = dxbc::RDEFInputType::kTexture;
+     rdef_binding_source.return_type = source_return_type;
+-    if (key.msaa_samples != xenos::MSAASamples::k1X) {
++    if (dump_source_multisampled) {
+       rdef_binding_source.dimension = dxbc::RDEFDimension::kSRVTexture2DMS;
+       // Sample count is dynamic on Shader Model 5.
+     } else {
+@@ -4660,7 +4665,7 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+   a.OpDclConstantBuffer(
+       dxbc::Src::CB(dxbc::Src::kDcl, kDumpCbufferPitches, kDumpCbufferPitches, kDumpCbufferPitches),
+       1);
+-  dxbc::ResourceDimension source_dimension = key.msaa_samples != xenos::MSAASamples::k1X
++  dxbc::ResourceDimension source_dimension = dump_source_multisampled
+                                                  ? dxbc::ResourceDimension::kTexture2DMS
+                                                  : dxbc::ResourceDimension::kTexture2D;
+   a.OpDclResource(
+@@ -4777,20 +4782,28 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+   dxbc::Src source_address_src(dxbc::Src::R(0, 0b11000100));
+   if (key.msaa_samples >= xenos::MSAASamples::k2X) {
+     if (key.msaa_samples >= xenos::MSAASamples::k4X) {
+-      // 4x sample index in r0.w, bit 0 horizontal and bit 1 vertical.
+-      a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
+-      a.OpBFI(dxbc::Dest::R(0, 0b1000), dxbc::Src::LU(1), dxbc::Src::LU(1),
+-              dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kWWWW));
++      if (dump_source_multisampled) {
++        // 4x sample index in r0.w, bit 0 horizontal and bit 1 vertical.
++        a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
++        a.OpBFI(dxbc::Dest::R(0, 0b1000), dxbc::Src::LU(1), dxbc::Src::LU(1),
++                dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kWWWW));
++      }
+       // r0.xy = pixel XY in the source texture.
+       a.OpUShR(dxbc::Dest::R(0, 0b0011), dxbc::Src::R(0), dxbc::Src::LU(1));
+     } else {
+-      // 2x sample index in r0.w is the vertical sample, converted from the guest to Direct3D 10.1+.
+-      a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
+-      a.OpMovC(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
+-               dxbc::Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(1, msaa_2x_supported_)),
+-               dxbc::Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(0, msaa_2x_supported_)));
++      if (dump_source_multisampled) {
++        // 2x sample index in r0.w is the vertical sample, converted from the guest to Direct3D
++        // 10.1+.
++        a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
++        a.OpMovC(
++            dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
++            dxbc::Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(1, msaa_2x_supported_)),
++            dxbc::Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(0, msaa_2x_supported_)));
++      }
+       a.OpUShR(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
+     }
++  }
++  if (dump_source_multisampled) {
+     a.OpLdMS(dxbc::Dest::R(1, (1 << source_component_count) - 1), source_address_src, 0b0011,
+              dxbc::Src::T(0, 0), dxbc::Src::R(0, dxbc::Src::kWWWW));
+     if (key.is_depth) {
+@@ -5005,6 +5018,7 @@ bool D3D12RenderTargetCache::TryResolveCopyDirectly(const draw_state::ResolveReq
+     }
+     DumpPipelineKey dump_pipeline_key;
+     dump_pipeline_key.msaa_samples = render_target->GetKey().msaa_samples;
++    dump_pipeline_key.host_single_sample = render_target->GetKey().host_single_sample;
+     dump_pipeline_key.resource_format = render_target->GetKey().resource_format;
+     dump_pipeline_key.is_depth = render_target->GetKey().is_depth;
+     if (!GetOrCreateDumpPipeline(dump_pipeline_key)) {
+@@ -5245,6 +5259,7 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
+     RenderTargetKey rt_key = rectangle.render_target->GetKey();
+     DumpPipelineKey pipeline_key;
+     pipeline_key.msaa_samples = rt_key.msaa_samples;
++    pipeline_key.host_single_sample = rt_key.host_single_sample;
+     pipeline_key.resource_format = rt_key.resource_format;
+     pipeline_key.is_depth = rt_key.is_depth;
+     DumpInvocation invocation(rectangle, pipeline_key);
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index ff02c8b..5a41404 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -419,6 +419,8 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+        * source does.
+        */
+       u32 host_depth_source_is_copy : 1;
++      /** The host render targets have one sample, the sample counts are the guest layout. */
++      u32 host_single_sample : 1;
+ 
+       // Last because it affects the root signature, extended by a stencil SRV for depth.
+       static_assert(static_cast<size_t>(TransferMode::kCount) <= (static_cast<size_t>(1) << 3));
+@@ -500,6 +502,8 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+     struct {
+       xenos::MSAASamples msaa_samples : 2;
+       u32 resource_format : 4;
++      /** The source has one host sample, msaa_samples is the guest layout. */
++      u32 host_single_sample : 1;
+       // Last because it affects the root signature, extended by a stencil SRV for depth.
+       u32 is_depth : 1;
+     };

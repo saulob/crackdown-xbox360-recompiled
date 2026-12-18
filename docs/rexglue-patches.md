@@ -1,12 +1,12 @@
 # ReXGlue patches
 
-Baseline: ReXGlue v0.14.0 (`patches/rexglue-sdk-v0.14/baseline.env`, selected by `patches/rexglue-sdk-stack.env`). Only `rexruntime` and `rexgpu-xenos` are rebuilt, and the
+Baseline: ReXGlue v0.15.0 (`patches/rexglue-sdk/baseline.env`), the only supported SDK. Only `rexruntime` and `rexgpu-xenos` are rebuilt, and the
 result is installed over the stock files in `tools/rexglue`. The game compiles against the stock SDK headers, so a patch
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 109 patches are common, 36 are Windows only and
-6 are Linux only, so 145 apply on Windows and 115 apply on Linux. The Vulkan patches are common because the Windows
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 108 patches are common, 36 are Windows only and
+6 are Linux only, so 144 apply on Windows and 114 apply on Linux. The Vulkan patches are common because the Windows
 runtime builds the same Vulkan backend; the launcher still offers only Direct3D 12 on Windows. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
@@ -34,8 +34,7 @@ and the GPU plugin.
 | 0020 | all | WAIT_REG_MEM woken by vblank |
 | 0021 | windows | high-resolution sleep |
 | 0023 | all | UI repaint once per guest frame |
-| 0024 | all | GPU register writes: block copy for render-state, constant and fetch-constant runs |
-| 0025 | all | draw path: primitive cache threshold and overlap fix, reused request allocation, Xenia defaults for `clear_memory_page_state` and `execute_unclipped_draw_vs_on_cpu` |
+| 0025 | all | draw path: Xenia defaults for `primitive_processor_cache_min_indices` and `clear_memory_page_state` (the reused request allocation is upstream since v0.15, `merged_ranges_`) |
 | 0026 | all | guest critical sections poll briefly before a kernel wait |
 | 0027 | linux | idle command thread waits without the alertable flag |
 | 0028 | linux | `WaitMultiple` backs off on lock contention instead of spinning |
@@ -71,8 +70,7 @@ and the GPU plugin.
 | 0069 | all | the command processor also wakes `WaitOnAddress`/futex waiters after its read pointer and scratch register writebacks (the Direct3D ring waits in `src/gpu_fence_wait.cpp`) |
 | 0070 | all | on Windows a missing host file is not searched for again by listing its folder after the exact name was not found (names are case-insensitive); `NtQueryFullAttributesFile` translates its path once |
 | 0073 | windows | an occlusion query index is reused only after the pending query that held it has its result |
-| 0078 | all | a shared memory request whose pages are all valid and allocated returns without the lock (the invalidation callback clears valid bits with release stores); `gpu_invalidation_expand_pages` (16; 64 is the original whole block) limits the pages a CPU write drops to an aligned group |
-| 0079 | all | the register block copy covers every range without write side effects, not only render state: everything but the shader constants, scratch registers, `COHER_STATUS_HOST` and the gamma ramp ports |
+| 0078 | all | `gpu_invalidation_expand_pages` (16; 64 is the original whole block) limits the pages a CPU write drops to an aligned group, unless `exact_write_invalidation` is on (the lock-free valid-page return is upstream since v0.15, `AreAllPagesValidUnlocked`) |
 | 0080 | all | `gpu_draw_state_memo`: an update claiming the same render target ranges as the previous one, with the ownership unchanged since, skips the ownership walk |
 | 0081 | windows | `d3d12_async_submission`: a "D3D12 Submission" thread replays, executes and signals the recorded submissions in order, and a swap waits for it to drain; `d3d12_async_submission_draws` (2000) also ends a submission between draws outside occlusion queries. The thread is joined in the command processor's destructor and a repeated start does not create a second worker |
 | 0082 | windows | D3D12 half of 0080: draws without transfers or clears skip the transfer pass, and sampler parameters are recomputed only when the shader, a fetch constant or `anisotropic_override` changed |
@@ -109,9 +107,9 @@ and the GPU plugin.
 | 0113 | all | `include/rex/graphics/device_loss.h` atomic first-fault GPU device-loss monitor, D3D12/Vulkan error classification, recursion-guarded diagnostics, bounded Vulkan VRAM fallback helper, idempotent `CommandProcessor::Shutdown`, and preserved fatal diagnostic in `GraphicsSystem::OnHostGpuLossFromAnyThread` |
 | 0114 | all | `PipelineCache::StorageWriteThread` (D3D12 and Vulkan) no longer waits on the request condition while a shader or pipeline flush is pending |
 | 0115 | windows | D3D12 `d3d12_crash_tracking` (DRED before device creation), bounded DRED breadcrumbs and page-fault allocation logging, HRESULT checks on command allocator/list Reset, Close, and fence Signal, bounded fence waits and `UINT64_MAX` detection, safe async submission teardown on device loss, and presenter `DEVICE_HUNG`/`DRIVER_INTERNAL_ERROR` handling |
-| 0116 | windows | D3D12 backs size-0 `kInvalidVertex` fetches with 4 KiB in tiled shared memory, and sizes 3D-as-2D scaled resolve wrappers to the scaled slice |
+| 0116 | windows | D3D12 empty fetch backing in tiled shared memory, and 3D-as-2D scaled resolve wrappers sized to the scaled slice (the size-0 `kInvalidVertex` 4 KiB request is in 0118's shared `GatherVertexFetchRanges`) |
 | 0117 | all | Vulkan optional `VK_EXT_device_fault` enablement (ABI-preserving), null-device memory fallback, bounded VRAM allocation fallback on `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and bounded submission tracker fence waits |
-| 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing, and scaled 3D-as-2D wrapper dimensions (since v0.14 both translators read 0 for fetch words outside the buffer upstream, c7a1a0a and 5888ccf) |
+| 0118 | all | Vulkan atomic `device_lost_`, dynamic `vkGetDeviceFaultInfoEXT` diagnostics, bounded fence waits, submission blocking and safe teardown on device loss, size-0 `kInvalidVertex` backing for both backends in `draw_range_gather.h`, and scaled 3D-as-2D wrapper dimensions (since v0.14 both translators read 0 for fetch words outside the buffer upstream, c7a1a0a and 5888ccf) |
 | 0119 | all | SDL audio callback restores the queue semaphore credit when `SDL_PutAudioStreamData` fails, preventing permanent queue shrinkage |
 | 0120 | all | `audio_sdl_device_sample_frames` (default 0, 0-8192, restart) configures `SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES` and logs the negotiated device period in frames |
 | 0121 | all | `RaiseAudioThreadPriority` raises the audio callback worker and XMA decoder threads to time-critical priority on Windows, and `XThread::SetPriority` raises guest audio mix threads (priority 15/16) to `kHighest` |
@@ -127,7 +125,7 @@ and the GPU plugin.
 | 0131 | all | codegen: `fctid`/`fctidz` saturates to `LLONG_MAX` at `>= 0x1p63` instead of `> double(LLONG_MAX)` (upstream `c9f19382`) |
 | 0132 | all | codegen (`pch_h.inja`): per-thread `thread_local` guest interrupt lock depth (`REX_CHECK_GLOBAL_LOCK` lock-free) and 20 us short-poll before blocking in `REX_ENTER_GLOBAL_LOCK`, preserving `global_critical_region::mutex()` exclusion and stock SDK ABI |
 | 0133 | windows | D3D12 index buffer view memoization: aligned guest DMA index draws bind the whole shared memory buffer and use `StartIndexLocation`, skipping redundant `IASetIndexBuffer` calls within a submission |
-| 0134 | windows | D3D12 per-draw vertex buffer residency: deduplicates vertex buffer `RequestRange` within one draw only, removing the cross-draw address/size cache so in-place CPU vertex rewrites always re-validate |
+| 0134 | windows | D3D12 per-draw vertex buffer residency: deduplicates vertex buffer requests within one draw only, passing an empty in-sync bitmap to `GatherVertexFetchRanges`, so in-place CPU vertex rewrites always re-validate |
 | 0135 | all | `gpu_stream_dynamic_pages` (default false, opt-in) and `gpu_stream_skip_unchanged` (default true): streams vertex/index pages that fault in two consecutive frames without write-protecting them, with 64-upload/frame demotion, 600-frame periodic reset and CPU-side shadow comparison |
 | 0136 | windows | D3D12 half of 0135: uploads through `CopyPagesForUpload`, calls `OnGuestFrameEnd()` on swap and passes `allow_streamed = true` for vertex buffer fetches |
 | 0137 | all | Vulkan half of 0134: per-draw vertex buffer residency deduplication |
@@ -160,6 +158,7 @@ and the GPU plugin.
 | 0188 | windows | D3D12 side of 0187 (wait budget in `IssueDraw`, `creation_done` signal, fence/submission waits, `QueryVideoMemoryInfo`); the stored pipeline loader's creation and translation threads follow `pipeline_creation_threads` instead of one per logical processor less one |
 | 0189 | all | a resolve or memory export readback buffer evicted over the 256 entry cap could still have its copy pending; eviction moves to `readback_eviction.h` and Vulkan releases the buffers behind the submission fence |
 | 0190 | windows | D3D12 side of 0189: evicted readback buffers go to `resources_for_deletion_` |
+| 0191 | all | the v0.15 section digest check at title load reads the title update named by `xex_patch`, which the loader applies, instead of only an update beside the executable; Title Update 6 sets `xex_patch` to `update:\Default.xexp` |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in

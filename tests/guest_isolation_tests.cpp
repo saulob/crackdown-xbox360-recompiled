@@ -53,6 +53,7 @@ void TestEachGuestHasItsOwnDescriptor() {
   CHECK(Has(tu6, "crackdown::content::GuestBuild::kTitleUpdate6,"));
   for (const std::string* bindings : {&base, &tu6}) {
     CHECK(Has(*bindings, "&kPPCImageConfig,"));
+    CHECK(Has(*bindings, "&GetRecompiledModule,"));
     CHECK(Has(*bindings, "&kCalls,"));
     CHECK(Has(*bindings, "#include \"guest_binding.h\""));
   }
@@ -60,13 +61,15 @@ void TestEachGuestHasItsOwnDescriptor() {
   const std::string binding = Read("src/guest_binding.h");
   CHECK(Has(binding, "#include \"crackdown_guest_symbols.h\""));
   CHECK(Has(binding, "extern const rex::ppc::PPCImage kPPCImageConfig;"));
+  CHECK(Has(binding, "rex::kernel::RecompiledModule& GetRecompiledModule();"));
 }
 
 void TestOnlyTheSelectedDescriptorReachesTheRuntime() {
   std::printf("only the selected descriptor's image reaches the runtime, and a process selects once\n");
   const std::string app = Read("src/crackdown_app.h");
   CHECK(Has(app, "crackdown::SelectGuest(startup.build)"));
-  CHECK(Has(app, "CrackdownApp app(*guest->image, std::move(startup), args);"));
+  CHECK(Has(app, "CrackdownApp app(guest->module(), std::move(startup), args);"));
+  CHECK(!Has(app, "GetRecompiledModule"));
   CHECK(!Has(app, "PPCImageConfig"));
   CHECK(!Has(app, "kRunningBuild"));
   CHECK(!Has(app, "SwitchGuestBuild"));
@@ -100,7 +103,8 @@ void TestSymbolsAreRenamedPerGuest() {
   CHECK(Has(cmake, "crackdown_add_guest(base guest_base_"));
   CHECK(Has(cmake, "crackdown_add_guest(tu6 guest_tu6_"));
   CHECK(Has(cmake, "list(FILTER _decls EXCLUDE REGEX \"^__imp__\")"));
-  CHECK(Has(cmake, "list(APPEND _decls kPPCImageConfig kPPCFuncMappings kPPCCallUsage crackdown_RegisterFunctions)"));
+  CHECK(Has(cmake, "list(APPEND _decls kPPCImageConfig kPPCFuncMappings kPPCCallUsage crackdown_RegisterFunctions "
+                   "GetRecompiledModule)"));
   CHECK(Has(cmake, "\"${CMAKE_CURRENT_SOURCE_DIR}/src/crackdown_guest_pch.h\""));
   CHECK(!Has(cmake, "allow-multiple-definition") && !Has(cmake, "FORCE_MULTIPLE") && !Has(cmake, "/FORCE"));
 

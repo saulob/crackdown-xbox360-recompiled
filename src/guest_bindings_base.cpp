@@ -161,5 +161,6 @@ const crackdown::GuestImage crackdown::guests::kBase = {
     crackdown::content::GuestBuild::kBase,
     "base game",
     &kPPCImageConfig,
+    &GetRecompiledModule,
     &kCalls,
 };

@@ -197,15 +197,8 @@ void TestSyntheticGuestAbiAndDispatch() {
   Check(ctx.r[3] == ((0x100u ^ 0xA5A5u) + 7u), "indirect callback target executed cleanly");
   Check(fn_table.find(0x82999998u) == fn_table.end(), "unregistered guest address detected as missing");
 
-  // Verify upstream ReXGlue codegen correctness patches (ab61f2e6, 02a002f8, c9f19382) are present.
   const std::filesystem::path patch_dir =
       std::filesystem::path(CRACKDOWN_REPO_ROOT) / "patches" / "rexglue-sdk";
-  Check(std::filesystem::exists(patch_dir / "0129-codegen-vcmpbfp-nan-bounds.patch"),
-        "patch 0129 (vcmpbfp NaN bounds) present");
-  Check(std::filesystem::exists(patch_dir / "0130-codegen-srad-sraw-carry-shift-all.patch"),
-        "patch 0130 (srad/sraw carry) present");
-  Check(std::filesystem::exists(patch_dir / "0131-codegen-fctid-saturate-2p63.patch"),
-        "patch 0131 (fctid saturate 2^63) present");
   Check(std::filesystem::exists(patch_dir / "0095-fused-vector-multiply-add.patch"),
         "patch 0095 (runtime-dispatched FMA + emulated fallback) present");
 }

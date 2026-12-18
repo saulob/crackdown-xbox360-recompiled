@@ -1,0 +1,932 @@
+A frame waits a bounded time for pipelines still being created instead of skipping their draws at once, and the command
+processor can log a periodic performance summary.
+
+With async_shader_compilation (on by default) a draw whose pipeline is still being created in the background is
+skipped, and Vulkan may also skip presenting that frame, so new effects, areas and vehicles first appear with missing
+geometry. gpu.xenos.async_shader_wait_ms (default 0: unchanged) gives each frame a total budget (PipelineWaitBudget in
+pipeline_creation.h): such a draw waits, on a condition variable the creation threads signal, until its pipeline is
+done or the frame's budget is spent, then draws or is skipped as before. The Vulkan creation threads notify
+creation_done_cond_ after each pipeline, and WaitForPipeline waits under the existing creation request lock. Adapted
+from Marvel: Ultimate Alliance patches 0048 and 0170.
+
+gpu.xenos.performance_summary (default false) logs every 10 seconds, from the command processor thread: frame rate,
+average, p99 and longest frame time (half-millisecond histogram), draws, resolves and submissions per frame, the time
+the command processor was blocked on the GPU, on the submission thread, on guest WAIT_REG_MEM polls and idle, pipeline
+waits drawn, timed out, skipped without budget and failed, device local memory in use and the budget, the limiting side by Marvel: Ultimate Alliance 0130's rule,
+and the six most used render target configurations and resolves (EDRAM base, pitch, MSAA, formats, share of frames,
+and where in the frame they first appear). The limit is FRAME LIMIT when the frame time sits on a whole number of guest vertical blanks
+(XenosGraphicsDriverBase::GetVblankIntervalMs) while the guest holds the command processor for a tenth of it, and
+COMMAND PROCESSOR only when every wait is under a tenth. The first-draw position is a share of each frame's own draws,
+and p99 never exceeds the longest frame. Off, it costs one setting read per swap and a branch per draw and wait.
+Backends add to PerformanceSummary::Backend and override QueryVideoMemory (Vulkan: VK_EXT_memory_budget). The base
+class is linked statically into each backend module, so the stock null module keeps its own copy. Shared.
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 04daa64..51c9b31 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -26,6 +26,7 @@
+ #include <rex/logging/log_category.h>
+ #include <rex/chrono.h>
+ #include "gpu/xenos/command_processor.h"
++#include "gpu/xenos/draw_state.h"
+ #include "gpu/xenos/guest_wake.h"
+ #include "gpu/xenos/packet_cancellation.h"
+ #include "gpu/xenos/xenos_graphics_driver_base.h"
+@@ -360,6 +361,9 @@ void CommandProcessor::WorkerThreadMain() {
+       const u64 idle_start = rex::Clock::GetHostTickCount();
+ #endif
+       constexpr u32 kIdleYieldCount = 32;
++      const PerformanceSummary::Clock::time_point summary_idle_start =
++          performance_summary_.enabled() ? PerformanceSummary::Clock::now()
++                                         : PerformanceSummary::Clock::time_point{};
+       PrepareForWait();
+       bool poll_background_work = PollBackgroundWork();
+       u32 loop_count = 0;
+@@ -381,6 +385,9 @@ void CommandProcessor::WorkerThreadMain() {
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+       REX_PERF_ADD("cp_idle_us", HostMicrosecondsSince(idle_start));
+ #endif
++      if (performance_summary_.enabled()) {
++        performance_summary_.AddIdle(PerformanceSummary::Clock::now() - summary_idle_start);
++      }
+       if (!worker_running_ || HasPendingFns()) {
+         continue;
+       }
+@@ -1086,6 +1093,7 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
+   reader->AdvanceRead((count - 4) * sizeof(u32));
+ 
+   IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
++  NotePerformanceFrame();
+   if (graphics_system_) {
+     graphics_system_->NotifySwap();
+   }
+@@ -1132,6 +1140,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+     }
+     ++attempts;
+   };
++  PerformanceSummary::Clock::time_point wait_start{};
+   do {
+     u32 value = 0;
+     if (is_memory) {
+@@ -1182,6 +1191,9 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+                                ? static_cast<u32>(reader->GetReadOffset() / sizeof(u32))
+                                : primary_packet_start_);
+       }
++      if (!attempts && performance_summary_.enabled()) {
++        wait_start = PerformanceSummary::Clock::now();
++      }
+       PollBackgroundWork();
+       PrepareForWait(is_memory, poll_reg_addr, attempts);
+       if (wait >= 0x100 && attempts >= 16 && graphics_system_->IsVSyncEnabled()) {
+@@ -1205,6 +1217,9 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+     }
+   } while (!matched);
+ 
++  if (wait_start != PerformanceSummary::Clock::time_point{}) {
++    performance_summary_.AddRegisterWait(PerformanceSummary::Clock::now() - wait_start);
++  }
+   return true;
+ }
+ 
+@@ -1498,6 +1513,9 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
+           xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type);
+       draw_succeeded = IssueDraw(vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
+                                  is_indexed ? &index_buffer_info : nullptr, major_mode_explicit);
++      if (performance_summary_.enabled()) {
++        NotePerformanceDraw();
++      }
+       if (!draw_succeeded) {
+         auto vgt_output_path_cntl = register_file_->Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>();
+         auto vgt_hos_cntl = register_file_->Get<xenos::reg::VGT_HOS_CNTL>();
+@@ -1519,6 +1537,79 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
+   return true;
+ }
+ 
++void CommandProcessor::NotePerformanceDraw() {
++  const xenos::RegisterFile& regs = *register_file_;
++  const auto surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
++  const auto depth_info = regs.Get<xenos::reg::RB_DEPTH_INFO>();
++  const xenos::EDRAMMode edram_mode = regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode;
++  if (edram_mode == xenos::EDRAMMode::kCopy) {
++    const auto copy_control = regs.Get<xenos::reg::RB_COPY_CONTROL>();
++    const auto dest_pitch = regs.Get<xenos::reg::RB_COPY_DEST_PITCH>();
++    ResolveUse resolve;
++    resolve.source_pitch = surface_info.surface_pitch;
++    resolve.source_msaa_samples_log2 = static_cast<u32>(surface_info.msaa_samples);
++    resolve.source_is_depth = copy_control.copy_src_select >= xenos::kMaxColorRenderTargets;
++    resolve.source_base =
++        resolve.source_is_depth
++            ? depth_info.depth_base
++            : regs.Get<xenos::reg::RB_COLOR_INFO>(
++                      xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[copy_control.copy_src_select])
++                  .color_base;
++    resolve.dest_pitch = dest_pitch.copy_dest_pitch;
++    resolve.dest_height = dest_pitch.copy_dest_height;
++    resolve.dest_format =
++        static_cast<u32>(regs.Get<xenos::reg::RB_COPY_DEST_INFO>().copy_dest_format);
++    performance_summary_.NoteResolve(resolve);
++    return;
++  }
++  SurfaceUse surface;
++  surface.pitch = surface_info.surface_pitch;
++  surface.msaa_samples_log2 = static_cast<u32>(surface_info.msaa_samples);
++  if (edram_mode == xenos::EDRAMMode::kColorDepth) {
++    const u32 color_mask = draw_state::GetNormalizedColorMask(
++        regs, active_pixel_shader_ ? active_pixel_shader_->GetWritesColorTargets() : 0);
++    for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++      if (!((color_mask >> (i * 4)) & 0xF)) {
++        continue;
++      }
++      if (!surface.color_targets++) {
++        const auto color_info =
++            regs.Get<xenos::reg::RB_COLOR_INFO>(xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[i]);
++        surface.color_base = color_info.color_base;
++        surface.color_format = static_cast<u32>(color_info.color_format);
++      }
++    }
++  }
++  const auto depth_control = draw_state::GetNormalizedDepthControl(regs);
++  if (depth_control.z_enable || depth_control.stencil_enable) {
++    surface.depth_base = depth_info.depth_base;
++    surface.depth_format = static_cast<u32>(depth_info.depth_format);
++  }
++  performance_summary_.NoteDraw(surface);
++}
++
++void CommandProcessor::NotePerformanceFrame() {
++  const PerformanceSummary::Clock::time_point now = PerformanceSummary::Clock::now();
++  PerformanceSummary::Backend backend = performance_backend_;
++  backend.pipelines = pipeline_wait_.totals();
++  const bool enabled = GetXenosSettings().performance_summary.Get();
++  if (enabled != performance_summary_.enabled()) {
++    performance_summary_.SetEnabled(enabled, now, backend);
++  }
++  if (!enabled) {
++    return;
++  }
++  if (performance_summary_.Due(now)) {
++    QueryVideoMemory(backend.vram_used_mib, backend.vram_budget_mib);
++    if (graphics_system_) {
++      backend.vblank_ms = graphics_system_->GetVblankIntervalMs();
++    }
++  }
++  for (const std::string& line : performance_summary_.NoteFrame(now, backend)) {
++    REXGPU_INFO("{}", line);
++  }
++}
++
+ bool CommandProcessor::ExecutePacketType3_DRAW_INDX(memory::RingBuffer* reader, u32 packet,
+                                                     u32 count) {
+   u32 count_remaining = count;
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 9032a6f..a8b8f4a 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -38,6 +38,8 @@
+ #include <rex/utility.h>
+ #include <rex/platform/sync.h>
+ #include "gpu/xenos/host/presenter.h"
++#include "gpu/xenos/performance_summary.h"
++#include "gpu/xenos/pipeline_creation.h"
+ #include "gpu/xenos/xenos_export.h"
+ 
+ namespace rex::gpu {
+@@ -394,6 +396,14 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+                          IndexBuffer* index_buffer_info, bool major_mode_explicit) = 0;
+   virtual bool IssueCopy() = 0;
+ 
++  /** Device local memory in use and the budget, in MiB, for the performance summary. */
++  virtual void QueryVideoMemory(u64& used_mib, u64& budget_mib) {
++    used_mib = 0;
++    budget_mib = 0;
++  }
++  void NotePerformanceDraw();
++  void NotePerformanceFrame();
++
+   SwapPostEffect GetActualSwapPostEffect() const { return swap_post_effect_actual_; }
+ 
+   ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
+@@ -449,6 +459,11 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+ 
+   const Setting<bool>* driver_readback_memexport_ = nullptr;
+ 
++  PipelineWaitBudget pipeline_wait_;
++  /** Added to by the backend; read by the performance summary. */
++  PerformanceSummary::Backend performance_backend_;
++  PerformanceSummary performance_summary_;
++
+  private:
+   /** Stores the ring read pointer to the write-back address, when write-back is enabled. */
+   void PublishReadPointer(u32 index);
+diff --git a/src/gpu/xenos/performance_summary.h b/src/gpu/xenos/performance_summary.h
+new file mode 100644
+index 0000000..29fb3d3
+--- /dev/null
++++ b/src/gpu/xenos/performance_summary.h
+@@ -0,0 +1,405 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++#include "gpu/xenos/pipeline_creation.h"
++
++namespace rex::gpu {
++
++// The render target a draw writes, as the guest registers name it. ~0u marks an unused color or
++// depth target.
++struct SurfaceUse {
++  uint32_t pitch = 0;
++  uint32_t msaa_samples_log2 = 0;
++  uint32_t color_base = ~0u;
++  uint32_t color_format = 0;
++  uint32_t color_targets = 0;
++  uint32_t depth_base = ~0u;
++  uint32_t depth_format = 0;
++
++  bool operator==(const SurfaceUse&) const = default;
++};
++
++struct ResolveUse {
++  uint32_t source_pitch = 0;
++  uint32_t source_msaa_samples_log2 = 0;
++  uint32_t source_base = 0;
++  bool source_is_depth = false;
++  uint32_t dest_pitch = 0;
++  uint32_t dest_height = 0;
++  uint32_t dest_format = 0;
++
++  bool operator==(const ResolveUse&) const = default;
++};
++
++enum class Bottleneck {
++  kUnknown,
++  kGpu,
++  kSubmission,
++  kGuest,
++  kFrameLimit,
++  kCommandProcessor,
++  kMixed
++};
++
++// Whether the average frame time sits on a whole number of vertical blanks.
++inline bool IsOnFrameLimit(double frame_ms, double vblank_ms) {
++  if (vblank_ms <= 0.0 || frame_ms <= 0.0) {
++    return false;
++  }
++  for (int vblanks = 1; vblanks <= 4; ++vblanks) {
++    const double limit_ms = vblank_ms * vblanks;
++    if (frame_ms >= limit_ms * 0.97 && frame_ms <= limit_ms * 1.03) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// MUA 0130's rule: a side that blocks the command processor for a quarter of the frame limits it;
++// when nothing blocks it for a tenth of the frame, the command processor itself does. Guest
++// register waits and idle time are both the guest holding the command processor back; when the
++// frame time also sits on the vertical blank interval, that hold is the frame limit.
++inline Bottleneck ClassifyBottleneck(uint32_t frames, double frame_ms, double gpu_wait_ms,
++                                     double submission_wait_ms, double idle_ms,
++                                     double register_wait_ms = 0.0, double vblank_ms = 0.0) {
++  if (frames < 30 || frame_ms <= 0.0) {
++    return Bottleneck::kUnknown;
++  }
++  const bool gpu = gpu_wait_ms >= frame_ms * 0.25;
++  const bool submission = submission_wait_ms >= frame_ms * 0.25;
++  const double guest_ms = idle_ms + register_wait_ms;
++  if (!gpu && !submission && guest_ms >= frame_ms * 0.10 && IsOnFrameLimit(frame_ms, vblank_ms)) {
++    return Bottleneck::kFrameLimit;
++  }
++  const bool guest = guest_ms >= frame_ms * 0.25;
++  const int limits = int(gpu) + int(submission) + int(guest);
++  if (limits > 1) {
++    return Bottleneck::kMixed;
++  }
++  if (gpu) {
++    return Bottleneck::kGpu;
++  }
++  if (submission) {
++    return Bottleneck::kSubmission;
++  }
++  if (guest) {
++    return Bottleneck::kGuest;
++  }
++  if (gpu_wait_ms < frame_ms * 0.10 && submission_wait_ms < frame_ms * 0.10 &&
++      guest_ms < frame_ms * 0.10) {
++    return Bottleneck::kCommandProcessor;
++  }
++  return Bottleneck::kUnknown;
++}
++
++inline const char* BottleneckName(Bottleneck bottleneck) {
++  switch (bottleneck) {
++    case Bottleneck::kGpu:
++      return "GPU";
++    case Bottleneck::kSubmission:
++      return "SUBMISSION THREAD";
++    case Bottleneck::kGuest:
++      return "GUEST";
++    case Bottleneck::kFrameLimit:
++      return "FRAME LIMIT";
++    case Bottleneck::kCommandProcessor:
++      return "COMMAND PROCESSOR";
++    case Bottleneck::kMixed:
++      return "MIXED";
++    default:
++      return "UNKNOWN";
++  }
++}
++
++// Aggregates the command processor's work between swaps and reports it every interval. Only the
++// command processor thread touches it.
++class PerformanceSummary {
++ public:
++  using Clock = std::chrono::steady_clock;
++  static constexpr Clock::duration kInterval = std::chrono::seconds(10);
++  static constexpr size_t kSurfaceSlots = 32;
++  static constexpr size_t kReportedSurfaces = 6;
++  static constexpr size_t kReportedResolves = 6;
++  // Frame times in 0.5 ms buckets; the last one holds everything from 100 ms.
++  static constexpr size_t kFrameBuckets = 201;
++
++  struct Backend {
++    uint64_t submissions = 0;
++    Clock::duration gpu_wait{};
++    Clock::duration submission_wait{};
++    PipelineWaitBudget::Totals pipelines;
++    uint64_t vram_used_mib = 0;
++    uint64_t vram_budget_mib = 0;
++    // 0 without a vertical blank limit.
++    double vblank_ms = 0.0;
++  };
++
++  bool enabled() const { return enabled_; }
++
++  // Turning it on starts a new window; turning it off forgets the open one.
++  void SetEnabled(bool enabled, Clock::time_point now, const Backend& backend) {
++    if (enabled && !enabled_) {
++      StartWindow(now);
++      window_backend_start_ = backend;
++      have_last_frame_ = false;
++    }
++    enabled_ = enabled;
++  }
++
++  bool Due(Clock::time_point now) const { return enabled_ && now - window_start_ >= kInterval; }
++
++  void AddIdle(Clock::duration duration) { window_.idle += duration; }
++  void AddRegisterWait(Clock::duration duration) { window_.register_wait += duration; }
++
++  void NoteDraw(const SurfaceUse& surface) {
++    ++window_.draws;
++    Slot<SurfaceUse>& slot = Find(surfaces_, surface, last_surface_);
++    ++slot.count;
++    if (slot.last_frame != frame_index_) {
++      slot.last_frame = frame_index_;
++      ++slot.frames;
++      slot.first_draw = draws_in_frame_;
++    }
++    ++draws_in_frame_;
++  }
++
++  void NoteResolve(const ResolveUse& resolve) {
++    ++window_.resolves;
++    size_t hint = 0;
++    Slot<ResolveUse>& slot = Find(resolves_, resolve, hint);
++    ++slot.count;
++    if (slot.last_frame != frame_index_) {
++      slot.last_frame = frame_index_;
++      ++slot.frames;
++      slot.first_draw = draws_in_frame_;
++    }
++  }
++
++  // Called at each swap. Returns the report lines when the interval is over, then starts a new
++  // window.
++  std::vector<std::string> NoteFrame(Clock::time_point now, const Backend& backend) {
++    CloseFrameShares(surfaces_);
++    CloseFrameShares(resolves_);
++    if (have_last_frame_) {
++      const double ms = std::chrono::duration<double, std::milli>(now - last_frame_).count();
++      ++frame_buckets_[std::min(kFrameBuckets - 1, static_cast<size_t>(ms * 2.0))];
++      window_.frame_max_ms = std::max(window_.frame_max_ms, ms);
++      window_.frame_ms_sum += ms;
++      window_.frame_draws_sum += draws_in_frame_;
++      ++window_.frames;
++    }
++    have_last_frame_ = true;
++    last_frame_ = now;
++    ++frame_index_;
++    draws_in_frame_ = 0;
++    if (now - window_start_ < kInterval || window_.frames == 0) {
++      return {};
++    }
++    std::vector<std::string> report = Report(backend);
++    StartWindow(now);
++    window_backend_start_ = backend;
++    return report;
++  }
++
++  // The frame time at or below which the given share of frames fall, from the histogram, in
++  // milliseconds.
++  double FramePercentile(double share) const {
++    uint64_t total = 0;
++    for (uint64_t count : frame_buckets_) {
++      total += count;
++    }
++    if (!total) {
++      return 0.0;
++    }
++    const uint64_t target = static_cast<uint64_t>(share * double(total) + 0.999999);
++    uint64_t seen = 0;
++    double percentile = double(kFrameBuckets) * 0.5;
++    for (size_t i = 0; i < kFrameBuckets; ++i) {
++      seen += frame_buckets_[i];
++      if (seen >= target) {
++        percentile = double(i + 1) * 0.5;
++        break;
++      }
++    }
++    // Buckets round up, the slowest frame is exact.
++    return window_.frame_max_ms > 0.0 ? std::min(percentile, window_.frame_max_ms) : percentile;
++  }
++
++ private:
++  template <typename Key>
++  struct Slot {
++    Key key;
++    uint64_t count = 0;
++    uint64_t frames = 0;
++    uint64_t first_draw = 0;
++    // Sum over frames of the first draw's position as a share of that frame's draws.
++    double first_draw_share_sum = 0.0;
++    uint64_t last_frame = ~uint64_t(0);
++  };
++
++  template <typename Key>
++  void CloseFrameShares(std::vector<Slot<Key>>& slots) const {
++    const double draws = double(std::max<uint64_t>(1, draws_in_frame_));
++    for (Slot<Key>& slot : slots) {
++      if (slot.last_frame == frame_index_) {
++        slot.first_draw_share_sum += std::min(1.0, double(slot.first_draw) / draws);
++      }
++    }
++  }
++
++  struct Window {
++    uint32_t frames = 0;
++    uint64_t draws = 0;
++    uint64_t resolves = 0;
++    uint64_t frame_draws_sum = 0;
++    double frame_ms_sum = 0.0;
++    double frame_max_ms = 0.0;
++    Clock::duration idle{};
++    Clock::duration register_wait{};
++  };
++
++  // A full table gives the least used slot to the new key.
++  template <typename Key>
++  static Slot<Key>& Find(std::vector<Slot<Key>>& slots, const Key& key, size_t& hint) {
++    if (hint < slots.size() && slots[hint].key == key) {
++      return slots[hint];
++    }
++    for (size_t i = 0; i < slots.size(); ++i) {
++      if (slots[i].key == key) {
++        hint = i;
++        return slots[i];
++      }
++    }
++    if (slots.size() < kSurfaceSlots) {
++      slots.push_back({key});
++      hint = slots.size() - 1;
++      return slots.back();
++    }
++    auto least =
++        std::min_element(slots.begin(), slots.end(),
++                         [](const Slot<Key>& a, const Slot<Key>& b) { return a.count < b.count; });
++    *least = {key};
++    hint = static_cast<size_t>(least - slots.begin());
++    return *least;
++  }
++
++  void StartWindow(Clock::time_point now) {
++    window_start_ = now;
++    window_ = {};
++    frame_buckets_ = {};
++    surfaces_.clear();
++    resolves_.clear();
++    last_surface_ = 0;
++  }
++
++  static std::string Format(const char* format, auto... args) {
++    char buffer[512];
++    const int length = std::snprintf(buffer, sizeof(buffer), format, args...);
++    return std::string(buffer, length > 0 ? std::min(size_t(length), sizeof(buffer) - 1) : 0);
++  }
++
++  static std::string SurfaceText(const SurfaceUse& surface) {
++    std::string text = Format("pitch %u %ux", surface.pitch, 1u << surface.msaa_samples_log2);
++    if (surface.color_base != ~0u) {
++      text += Format(" color@%u fmt %u x%u", surface.color_base, surface.color_format,
++                     surface.color_targets);
++    }
++    if (surface.depth_base != ~0u) {
++      text += Format(" depth@%u fmt %u", surface.depth_base, surface.depth_format);
++    }
++    if (surface.color_base == ~0u && surface.depth_base == ~0u) {
++      text += " no targets";
++    } else if (surface.color_base == ~0u) {
++      text += " depth-only";
++    }
++    return text;
++  }
++
++  std::vector<std::string> Report(const Backend& backend) const {
++    const double frames = double(window_.frames);
++    const double frame_ms = window_.frame_ms_sum / frames;
++    auto per_frame_ms = [frames](Clock::duration duration) {
++      return std::chrono::duration<double, std::milli>(duration).count() / frames;
++    };
++    const double gpu_ms = per_frame_ms(backend.gpu_wait - window_backend_start_.gpu_wait);
++    const double submission_ms =
++        per_frame_ms(backend.submission_wait - window_backend_start_.submission_wait);
++    const double idle_ms = per_frame_ms(window_.idle);
++    const PipelineWaitBudget::Totals& pipelines = backend.pipelines;
++    const PipelineWaitBudget::Totals& pipelines_start = window_backend_start_.pipelines;
++    std::vector<std::string> lines;
++    lines.push_back(Format(
++        "GPU performance: %.1f frames/s | frame %.2f ms avg, %.1f ms p99, %.1f ms max | per "
++        "frame %.0f draws, "
++        "%.1f resolves, %.1f submissions | blocked per frame: GPU %.2f ms, submission "
++        "thread %.2f ms, guest "
++        "register waits %.2f ms, idle %.2f ms | pipelines %llu drawn after waiting, %llu "
++        "timed out, %.1f ms waited, %llu skipped without budget, %llu failed | "
++        "VRAM %llu/%llu MiB | limited by %s",
++        frames * 1000.0 / window_.frame_ms_sum, frame_ms, FramePercentile(0.99),
++        window_.frame_max_ms, double(window_.frame_draws_sum) / frames,
++        double(window_.resolves) / frames,
++        double(backend.submissions - window_backend_start_.submissions) / frames, gpu_ms,
++        submission_ms, per_frame_ms(window_.register_wait), idle_ms,
++        static_cast<unsigned long long>(pipelines.drawn_after_wait -
++                                        pipelines_start.drawn_after_wait),
++        static_cast<unsigned long long>(pipelines.timed_out - pipelines_start.timed_out),
++        std::chrono::duration<double, std::milli>(pipelines.waited - pipelines_start.waited)
++            .count(),
++        static_cast<unsigned long long>(pipelines.budget_skipped - pipelines_start.budget_skipped),
++        static_cast<unsigned long long>(pipelines.failed - pipelines_start.failed),
++        static_cast<unsigned long long>(backend.vram_used_mib),
++        static_cast<unsigned long long>(backend.vram_budget_mib),
++        BottleneckName(ClassifyBottleneck(window_.frames, frame_ms, gpu_ms, submission_ms, idle_ms,
++                                          per_frame_ms(window_.register_wait),
++                                          backend.vblank_ms))));
++    auto by_count = [](const auto& a, const auto& b) { return a.count > b.count; };
++    std::vector<Slot<SurfaceUse>> surfaces = surfaces_;
++    std::sort(surfaces.begin(), surfaces.end(), by_count);
++    for (size_t i = 0; i < std::min(kReportedSurfaces, surfaces.size()); ++i) {
++      const Slot<SurfaceUse>& slot = surfaces[i];
++      lines.push_back(
++          Format("GPU surface: %s | %.1f draws/frame in %llu of %u frames | first draw at %.0f%% "
++                 "of the frame",
++                 SurfaceText(slot.key).c_str(), double(slot.count) / frames,
++                 static_cast<unsigned long long>(slot.frames), window_.frames,
++                 100.0 * slot.first_draw_share_sum / double(slot.frames)));
++    }
++    std::vector<Slot<ResolveUse>> resolves = resolves_;
++    std::sort(resolves.begin(), resolves.end(), by_count);
++    for (size_t i = 0; i < std::min(kReportedResolves, resolves.size()); ++i) {
++      const Slot<ResolveUse>& slot = resolves[i];
++      lines.push_back(Format(
++          "GPU resolve: pitch %u %ux %s@%u -> %ux%u fmt %u | %.2f/frame in %llu of %u frames | at "
++          "%.0f%% of the frame",
++          slot.key.source_pitch, 1u << slot.key.source_msaa_samples_log2,
++          slot.key.source_is_depth ? "depth" : "color", slot.key.source_base, slot.key.dest_pitch,
++          slot.key.dest_height, slot.key.dest_format, double(slot.count) / frames,
++          static_cast<unsigned long long>(slot.frames), window_.frames,
++          100.0 * slot.first_draw_share_sum / double(slot.frames)));
++    }
++    return lines;
++  }
++
++  bool enabled_ = false;
++  bool have_last_frame_ = false;
++  Clock::time_point window_start_{};
++  Clock::time_point last_frame_{};
++  uint64_t frame_index_ = 0;
++  uint64_t draws_in_frame_ = 0;
++  Window window_;
++  Backend window_backend_start_;
++  std::array<uint32_t, kFrameBuckets> frame_buckets_{};
++  std::vector<Slot<SurfaceUse>> surfaces_;
++  std::vector<Slot<ResolveUse>> resolves_;
++  size_t last_surface_ = 0;
++};
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/pipeline_creation.h b/src/gpu/xenos/pipeline_creation.h
+new file mode 100644
+index 0000000..f1dc0ae
+--- /dev/null
++++ b/src/gpu/xenos/pipeline_creation.h
+@@ -0,0 +1,78 @@
++#pragma once
++
++#include <algorithm>
++#include <chrono>
++#include <cstddef>
++#include <cstdint>
++
++namespace rex::gpu {
++
++// Threads that create the stored pipelines and translate their shaders at startup.
++// pipeline_creation_threads is the memory-aware limit the title chose for the threads that run
++// during play, so loading keeps to it too.
++inline size_t StorageLoaderThreads(size_t logical_processor_count,
++                                   int32_t pipeline_creation_threads) {
++  size_t threads = logical_processor_count > 1 ? logical_processor_count - 1 : 0;
++  if (pipeline_creation_threads > 0) {
++    threads = std::min(threads, static_cast<size_t>(pipeline_creation_threads));
++  }
++  return threads;
++}
++
++// How long one frame may wait, in total, for pipelines still being created in the background. A
++// draw whose pipeline is not ready when the budget runs out is skipped, as without the wait.
++class PipelineWaitBudget {
++ public:
++  using Clock = std::chrono::steady_clock;
++
++  struct Totals {
++    uint64_t drawn_after_wait = 0;
++    // Waited until the deadline without the pipeline.
++    uint64_t timed_out = 0;
++    // Not waited for, the frame's budget was spent.
++    uint64_t budget_skipped = 0;
++    // Creation ended without a pipeline before the deadline.
++    uint64_t failed = 0;
++    Clock::duration waited{};
++
++    uint64_t skipped() const { return timed_out + budget_skipped + failed; }
++  };
++
++  void BeginFrame(int32_t budget_ms) {
++    left_ = std::chrono::milliseconds(std::clamp<int32_t>(budget_ms, 0, 1000));
++  }
++
++  // wait_until(deadline) blocks until the pipeline is done or the deadline passes and returns
++  // whether it can draw.
++  template <typename WaitUntil>
++  bool Wait(WaitUntil&& wait_until) {
++    if (left_ <= Clock::duration::zero()) {
++      ++totals_.budget_skipped;
++      return false;
++    }
++    const Clock::time_point start = Clock::now();
++    const Clock::time_point deadline = start + left_;
++    const bool ready = wait_until(deadline);
++    const Clock::time_point end = Clock::now();
++    const Clock::duration spent = end - start;
++    left_ = spent >= left_ ? Clock::duration::zero() : left_ - spent;
++    totals_.waited += spent;
++    if (ready) {
++      ++totals_.drawn_after_wait;
++    } else if (end < deadline) {
++      ++totals_.failed;
++    } else {
++      ++totals_.timed_out;
++    }
++    return ready;
++  }
++
++  Clock::duration left() const { return left_; }
++  const Totals& totals() const { return totals_; }
++
++ private:
++  Clock::duration left_{};
++  Totals totals_;
++};
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 8158f04..5397f31 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -3744,9 +3744,16 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+   pipeline_cache_->GetPipelineAndLayoutByHandle(pipeline_handle, pipeline, pipeline_layout_provider,
+                                                 &pipeline_is_placeholder);
+   if (pipeline_is_placeholder) {
+-    REX_PERF_INC("async_placeholder_draws_skipped");
+-    frame_used_async_placeholder_pipeline_ = true;
+-    return true;
++    if (!pipeline_wait_.Wait(
++            [this, pipeline_handle](PipelineWaitBudget::Clock::time_point deadline) {
++              return pipeline_cache_->WaitForPipeline(pipeline_handle, deadline);
++            })) {
++      REX_PERF_INC("async_placeholder_draws_skipped");
++      frame_used_async_placeholder_pipeline_ = true;
++      return true;
++    }
++    pipeline_cache_->GetPipelineAndLayoutByHandle(
++        pipeline_handle, pipeline, pipeline_layout_provider, &pipeline_is_placeholder);
+   }
+   if (pipeline == VK_NULL_HANDLE || pipeline_layout_provider == nullptr) {
+     return draw_fail("pipeline_lookup");
+@@ -5001,6 +5008,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+     }
+     const u64 wait_start = fences_pending ? rex::Clock::GetHostTickCount() : 0;
+ #endif
++    const auto summary_wait_start = PerformanceSummary::Clock::now();
+     {
+       REX_PROFILE_SCOPE("gpu");
+       while (fences_awaited < fences_to_await) {
+@@ -5029,6 +5037,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+         fences_awaited += chunk_size;
+       }
+     }
++    performance_backend_.gpu_wait += PerformanceSummary::Clock::now() - summary_wait_start;
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     if (fences_pending) {
+       REX_PERF_ADD("gpu_wait_us", HostMicrosecondsSince(wait_start));
+@@ -5213,6 +5222,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+   if (is_opening_frame) {
+     frame_open_ = true;
+     frame_used_async_placeholder_pipeline_ = false;
++    pipeline_wait_.BeginFrame(GetXenosSettings().async_shader_wait_ms.Get());
+ 
+     std::memset(current_float_constant_map_vertex_, 0, sizeof(current_float_constant_map_vertex_));
+     std::memset(current_float_constant_map_pixel_, 0, sizeof(current_float_constant_map_pixel_));
+@@ -5277,6 +5287,30 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+   return true;
+ }
+ 
++void VulkanCommandProcessor::QueryVideoMemory(u64& used_mib, u64& budget_mib) {
++  used_mib = 0;
++  budget_mib = 0;
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const gpu::vulkan::VulkanInstance* const vulkan_instance = vulkan_device->GetVulkanInstance();
++  if (!vulkan_device->GetExtensions().ext_EXT_memory_budget ||
++      !vulkan_instance->GetExtensions().ext_1_1_KHR_get_physical_device_properties2) {
++    return;
++  }
++  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
++  budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
++  VkPhysicalDeviceMemoryProperties2 properties = {};
++  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
++  properties.pNext = &budget;
++  vulkan_instance->GetFunctions().vkGetPhysicalDeviceMemoryProperties2(
++      vulkan_device->GetPhysicalDevice(), &properties);
++  for (u32 i = 0; i < properties.memoryProperties.memoryHeapCount; ++i) {
++    if (properties.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
++      used_mib += budget.heapUsage[i] >> 20;
++      budget_mib += budget.heapBudget[i] >> 20;
++    }
++  }
++}
++
+ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+   REX_PROFILE_SCOPE("gpu");
+   if (IsDeviceLost()) {
+@@ -5517,6 +5551,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     command_buffers_writable_.pop_back();
+     submissions_in_flight_fences_.push_back(fence);
+     fences_free_.pop_back();
++    ++performance_backend_.submissions;
+ 
+     submission_open_ = false;
+   }
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index a9da662..7234174 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -305,6 +305,7 @@ class VulkanCommandProcessor : public CommandProcessor {
+   bool IssueDraw(xenos::PrimitiveType prim_type, u32 index_count, IndexBuffer* index_buffer_info,
+                  bool major_mode_explicit) override;
+   bool IssueCopy() override;
++  void QueryVideoMemory(u64& used_mib, u64& budget_mib) override;
+ 
+  private:
+   struct CommandBuffer {
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index 6a3c951..a48c6df 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -3122,9 +3122,24 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+       --creation_threads_busy_;
+     }
++    creation_done_cond_.notify_all();
+   }
+ }
+ 
++bool VulkanPipelineCache::WaitForPipeline(void* handle,
++                                          std::chrono::steady_clock::time_point deadline) const {
++  const auto* pipeline = reinterpret_cast<const Pipeline*>(handle);
++  {
++    std::unique_lock<std::mutex> lock(creation_request_lock_);
++    if (!creation_done_cond_.wait_until(lock, deadline, [pipeline]() {
++          return !pipeline->is_placeholder.load(std::memory_order_acquire);
++        })) {
++      return false;
++    }
++  }
++  return pipeline->pipeline.load(std::memory_order_acquire) != VK_NULL_HANDLE;
++}
++
+ void VulkanPipelineCache::StorageWriteThread() {
+   ShaderStoredHeader shader_header;
+   // Zeroed so padding bits never reach the file.
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.h b/src/gpu/xenos/vulkan/pipeline_cache.h
+index b632a8e..e2c48ad 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.h
++++ b/src/gpu/xenos/vulkan/pipeline_cache.h
+@@ -17,6 +17,7 @@
+ #include <xxhash.h>
+ 
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <cstring>
+@@ -106,6 +107,12 @@ class VulkanPipelineCache {
+   void GetPipelineAndLayoutByHandle(void* handle, VkPipeline& pipeline_out,
+                                     const IPipelineLayoutProvider*& pipeline_layout_out,
+                                     bool* is_placeholder_out = nullptr) const;
++  /**
++   * Waits for the real pipeline behind a placeholder until it is done or the deadline passes.
++   *
++   * @return True when the real pipeline was created and can be drawn with.
++   */
++  bool WaitForPipeline(void* handle, std::chrono::steady_clock::time_point deadline) const;
+ 
+  private:
+   REX_PACKED_STRUCT(ShaderStoredHeader, {
+@@ -397,6 +404,8 @@ class VulkanPipelineCache {
+ 
+   mutable std::mutex creation_request_lock_;
+   std::condition_variable creation_request_cond_;
++  /** Notified with creation_request_lock_ released after a background creation finishes. */
++  mutable std::condition_variable creation_done_cond_;
+   std::priority_queue<PipelineCreationArguments, std::vector<PipelineCreationArguments>,
+                       PipelineCreationArgumentsPriorityComparator>
+       creation_queue_;
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 147e8c1..d65ea34 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -118,6 +118,17 @@ bool XenosGraphicsDriverBase::IsVSyncEnabled() const {
+   return graphics_settings_ != nullptr ? graphics_settings_->vsync.Get() : true;
+ }
+ 
++f64 XenosGraphicsDriverBase::GetVblankIntervalMs() const {
++  if (!IsVSyncEnabled()) {
++    return 0.0;
++  }
++  constexpr u64 kMicroseconds = 1000000;
++  return static_cast<f64>(GetVblankIntervalTicks(
++             graphics_settings_ != nullptr ? graphics_settings_->vblank_rate.Get() : 0.0,
++             static_cast<f64>(title_info_.video_mode.refresh_rate), kMicroseconds)) /
++         1000.0;
++}
++
+ u32 XenosGraphicsDriverBase::GetResolutionScaleX() const {
+   return static_cast<u32>(std::max<i32>(
+       1, graphics_settings_ != nullptr ? graphics_settings_->resolution_scale_x.Get() : 1));
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.h b/src/gpu/xenos/xenos_graphics_driver_base.h
+index 4892b3e..fd1b3b3 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.h
++++ b/src/gpu/xenos/xenos_graphics_driver_base.h
+@@ -112,6 +112,9 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
+    */
+   bool IsVSyncEnabled() const;
+ 
++  /** Milliseconds between guest vertical blanks, 0 when vsync is off. */
++  f64 GetVblankIntervalMs() const;
++
+   /**
+    * Reads gpu.resolution_scale_x.
+    *
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 2778561..1e30172 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -104,6 +104,14 @@ class XenosSettings : public SettingOwner {
+       bool, async_shader_compilation, true,
+       "Compile shaders and create pipelines asynchronously in background threads. This reduces "
+       "stutter but may cause brief visual artifacts while pipelines are being prepared");
++  REX_SETTING(
++      i32, async_shader_wait_ms, 0,
++      "With async_shader_compilation: the most time one frame waits, in total, for "
++      "pipelines still being created before skipping the draws that need them. 0 never waits",
++      Range{0, 100});
++  REX_SETTING(bool, performance_summary, false,
++              "Log the command processor's frame times, waits, draws, render targets and resolves "
++              "every 10 seconds");
+   REX_SETTING(bool, native_2x_msaa, true, "Enable native 2x MSAA");
+   REX_SETTING(bool, single_sample_surfaces, false,
+               "Give host render targets one sample per pixel whatever MSAA the title sets. The "

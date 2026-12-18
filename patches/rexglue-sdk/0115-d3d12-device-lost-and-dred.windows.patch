@@ -1,48 +1,11 @@
-diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
---- a/include/rex/graphics/d3d12/command_processor.h
-+++ b/include/rex/graphics/d3d12/command_processor.h
-@@ -20,6 +20,7 @@
- #include <unordered_map>
- #include <utility>
- #include <vector>
-+#include <rex/graphics/device_loss.h>
- 
- #include <rex/assert.h>
- #include <rex/graphics/command_processor.h>
-@@ -331,11 +332,16 @@ class D3D12CommandProcessor : public CommandProcessor {
-   // Ending the submission while the GPU still has several submissions queued only adds overhead,
-   // so it is done early just when the GPU would otherwise run out of work.
-   bool ShouldEndSubmissionEarly();
-+  bool IsDeviceLost() const noexcept {
-+    return device_removed_.load(std::memory_order_acquire) || GpuDeviceLossMonitor::Global().IsLost();
-+  }
-   bool AwaitAllQueueOperationsCompletion() {
-+    if (IsDeviceLost()) return false;
-     CheckSubmissionFence(submission_current_);
--    return submission_completed_ + 1 >= submission_current_;
-+    return !IsDeviceLost() && submission_completed_ + 1 >= submission_current_;
-   }
-   void LogDeviceRemovalDiagnostics(ID3D12Device* device, HRESULT reason);
-+  bool ReportD3D12Failure(GpuFaultOperation op, const char* site, HRESULT hr);
- 
-   void UpdateDebugMarkersEnabled();
-   void PushDebugMarker(const char* format, ...);
-@@ -424,7 +430,7 @@ class D3D12CommandProcessor : public CommandProcessor {
- 
-   void WriteGammaRampSRV(bool is_pwl, D3D12_CPU_DESCRIPTOR_HANDLE handle) const;
- 
--  bool device_removed_ = false;
-+  std::atomic<bool> device_removed_{false};
- 
-   bool cache_clear_requested_ = false;
- 
-diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
---- a/src/graphics/d3d12/command_processor.cpp
-+++ b/src/graphics/d3d12/command_processor.cpp
-@@ -1719,8 +1719,12 @@ bool D3D12CommandProcessor::SetupContext() {
- }
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 5565684..c874a0c 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -1589,8 +1589,12 @@ bool D3D12CommandProcessor::SetupContext() {
  
  void D3D12CommandProcessor::ShutdownContext() {
+   window_title_state_.store(0, std::memory_order_release);
 -  AwaitAllQueueOperationsCompletion();
 +  if (!IsDeviceLost()) {
 +    AwaitAsyncSubmissions();
@@ -52,19 +15,45 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +  deferred_command_list_.Reset();
    InvalidateAllVertexBufferResidency();
    ShutdownOcclusionQueryResources();
- 
-@@ -3261,6 +3265,10 @@ bool D3D12CommandProcessor::IssueResolveReadback(uint32_t guest_address, uint32_
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+@@ -3043,48 +3047,87 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
  }
  
- void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
+ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+-  auto wait_for_fence_event = [this]() {
 +  if (IsDeviceLost()) {
 +    return;
 +  }
 +
++  // Polls so a removed device ends the wait instead of blocking the command processor forever.
++  auto wait_for_fence_event = [this](const char* site) -> bool {
+     REX_PROFILE_SCOPE("gpu");
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     const u64 wait_start = rex::Clock::GetHostTickCount();
+ #endif
+-    WaitForSingleObject(fence_completion_event_, INFINITE);
++    bool completed = true;
++    while (WaitForSingleObject(fence_completion_event_, 100) == WAIT_TIMEOUT) {
++      ID3D12Device* dev = GetD3D12Provider().GetDevice();
++      HRESULT removed = dev ? dev->GetDeviceRemovedReason() : S_OK;
++      if (FAILED(removed) || IsDeviceLost()) {
++        ReportD3D12Failure(GpuFaultOperation::kFenceWait, site,
++                           FAILED(removed) ? removed : DXGI_ERROR_DEVICE_REMOVED);
++        completed = false;
++        break;
++      }
++    }
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     REX_PERF_ADD("gpu_wait_us", HostMicrosecondsSince(wait_start));
+ #endif
++    return completed;
+   };
++
    if (await_submission >= submission_current_) {
      if (submission_open_) {
        EndSubmission(false);
-@@ -3272,16 +3280,28 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
+     }
+-    // Queue operations done outside a submission, or after a failed end, must be awaited here.
      if (queue_operations_done_since_submission_signal_) {
        UINT64 fence_value = ++queue_operations_since_submission_fence_last_;
        ID3D12CommandQueue* direct_queue = GetD3D12Provider().GetDirectQueue();
@@ -77,21 +66,15 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +                                fence_value, fence_completion_event_)
 +                          : sig_hr;
 +      if (SUCCEEDED(ev_hr)) {
-         PROFILE_CMD_BUFFER_STALL();
--        WaitForSingleObject(fence_completion_event_, INFINITE);
-+        while (WaitForSingleObject(fence_completion_event_, 100) == WAIT_TIMEOUT) {
-+          ID3D12Device* dev = GetD3D12Provider().GetDevice();
-+          HRESULT removed = dev ? dev->GetDeviceRemovedReason() : S_OK;
-+          if (FAILED(removed) || IsDeviceLost()) {
-+            ReportD3D12Failure(GpuFaultOperation::kFenceWait, "CheckSubmissionFence/queue_ops",
-+                               FAILED(removed) ? removed : DXGI_ERROR_DEVICE_REMOVED);
-+            return;
-+          }
+         REX_PERF_INC("command_buffer_stalls");
+-        wait_for_fence_event();
++        if (!wait_for_fence_event("CheckSubmissionFence/queue_ops")) {
++          return;
 +        }
          queue_operations_done_since_submission_signal_ = false;
        } else {
 -        REXGPU_ERROR(
--            "Failed to await an out-of-submission queue operation completion "
+-            "Failed to await a queue operation completion outside a submission "
 -            "Direct3D 12 fence");
 +        ReportD3D12Failure(FAILED(sig_hr) ? GpuFaultOperation::kFenceSignal
 +                                          : GpuFaultOperation::kFenceWait,
@@ -99,14 +82,13 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +        return;
        }
      }
-     // A submission won't be ended if it hasn't been started, or if ending
-@@ -3291,16 +3310,40 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
+-    // A submission is not ended if not started or if ending failed, so clamp the index.
      await_submission = submission_current_ - 1;
    }
  
-   uint64_t submission_completed_before = submission_completed_;
+   u64 submission_completed_before = submission_completed_;
 -  submission_completed_ = submission_fence_->GetCompletedValue();
-+  uint64_t completed_value = submission_fence_->GetCompletedValue();
++  u64 completed_value = submission_fence_->GetCompletedValue();
 +  if (completed_value == UINT64_MAX) {
 +    ReportD3D12Failure(GpuFaultOperation::kFenceWait, "CheckSubmissionFence/GetCompletedValue",
 +                       DXGI_ERROR_DEVICE_REMOVED);
@@ -119,17 +101,11 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +    HRESULT ev_hr =
 +        submission_fence_->SetEventOnCompletion(await_submission, fence_completion_event_);
 +    if (SUCCEEDED(ev_hr)) {
-       PROFILE_CMD_BUFFER_STALL();
--      WaitForSingleObject(fence_completion_event_, INFINITE);
+       REX_PERF_INC("command_buffer_stalls");
+-      wait_for_fence_event();
 -      submission_completed_ = submission_fence_->GetCompletedValue();
-+      while (WaitForSingleObject(fence_completion_event_, 100) == WAIT_TIMEOUT) {
-+        ID3D12Device* dev = GetD3D12Provider().GetDevice();
-+        HRESULT removed = dev ? dev->GetDeviceRemovedReason() : S_OK;
-+        if (FAILED(removed) || IsDeviceLost()) {
-+          ReportD3D12Failure(GpuFaultOperation::kFenceWait, "CheckSubmissionFence/wait",
-+                             FAILED(removed) ? removed : DXGI_ERROR_DEVICE_REMOVED);
-+          return;
-+        }
++      if (!wait_for_fence_event("CheckSubmissionFence/wait")) {
++        return;
 +      }
 +      completed_value = submission_fence_->GetCompletedValue();
 +      if (completed_value == UINT64_MAX) {
@@ -144,9 +120,7 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
      }
    }
    if (submission_completed_ < await_submission) {
-     REXGPU_ERROR("Failed to await a submission completion Direct3D 12 fence");
-   }
-@@ -3355,6 +3398,41 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
+@@ -3143,6 +3186,41 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
    texture_cache_->CompletedSubmissionUpdated(submission_completed_);
  }
  
@@ -188,7 +162,7 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
  void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HRESULT reason) {
    const char* reason_str = "Unknown";
    switch (reason) {
-@@ -3383,36 +3462,81 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
+@@ -3174,34 +3252,78 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
  
    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT breadcrumbs = {};
    if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&breadcrumbs))) {
@@ -198,16 +172,16 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
           node = node->pNext) {
 -      if (!node->pLastBreadcrumbValue || !node->pCommandHistory ||
 -          *node->pLastBreadcrumbValue == 0) {
-+      const uint32_t done = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
++      const u32 done = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
 +      if (node->BreadcrumbCount == 0 || done >= node->BreadcrumbCount) {
          continue;
        }
 -      REXGPU_ERROR("DRED breadcrumb: completed {} of {} ops", *node->pLastBreadcrumbValue,
 -                   node->BreadcrumbCount);
--      uint32_t last = std::min(*node->pLastBreadcrumbValue, node->BreadcrumbCount);
--      uint32_t start = last > 3 ? last - 3 : 0;
--      uint32_t end = std::min(last + 1, node->BreadcrumbCount);
--      for (uint32_t i = start; i < end; i++) {
+-      u32 last = std::min(*node->pLastBreadcrumbValue, node->BreadcrumbCount);
+-      u32 start = last > 3 ? last - 3 : 0;
+-      u32 end = std::min(last + 1, node->BreadcrumbCount);
+-      for (u32 i = start; i < end; i++) {
 -        REXGPU_ERROR("  [{}] op type {}{}", i, static_cast<int>(node->pCommandHistory[i]),
 -                     i == last ? " <-- FAULT" : "");
 +      ++unfinished;
@@ -217,9 +191,8 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +      const char* list_name = node->pCommandListDebugNameA ? node->pCommandListDebugNameA : "unnamed";
 +      const char* queue_name =
 +          node->pCommandQueueDebugNameA ? node->pCommandQueueDebugNameA : "unnamed";
-+      const char* next_op = node->pCommandHistory
-+                                ? D3D12BreadcrumbOpName(node->pCommandHistory[done])
-+                                : "unknown";
++      const char* next_op =
++          node->pCommandHistory ? D3D12BreadcrumbOpName(node->pCommandHistory[done]) : "unknown";
 +      REXGPU_ERROR("DRED list '{}' on queue '{}': completed {}/{} ops, next: {} ({})", list_name,
 +                   queue_name, done, node->BreadcrumbCount, next_op,
 +                   node->pCommandHistory ? static_cast<int>(node->pCommandHistory[done]) : -1);
@@ -247,7 +220,7 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +  ID3D12Device* device = GetD3D12Provider().GetDevice();
 +  HRESULT removed_reason = device ? device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED;
 +  const GpuErrorSeverity severity =
-+      ClassifyD3D12Error(op, static_cast<int32_t>(hr), static_cast<int32_t>(removed_reason));
++      ClassifyD3D12Error(op, static_cast<i32>(hr), static_cast<i32>(removed_reason));
 +  if (severity != GpuErrorSeverity::kFatalDeviceLost) {
 +    REXGPU_ERROR("D3D12 recoverable failure in {} ({}): HRESULT 0x{:08X}",
 +                 GpuFaultOperationName(op), site ? site : "unknown", static_cast<unsigned>(hr));
@@ -257,7 +230,7 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +  async_submission_idle_cv_.notify_all();
 +  const HRESULT diag_reason = FAILED(removed_reason) ? removed_reason : hr;
 +  GpuDeviceLossMonitor::Global().ReportFatal(
-+      GpuBackend::kD3D12, op, site, static_cast<int32_t>(hr), static_cast<int32_t>(diag_reason),
++      GpuBackend::kD3D12, op, site, static_cast<i32>(hr), static_cast<i32>(diag_reason),
 +      [this, device, diag_reason](const GpuFaultRecord&) {
 +        if (device) {
 +          LogDeviceRemovalDiagnostics(device, diag_reason);
@@ -265,46 +238,45 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +      },
 +      [this, diag_reason](const GpuFaultRecord&) {
 +        if (graphics_system_) {
-+          graphics_system_->OnHostGpuLossFromAnyThread(diag_reason != DXGI_ERROR_DEVICE_REMOVED);
++          graphics_system_->OnHostGPULossFromAnyThread(diag_reason != DXGI_ERROR_DEVICE_REMOVED);
 +        }
 +      });
 +  return true;
 +}
 +
  bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
- #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
-   SCOPE_profile_cpu_f("gpu");
- #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   REX_PROFILE_SCOPE("gpu");
  
 -  if (device_removed_) {
 +  if (IsDeviceLost()) {
      return false;
    }
  
-@@ -3426,12 +3550,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -3213,12 +3335,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
    ID3D12Device* device = GetD3D12Provider().GetDevice();
    HRESULT device_removed_reason = device->GetDeviceRemovedReason();
    if (FAILED(device_removed_reason)) {
 -    device_removed_ = true;
 -    LogDeviceRemovalDiagnostics(device, device_removed_reason);
 -    if (graphics_system_) {
--      graphics_system_->OnHostGpuLossFromAnyThread(device_removed_reason !=
+-      graphics_system_->OnHostGPULossFromAnyThread(device_removed_reason !=
 -                                                   DXGI_ERROR_DEVICE_REMOVED);
 -    }
 +    ReportD3D12Failure(GpuFaultOperation::kOther, "BeginSubmission", device_removed_reason);
      return false;
    }
  
-@@ -3536,12 +3655,19 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -3308,13 +3425,20 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+ 
  bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+   REX_PROFILE_SCOPE("gpu");
 +  if (IsDeviceLost()) {
 +    submission_open_ = false;
 +    return false;
 +  }
 +
-   const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
+   const gpu::d3d12::D3D12Provider& provider = GetD3D12Provider();
  
-   // Make sure there is a command allocator to write commands to.
    if (submission_open_ && !command_allocator_writable_first_) {
      ID3D12CommandAllocator* command_allocator;
 -    if (FAILED(provider.GetDevice()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
@@ -314,19 +286,15 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +    if (FAILED(alloc_hr)) {
        REXGPU_ERROR("Failed to create a command allocator");
 +      ReportD3D12Failure(GpuFaultOperation::kResourceCreate, "CreateCommandAllocator", alloc_hr);
-       // Try to submit later. Completely dropping the submission is not
-       // permitted because resources would be left in an undefined state.
+       // The submission cannot be skipped, as resources would be left in an undefined state.
        return false;
-@@ -3588,12 +3713,34 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
-     if (async_submission_enabled_) {
+     }
+@@ -3356,8 +3480,19 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+       // GPU timing (perf builds) records only the submissions this thread executes.
        EnqueueAsyncSubmission(command_allocator, submission_current_);
      } else {
 -      command_allocator->Reset();
 -      command_list_->Reset(command_allocator, nullptr);
--      deferred_command_list_.Execute(command_list_, command_list_1_);
--      command_list_->Close();
--      ID3D12CommandList* execute_command_lists[] = {command_list_};
--      direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +      HRESULT hr = command_allocator->Reset();
 +      if (FAILED(hr)) {
 +        ReportD3D12Failure(GpuFaultOperation::kCommandAllocatorReset, "EndSubmission/allocator",
@@ -340,15 +308,22 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +        submission_open_ = false;
 +        return false;
 +      }
-+      deferred_command_list_.Execute(command_list_, command_list_1_);
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+       const u32 timestamp_slot = gpu_timing_
+                                      ? gpu_timestamp_ring_.BeginSubmission(submission_current_)
+@@ -3377,9 +3512,20 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+                                         2 * sizeof(u64) * timestamp_slot);
+       }
+ #endif
+-      command_list_->Close();
 +      hr = command_list_->Close();
 +      if (FAILED(hr)) {
 +        ReportD3D12Failure(GpuFaultOperation::kCommandListClose, "EndSubmission/Close", hr);
 +        submission_open_ = false;
 +        return false;
 +      }
-+      ID3D12CommandList* execute_command_lists[] = {command_list_};
-+      direct_queue->ExecuteCommandLists(1, execute_command_lists);
+       ID3D12CommandList* execute_command_lists[] = {command_list_};
+       direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +      hr = direct_queue->Signal(submission_fence_, submission_current_);
 +      if (FAILED(hr)) {
 +        ReportD3D12Failure(GpuFaultOperation::kFenceSignal, "EndSubmission/Signal", hr);
@@ -356,18 +331,22 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +        return false;
 +      }
      }
+     REX_PERF_INC("gpu_submissions");
      command_allocator_writable_first_->last_usage_submission = submission_current_;
-     if (command_allocator_submitted_last_) {
-@@ -3612,7 +3759,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
-       // The submission thread signals this value once the list has been executed.
-       ++submission_current_;
-     } else {
--      direct_queue->Signal(submission_fence_, submission_current_++);
-+      ++submission_current_;
+@@ -3395,11 +3541,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+       command_allocator_writable_last_ = nullptr;
      }
+ 
+-    if (async_submission_enabled_) {
+-      ++submission_current_;
+-    } else {
+-      direct_queue->Signal(submission_fence_, submission_current_++);
+-    }
++    ++submission_current_;
      draws_since_submission_ = 0;
  
-@@ -3730,8 +3877,9 @@ void D3D12CommandProcessor::AwaitAsyncSubmissions() {
+     submission_open_ = false;
+@@ -3510,8 +3652,9 @@ void D3D12CommandProcessor::AwaitAsyncSubmissions() {
      return;
    }
    std::unique_lock<std::mutex> lock(async_submission_mutex_);
@@ -379,11 +358,10 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
  }
  
  void D3D12CommandProcessor::AsyncSubmissionThread() {
-@@ -3749,15 +3897,36 @@ void D3D12CommandProcessor::AsyncSubmissionThread() {
+@@ -3528,13 +3671,34 @@ void D3D12CommandProcessor::AsyncSubmissionThread() {
      async_submission_busy_ = true;
      lock.unlock();
  
--    // Jobs run in queue order, so the fence values stay increasing.
 -    job.command_allocator->Reset();
 -    command_list_->Reset(job.command_allocator, nullptr);
 -    job.commands->Execute(command_list_, command_list_1_);
@@ -391,9 +369,7 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 -    ID3D12CommandList* execute_command_lists[] = {command_list_};
 -    direct_queue->ExecuteCommandLists(1, execute_command_lists);
 -    direct_queue->Signal(submission_fence_, job.submission);
--    job.commands->Reset();
 +    if (!IsDeviceLost()) {
-+      // Jobs run in queue order, so the fence values stay increasing.
 +      HRESULT hr = job.command_allocator->Reset();
 +      if (FAILED(hr)) {
 +        ReportD3D12Failure(GpuFaultOperation::kCommandAllocatorReset,
@@ -407,122 +383,163 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +          job.commands->Execute(command_list_, command_list_1_);
 +          hr = command_list_->Close();
 +          if (FAILED(hr)) {
-+            ReportD3D12Failure(GpuFaultOperation::kCommandListClose, "AsyncSubmissionThread/Close",
-+                               hr);
++            ReportD3D12Failure(GpuFaultOperation::kCommandListClose,
++                               "AsyncSubmissionThread/Close", hr);
 +          } else {
 +            ID3D12CommandList* execute_command_lists[] = {command_list_};
 +            direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +            hr = direct_queue->Signal(submission_fence_, job.submission);
 +            if (FAILED(hr)) {
-+              ReportD3D12Failure(GpuFaultOperation::kFenceSignal, "AsyncSubmissionThread/Signal",
-+                                 hr);
++              ReportD3D12Failure(GpuFaultOperation::kFenceSignal,
++                                 "AsyncSubmissionThread/Signal", hr);
 +            }
 +          }
 +        }
 +      }
 +    }
-+    job.commands->Reset();
+     job.commands->Reset();
  
      lock.lock();
-     async_submission_free_lists_.push_back(std::move(job.commands));
-diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
---- a/src/ui/d3d12/d3d12_presenter.cpp
-+++ b/src/ui/d3d12/d3d12_presenter.cpp
-@@ -17,6 +17,7 @@
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index afffdf7..6e97a39 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -26,6 +26,7 @@
  
  #include <rex/assert.h>
- #include <rex/cvar.h>
-+#include <rex/graphics/device_loss.h>
- #include <rex/logging.h>
+ #include "gpu/xenos/command_processor.h"
++#include "gpu/xenos/device_loss.h"
+ #include "gpu/xenos/d3d12/deferred_command_list.h"
+ #include "gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h"
+ #include "gpu/xenos/d3d12/pipeline_cache.h"
+@@ -347,11 +348,16 @@ class D3D12CommandProcessor : public CommandProcessor {
+    */
+   bool CanEndSubmissionImmediately() const;
+   bool ShouldEndSubmissionEarly();
++  bool IsDeviceLost() const noexcept {
++    return device_removed_.load(std::memory_order_acquire) || GpuDeviceLossMonitor::Global().IsLost();
++  }
+   bool AwaitAllQueueOperationsCompletion() {
++    if (IsDeviceLost()) return false;
+     CheckSubmissionFence(submission_current_);
+-    return submission_completed_ + 1 >= submission_current_;
++    return !IsDeviceLost() && submission_completed_ + 1 >= submission_current_;
+   }
+   void LogDeviceRemovalDiagnostics(ID3D12Device* device, HRESULT reason);
++  bool ReportD3D12Failure(GpuFaultOperation op, const char* site, HRESULT hr);
+ 
+   void UpdateDebugMarkersEnabled();
+   void PushDebugMarker(const char* format, ...);
+@@ -427,7 +433,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+ 
+   void WriteGammaRampSRV(bool is_pwl, D3D12_CPU_DESCRIPTOR_HANDLE handle) const;
+ 
+-  bool device_removed_ = false;
++  std::atomic<bool> device_removed_{false};
+ 
+   bool cache_clear_requested_ = false;
+ 
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+index 0ba4c14..538566d 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+@@ -18,6 +18,7 @@
+ #include <rex/assert.h>
+ #include <rex/logging/log_category.h>
  #include <rex/math.h>
- #include <rex/ui/d3d12/d3d12_presenter.h>
-@@ -1194,10 +1195,21 @@ D3D12Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_
++#include "gpu/xenos/device_loss.h"
+ #include "gpu/xenos/host/d3d12/d3d12_presenter.h"
+ #include "gpu/xenos/host/d3d12/d3d12_provider.h"
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
+@@ -577,9 +578,19 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
    paint_context_.present_submission_tracker.NextSubmission();
    switch (present_result) {
      case DXGI_ERROR_DEVICE_REMOVED:
--      return PaintResult::kGpuLostExternally;
+-      return PaintResult::kGPULostExternally;
 +    case DXGI_ERROR_DEVICE_HUNG:
      case DXGI_ERROR_DEVICE_RESET:
--      return PaintResult::kGpuLostResponsible;
+-      return PaintResult::kGPULostResponsible;
 +    case DXGI_ERROR_DRIVER_INTERNAL_ERROR: {
 +      ID3D12Device* dev = provider_.GetDevice();
 +      HRESULT reason = dev ? dev->GetDeviceRemovedReason() : present_result;
-+      rex::graphics::GpuDeviceLossMonitor::Global().ReportFatal(
-+          rex::graphics::GpuBackend::kD3D12, rex::graphics::GpuFaultOperation::kSwapchainPresent,
-+          "D3D12Presenter::Present", static_cast<int32_t>(present_result),
-+          static_cast<int32_t>(FAILED(reason) ? reason : present_result),
-+          [](const rex::graphics::GpuFaultRecord&) {},
-+          [](const rex::graphics::GpuFaultRecord&) {});
-+      return present_result == DXGI_ERROR_DEVICE_REMOVED ? PaintResult::kGpuLostExternally
-+                                                         : PaintResult::kGpuLostResponsible;
++      rex::gpu::GpuDeviceLossMonitor::Global().ReportFatal(
++          rex::gpu::GpuBackend::kD3D12, rex::gpu::GpuFaultOperation::kSwapchainPresent,
++          "D3D12Presenter::Present", static_cast<i32>(present_result),
++          static_cast<i32>(FAILED(reason) ? reason : present_result),
++          [](const rex::gpu::GpuFaultRecord&) {}, [](const rex::gpu::GpuFaultRecord&) {});
++      return present_result == DXGI_ERROR_DEVICE_REMOVED ? PaintResult::kGPULostExternally
++                                                         : PaintResult::kGPULostResponsible;
 +    }
      default:
        return SUCCEEDED(present_result) ? PaintResult::kPresented : PaintResult::kNotPresented;
    }
- }
-diff --git a/src/ui/d3d12/d3d12_provider.cpp b/src/ui/d3d12/d3d12_provider.cpp
---- a/src/ui/d3d12/d3d12_provider.cpp
-+++ b/src/ui/d3d12/d3d12_provider.cpp
-@@ -31,5 +31,9 @@ REXCVAR_DEFINE_BOOL(d3d12_break_on_error, false, "UI/D3D12",
- REXCVAR_DEFINE_BOOL(d3d12_break_on_warning, false, "UI/D3D12",
-                     "Break on Direct3D 12 validation warnings");
- 
-+REXCVAR_DEFINE_BOOL(d3d12_crash_tracking, true, "UI/D3D12",
-+                    "Enable D3D12 DRED breadcrumbs and page-fault tracking before device creation")
-+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-+
- REXCVAR_DEFINE_INT32(d3d12_adapter, -1, "UI/D3D12",
-                      "Index of the DXGI adapter to use (-1 for any physical, -2 for WARP)")
-@@ -254,19 +259,19 @@ bool D3D12Provider::Initialize() {
-       REXLOG_WARN("Failed to enable the Direct3D 12 debug layer");
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+index a96b3a8..a45c984 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+@@ -251,17 +251,18 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
        debug = false;
      }
-+  }
  
--    // Enable DRED (Device Removed Extended Data) for diagnosing GPU crashes.
 -    {
 -      Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dred_settings;
 -      if (SUCCEEDED(pfn_d3d12_get_debug_interface_(IID_PPV_ARGS(&dred_settings)))) {
 -        dred_settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
 -        dred_settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
--        REXLOG_INFO("DRED (Device Removed Extended Data) enabled");
+-        REXUI_INFO("DRED (Device Removed Extended Data) enabled");
 -      } else {
--        REXLOG_WARN(
--            "Failed to enable DRED - device removal diagnostics will be "
+-        REXUI_WARN(
+-            "Failed to enable DRED, device removal diagnostics will be "
 -            "limited");
 -      }
-+  // DRED must be enabled before D3D12CreateDevice to capture breadcrumbs and page faults.
-+  if (debug || REXCVAR_GET(d3d12_crash_tracking)) {
++  }
++
++  if (debug || settings_->crash_tracking.Get()) {
 +    Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dred_settings;
 +    if (SUCCEEDED(pfn_d3d12_get_debug_interface_(IID_PPV_ARGS(&dred_settings)))) {
 +      dred_settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
 +      dred_settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-+      REXLOG_INFO("DRED (Device Removed Extended Data) enabled");
++      REXUI_INFO("DRED (Device Removed Extended Data) enabled");
 +    } else if (debug) {
-+      REXLOG_WARN(
-+          "Failed to enable DRED - device removal diagnostics will be "
++      REXUI_WARN(
++          "Failed to enable DRED, device removal diagnostics will be "
 +          "limited");
      }
    }
-   // Create the DXGI factory.
-diff --git a/src/ui/d3d12/d3d12_submission_tracker.cpp b/src/ui/d3d12/d3d12_submission_tracker.cpp
---- a/src/ui/d3d12/d3d12_submission_tracker.cpp
-+++ b/src/ui/d3d12/d3d12_submission_tracker.cpp
-@@ -10,6 +10,7 @@
-  */
+   IDXGIFactory2* dxgi_factory;
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_settings.h b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+index ffc905e..3a1dc9d 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_settings.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+@@ -70,6 +70,9 @@ class D3D12Settings : public SettingOwner {
+   REX_SETTING(bool, debug, false, "Enable Direct3D 12 and DXGI debug layer", kInitOnly);
+   REX_SETTING(bool, break_on_error, false, "Break on Direct3D 12 validation errors");
+   REX_SETTING(bool, break_on_warning, false, "Break on Direct3D 12 validation warnings");
++  REX_SETTING(bool, crash_tracking, true,
++              "Enable D3D12 DRED breadcrumbs and page-fault tracking before device creation",
++              kInitOnly);
+   REX_SETTING(i32, queue_priority, 1,
+               "Graphics command queue priority, 0 for normal, 1 for high, 2 for realtime",
+               Range{0, 2});
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_submission_tracker.cpp b/src/gpu/xenos/host/d3d12/d3d12_submission_tracker.cpp
+index 00d319b..3023e3f 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_submission_tracker.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_submission_tracker.cpp
+@@ -11,6 +11,7 @@
  
  #include <rex/assert.h>
-+#include <rex/graphics/device_loss.h>
- #include <rex/logging.h>
- #include <rex/ui/d3d12/d3d12_submission_tracker.h>
+ #include <rex/logging/log_category.h>
++#include "gpu/xenos/device_loss.h"
+ #include "gpu/xenos/host/d3d12/d3d12_submission_tracker.h"
  
-@@ -70,12 +71,21 @@ bool D3D12SubmissionTracker::AwaitSubmissionCompletion(UINT64 submission_index)
+ namespace rex::gpu::d3d12 {
+@@ -54,12 +55,21 @@ bool D3D12SubmissionTracker::AwaitSubmissionCompletion(UINT64 submission_index)
      TrySignalEnqueueing();
      fence_value = submission_signal_queued_;
    }
 -  if (fence_->GetCompletedValue() < fence_value) {
 +  const UINT64 completed = fence_->GetCompletedValue();
-+  if (completed == UINT64_MAX || rex::graphics::GpuDeviceLossMonitor::Global().IsLost()) {
++  if (completed == UINT64_MAX || rex::gpu::GpuDeviceLossMonitor::Global().IsLost()) {
 +    return false;
 +  }
 +  if (completed < fence_value) {
@@ -535,7 +552,7 @@ diff --git a/src/ui/d3d12/d3d12_submission_tracker.cpp b/src/ui/d3d12/d3d12_subm
 +      const DWORD wait_res = WaitForSingleObject(fence_completion_event_, 100);
 +      if (wait_res == WAIT_OBJECT_0) break;
 +      if (wait_res != WAIT_TIMEOUT || fence_->GetCompletedValue() == UINT64_MAX ||
-+          rex::graphics::GpuDeviceLossMonitor::Global().IsLost()) {
++          rex::gpu::GpuDeviceLossMonitor::Global().IsLost()) {
 +        return false;
 +      }
      }

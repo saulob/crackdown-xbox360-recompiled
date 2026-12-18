@@ -1,0 +1,75 @@
+Vulkan half of 0135: uploads through CopyPagesForUpload, advances streamed page tracking on swap and streams
+vertex buffer fetches.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 65de703..3e38525 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -2155,6 +2155,11 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+     return;
+   }
+ 
++  if (shared_memory_) {
++    shared_memory_->OnGuestFrameEnd(GetXenosSettings().gpu_stream_dynamic_pages.Get(),
++                                    GetXenosSettings().gpu_stream_skip_unchanged.Get());
++  }
++
+   // Opens a submission when the swap is the only command in the frame.
+   if (!BeginSubmission(true)) {
+     REXGPU_ERROR("XELOG_GPU PRESENT: BeginSubmission FAILED");
+@@ -3816,6 +3821,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+   }
+   REX_PERF_ADD("vertex_fetch_range_requests", static_cast<i64>(draw_request_ranges_.size()));
+ 
++  const size_t vertex_range_count = draw_request_ranges_.size();
+   u32 memexport_extent_start = UINT32_MAX, memexport_extent_end = 0;
+   for (const draw_state::MemExportRange& memexport_range : memexport_ranges_) {
+     u32 memexport_range_base_bytes = memexport_range.base_address_dwords << 2;
+@@ -3824,7 +3830,10 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+     memexport_extent_end =
+         std::max(memexport_extent_end, memexport_range_base_bytes + memexport_range.size_bytes);
+   }
+-  if (!shared_memory_->RequestRanges(draw_request_ranges_.data(), draw_request_ranges_.size())) {
++  // Streamed pages may serve vertex fetches, never memexport destinations.
++  if (!shared_memory_->RequestRanges(draw_request_ranges_.data(), vertex_range_count, true) ||
++      !shared_memory_->RequestRanges(draw_request_ranges_.data() + vertex_range_count,
++                                     draw_request_ranges_.size() - vertex_range_count)) {
+     REXGPU_FAIL(false,
+                 "Failed to request the vertex buffers and memexport streams of a draw in the "
+                 "shared memory");
+diff --git a/src/gpu/xenos/vulkan/shared_memory.cpp b/src/gpu/xenos/vulkan/shared_memory.cpp
+index fa7874e..ab646b1 100644
+--- a/src/gpu/xenos/vulkan/shared_memory.cpp
++++ b/src/gpu/xenos/vulkan/shared_memory.cpp
+@@ -319,16 +319,17 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
+         successful = false;
+         break;
+       }
+-      MarkRangeValid(upload_range_start << GetPageSizeLog2(), static_cast<u32>(upload_buffer_size),
+-                     false);
+-      const u8* upload_source =
+-          GetPhysicalForRead(GetMemory(), upload_range_start << GetPageSizeLog2(),
+-                             static_cast<u32>(upload_buffer_size));
++      const u32 upload_address = upload_range_start << GetPageSizeLog2();
++      const u32 upload_size = static_cast<u32>(upload_buffer_size);
++      const u8* upload_source = GetPhysicalForRead(GetMemory(), upload_address, upload_size);
+       if (!upload_source) {
+         successful = false;
+         break;
+       }
+-      std::memcpy(upload_buffer_mapping, upload_source, upload_buffer_size);
++      MarkRangeValid(upload_address, upload_size, false);
++      const u32 upload_buffer_pages = upload_size >> GetPageSizeLog2();
++      CopyPagesForUpload(upload_range_start, upload_buffer_pages, upload_source,
++                         upload_buffer_mapping);
+       if (upload_buffer_previous != upload_buffer && !upload_regions_.empty()) {
+         REX_ASSERT(upload_buffer_previous != VK_NULL_HANDLE);
+         command_buffer.CmdVkCopyBuffer(upload_buffer_previous, buffer_,
+@@ -341,7 +342,6 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
+       upload_region.srcOffset = upload_buffer_offset;
+       upload_region.dstOffset = static_cast<VkDeviceSize>(upload_range_start) << GetPageSizeLog2();
+       upload_region.size = upload_buffer_size;
+-      u32 upload_buffer_pages = static_cast<u32>(upload_buffer_size >> GetPageSizeLog2());
+       upload_range_start += upload_buffer_pages;
+       upload_range_length -= upload_buffer_pages;
+     }

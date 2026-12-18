@@ -75,29 +75,26 @@ function Get-CodegenInputItems([string]$Root, [string]$Build = 'default') {
     return $items
 }
 
-# The patches in the active stack (patches\rexglue-sdk-stack.env) that change the codegen tool, in ordinal name order.
-function Get-CodegenPatches([string]$Root, [string]$Stack = '') {
-    if (-not $Stack) { $Stack = Get-RexglueStackName $Root }
-    return @(Get-PlatformPatches (Join-Path $Root "patches\$Stack") 'windows' |
+# The patches in patches\rexglue-sdk that change the codegen tool, in ordinal name order.
+function Get-CodegenPatches([string]$Root) {
+    return @(Get-PlatformPatches (Join-Path $Root 'patches\rexglue-sdk') 'windows' |
         Where-Object { Select-String -LiteralPath $_.Path -Pattern '^diff --git a/(src/codegen/|resources/templates/codegen/)' -Quiet })
 }
 
-# The SDK commit the stack pins, or '' in a tree without a baseline.env.
-function Get-CodegenSdkCommit([string]$Root, [string]$Stack = '') {
-    if (-not $Stack) { $Stack = Get-RexglueStackName $Root }
-    $file = Join-Path $Root "patches\$Stack\baseline.env"
+# The SDK commit baseline.env pins, or '' in a tree without one.
+function Get-CodegenSdkCommit([string]$Root) {
+    $file = Join-Path $Root 'patches\rexglue-sdk\baseline.env'
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
     return "$((Read-KeyValueFile $file)['SDK_COMMIT'])"
 }
 
 # 'stock', or a name for the codegen tool built from the codegen patches. The tool is built from the pinned source, so
 # the commit is part of the name: byte-identical patches on another SDK never reuse a tool built for the previous one.
-function Get-CodegenToolIdentity([string]$Root, [string]$Stack = '') {
-    if (-not $Stack) { $Stack = Get-RexglueStackName $Root }
-    $patches = @(Get-CodegenPatches $Root $Stack)
+function Get-CodegenToolIdentity([string]$Root) {
+    $patches = @(Get-CodegenPatches $Root)
     if (-not $patches.Count) { return 'stock' }
     $lines = @($patches | ForEach-Object { "$($_.Name)=$(Get-FileSha256 $_.Path)" })
-    $commit = Get-CodegenSdkCommit $Root $Stack
+    $commit = Get-CodegenSdkCommit $Root
     if ($commit) { $lines = @("sdk=$commit") + $lines }
     return 'patched-' + (Get-TextSha256 ($lines -join "`n")).Substring(0, 12).ToLowerInvariant()
 }

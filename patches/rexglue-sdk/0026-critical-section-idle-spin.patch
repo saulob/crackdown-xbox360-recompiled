@@ -1,9 +1,20 @@
 diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
-index 8b862fc..ddae230 100644
+index bbb38a5..80922c6 100644
 --- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
 +++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
-@@ -376,6 +376,16 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(ppc_ptr_t<X_RTL_CRITICAL_SECT
-   return xeRtlInitializeCriticalSectionAndSpinCount(cs, cs.guest_address(), spin_count);
+@@ -15,6 +15,10 @@
+ #include <cstddef>
+ #include <string>
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#endif
++
+ #include <rex/chrono.h>
+ #include <rex/kernel/xboxkrnl.h>
+ #include <rex/logging/log_category.h>
+@@ -526,6 +530,16 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(GuestPtrT<X_RTL_CRITICAL_SECT
+   return status;
  }
  
 +constexpr int kCriticalSectionIdleSpins = 256;
@@ -16,18 +27,16 @@ index 8b862fc..ddae230 100644
 +#endif
 +}
 +
- void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
-   uint32_t cur_thread = XThread::GetCurrentThread()->guest_object();
-   uint32_t spin_count = cs->header.absolute * 256;
-@@ -397,6 +407,18 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
+   u32 cur_thread = KernelThread::GetCallingThread()->GetGuestObject();
+   u32 spin_count = cs->header.absolute * 256;
+@@ -558,6 +572,16 @@ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
      }
    }
  
-+  // Holds are short and a kernel wait costs far more than the hold, so poll briefly first. Only a free
-+  // lock without waiters reads -1, so this cannot take the lock from a thread that is already waiting.
++  // Brief pause-spin before entering kernel wait; only free locks without waiters read -1.
 +  for (int i = 0; i < kCriticalSectionIdleSpins; ++i) {
-+    if (*reinterpret_cast<volatile int32_t*>(&cs->lock_count) == -1 &&
-+        rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
++    if (cs->lock_count.Load(std::memory_order_relaxed) == -1 && TryAcquireLockCount(*cs)) {
 +      cs->owning_thread = cur_thread;
 +      cs->recursion_count = 1;
 +      return;
@@ -35,6 +44,6 @@ index 8b862fc..ddae230 100644
 +    SpinPause();
 +  }
 +
-   if (rex::thread::atomic_inc(&cs->lock_count) != 0) {
-     // Create a full waiter.
-     xeKeWaitForSingleObject(reinterpret_cast<void*>(cs.host_address()), 8, 0, 0, nullptr);
+   if (AddLockCount(*cs, 1) != 0) {
+     AcquireContended(cs);
+   }

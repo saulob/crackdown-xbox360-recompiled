@@ -24,6 +24,7 @@
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
 #include <rex/kernel/object/timer_object.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/runtime_settings.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_runtime.h>
@@ -31,6 +32,7 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include "setting_access.h"
+#include "title_runtime_support.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -209,7 +211,11 @@ int RunChild(bool runaway) {
   image.image_base = kCodeBase;
   image.image_size = 0x10000;
   image.func_mappings = kMappings;
-  auto runtime = std::make_unique<TitleRuntime>(image);
+  rex::kernel::RecompiledModule code("crackdown_test_code", image);
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  if (!runtime) {
+    return kSetupFailed;
+  }
   title.runtime = runtime.get();
   if (runaway && !runtime->GetRuntimeSettings().terminate_timeout_ms.Set(uint32_t(kRunawayTimeout.count()))) {
     return kSetupFailed;

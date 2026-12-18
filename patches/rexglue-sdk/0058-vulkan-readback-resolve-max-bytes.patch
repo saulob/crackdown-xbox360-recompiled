@@ -1,0 +1,41 @@
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 8ab22e2..448502b 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -4174,9 +4174,10 @@ bool VulkanCommandProcessor::IssueCopy() {
+ 
+   ReadbackResolveMode readback_mode =
+       GetReadbackResolveMode(GetVulkanSettings().readback_resolve.Get());
+-  // The memory of a resolve can't be read back by the CPU while its write is deferred.
+-  render_target_cache_->SetResolveWritebackDeferralAllowed(readback_mode ==
+-                                                           ReadbackResolveMode::kDisabled);
++  // The memory of a resolve can't be read back by the CPU while its write is deferred, so only
++  // resolves that are not read back (all of them when disabled, those above the size limit
++  // otherwise) may defer the write.
++  render_target_cache_->SetResolveReadbackSizeLimit(GetReadbackResolveSizeLimit(readback_mode));
+   if (readback_mode == ReadbackResolveMode::kDisabled) {
+     u32 written_address, written_length;
+     return render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
+@@ -4207,7 +4208,8 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+ 
+   ReadbackResolveMode readback_mode =
+       GetReadbackResolveMode(GetVulkanSettings().readback_resolve.Get());
+-  if (readback_mode == ReadbackResolveMode::kDisabled) {
++  if (readback_mode == ReadbackResolveMode::kDisabled ||
++      written_length > GetReadbackResolveSizeLimit(readback_mode)) {
+     return true;
+   }
+ 
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 7664763..881b189 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -1139,7 +1139,7 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
+       }
+       TextureCache::DeferredResolveTexture deferred_texture =
+           texture_copy_count == 1 &&
+-                  CanDeferResolveWriteback(texture_copy, texture_cache,
++                  CanDeferResolveWriteback(texture_copy, writes.extent_length, texture_cache,
+                                            texture_cache.GetResolveCopyTexture(0))
+               ? texture_cache.GetResolveCopyTexture(0)
+               : nullptr;

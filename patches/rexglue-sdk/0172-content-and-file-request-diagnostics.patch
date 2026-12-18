@@ -1,0 +1,149 @@
+Content, device and file requests are logged with their outcome.
+
+The save dialogs report an unreachable storage device, but the run that showed it logged no content operation, so the
+failing call could not be named. XamContentCreate logs each request and its outcome (mode, device id, content type, file
+name, disposition and result); XamContentClose, XamContentDelete and XamShowDeviceSelectorUI log their result. NtReadFile,
+NtReadFileScatter and NtWriteFile log a request that fails, with the path, offset, length, result and the synchronous,
+event and APC arguments. A failure repeats only once per request, status and path, tracked in a fixed bit table with a
+summary line at powers of two, so a streaming title cannot flood the log and a different failure always shows. A request that succeeds,
+including one the guest sees as pending, and a read that ends at the end of the file are routine and are not logged.
+Only names, ids and numbers are logged, never file contents. Diagnostics only: no result changes. Shared.
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index fda7b99..abee963 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -10,8 +10,10 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstddef>
+ #include <cstring>
++#include <functional>
+ #include <limits>
+ #include <optional>
+ #include <string>
+@@ -158,6 +160,31 @@ static bool QueueCompletionAPC(u32 apc_routine, u32 apc_context, u32 io_status_b
+   return true;
+ }
+ 
++static void LogFileRequest(const char* request, const Pinned<FileObject>& file, u32 file_handle,
++                           u32 event_handle, u32 apc_routine, u32 apc_context, u32 length,
++                           u64 offset, bool has_offset, X_STATUS result) {
++  if (!file || !IsErrorStatus(result) || result == X_STATUS_END_OF_FILE) {
++    return;
++  }
++  static rex::filesystem::RepeatedFailureFilter failures;
++  const std::string path = file->GetAbsolutePath();
++  const auto verdict = failures.Check(request, result, path);
++  if (verdict == rex::filesystem::RepeatedFailureFilter::Verdict::kSummary) {
++    REXKRNL_WARN("{} failed again for paths already reported; {} repeats not logged so far", request,
++                 failures.repeats());
++    return;
++  }
++  if (verdict == rex::filesystem::RepeatedFailureFilter::Verdict::kSkip) {
++    return;
++  }
++  REXKRNL_WARN(
++      "{} path='{}' handle={:#x} offset={} length={:#x} -> {:#x} (sync={}, unbuffered={}, "
++      "event={:#x}, apc={:#x}, apc_ctx={:#x})",
++      request, path, file_handle, has_offset ? static_cast<i64>(offset) : -1,
++      length, result, file->is_synchronous, file->is_unbuffered, event_handle, apc_routine,
++      apc_context);
++}
++
+ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
+                        GuestPtrT<X_OBJECT_ATTRIBUTES> object_attrs,
+                        GuestPtrT<X_IO_STATUS_BLOCK> io_status_block,
+@@ -365,6 +392,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
+         "{:#x} (apc_requested={}, apc_queued={})",
+         result, apc_requested, apc_queued);
+   }
++  LogFileRequest("NtReadFile", file, file_handle, event_handle,
++                 static_cast<u32>(apc_routine_ptr), apc_context.GetGuestAddress(), buffer_length,
++                 byte_offset, byte_offset_ptr != nullptr, result);
+   if (pending) {
+     return X_STATUS_PENDING;
+   }
+@@ -419,6 +449,10 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, MappedVoid apc_ro
+     ev->Set();
+   }
+ 
++  LogFileRequest("NtReadFileScatter", file, file_handle, event_handle,
++                 static_cast<u32>(apc_routine_ptr), apc_context.GetGuestAddress(), length,
++                 byte_offset_ptr ? static_cast<u64>(*byte_offset_ptr) : 0, byte_offset_ptr != nullptr,
++                 result);
+   if (pending) {
+     return X_STATUS_PENDING;
+   }
+@@ -475,6 +509,10 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, Mapped
+     ev->Set();
+   }
+ 
++  LogFileRequest("NtWriteFile", file, file_handle, event_handle, apc_routine,
++                 apc_context.GetGuestAddress(), buffer_length,
++                 byte_offset_ptr ? static_cast<u64>(*byte_offset_ptr) : 0, byte_offset_ptr != nullptr,
++                 result);
+   if (pending) {
+     return X_STATUS_PENDING;
+   }
+diff --git a/src/xam/xam_content.cpp b/src/xam/xam_content.cpp
+index aaa935f..b95a943 100644
+--- a/src/xam/xam_content.cpp
++++ b/src/xam/xam_content.cpp
+@@ -163,6 +163,10 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+   if (overlapped_ptr && disposition_ptr) {
+     *disposition_ptr = 0;
+   }
++  REXXAM_INFO("XamContentCreate request: root={} flags={:#x} device={:#x} type={:#x} name='{}' async={}",
++              root_name.GetValue(), flags, static_cast<u32>(content_data.device_id),
++              static_cast<u32>(content_data.content_type.Get()), content_data.GetFileName(),
++              overlapped_ptr ? 1 : 0);
+ 
+   auto run = [content_manager, xuid, root_name = root_name.GetValue(), flags, content_data,
+               disposition_ptr,
+@@ -254,6 +258,13 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+ 
+     extended_error = kernel::XHRESULTFromWin32(result);
+     length = static_cast<u32>(disposition);
++    const char* outcome = result == kernel::X_ERROR_SUCCESS ? "ok" : "FAILED";
++    REXXAM_INFO(
++        "XamContentCreate {}: root={} mode={} device={:#x} type={:#x} name='{}' xuid={:016X} "
++        "disposition={} result={:#x}",
++        outcome, root_name, flags & 0xF, static_cast<u32>(content_data.device_id),
++        static_cast<u32>(content_data.content_type.Get()), content_data.GetFileName(), xuid,
++        static_cast<u32>(disposition), static_cast<u32>(result));
+     return result;
+   };
+ 
+@@ -319,6 +330,8 @@ u32 XamContentFlush_entry([[maybe_unused]] MappedString root_name, MappedVoid ov
+ u32 XamContentClose_entry(MappedString root_name, MappedVoid overlapped_ptr) {
+   auto result =
+       kernel::ToXResult(CurrentXAM().GetContentManager().CloseContent(root_name.GetValue()));
++  REXXAM_INFO("XamContentClose: root={} result={:#x}", root_name.GetValue(),
++              static_cast<u32>(result));
+ 
+   if (overlapped_ptr) {
+     CurrentTitle().overlapped_dispatcher.Complete(overlapped_ptr.GetGuestAddress(),
+@@ -428,6 +441,8 @@ u32 XamContentDelete_entry([[maybe_unused]] u32 user_index, MappedVoid content_d
+ 
+   auto result =
+       kernel::ToXResult(CurrentXAM().GetContentManager().DeleteContent(xuid, content_data));
++  REXXAM_INFO("XamContentDelete: name='{}' type={:#x} result={:#x}", content_data.GetFileName(),
++              static_cast<u32>(content_data.content_type.Get()), static_cast<u32>(result));
+ 
+   if (overlapped_ptr) {
+     CurrentTitle().overlapped_dispatcher.Complete(overlapped_ptr.GetGuestAddress(),
+diff --git a/src/xam/xam_ui.cpp b/src/xam/xam_ui.cpp
+index 6c7e5e0..8f7ce76 100644
+--- a/src/xam/xam_ui.cpp
++++ b/src/xam/xam_ui.cpp
+@@ -356,6 +356,8 @@ u32 XamShowDeviceSelectorUI_entry(u32 user_index, u32 content_type, u32 content_
+       [device_id_ptr]() -> kernel::X_RESULT {
+         // 0x00000001 is DummyDeviceID::kHDD.
+         *device_id_ptr = 0x00000001;
++        REXXAM_INFO("XamShowDeviceSelectorUI: selected device {:#x}",
++                    static_cast<u32>(*device_id_ptr));
+         return kernel::X_ERROR_SUCCESS;
+       },
+       overlapped.GetGuestAddress());

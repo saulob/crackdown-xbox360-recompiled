@@ -1,9 +1,25 @@
-diff --git a/include/rex/system/xam/user_display_name.h b/include/rex/system/xam/user_display_name.h
+diff --git a/include/rex/kernel/kernel_settings.h b/include/rex/kernel/kernel_settings.h
+index 3b197e2..0ef4e33 100644
+--- a/include/rex/kernel/kernel_settings.h
++++ b/include/rex/kernel/kernel_settings.h
+@@ -27,6 +27,11 @@ class REX_KERNEL_API KernelSettings final : public SettingOwner {
+   REX_SETTING(u32, license_mask, 0, "Content license mask", kLockedInGame);
+   REX_SETTING(std::string, command_line, "", "Arguments the title sees after default.xex",
+               kLockedInGame);
++  REX_SETTING(std::string, local_player_1_name, "",
++              "Name shown for local user 1, empty for the profile name");
++  REX_SETTING(std::string, local_player_2_name, "", "Name shown for local user 2, empty for none");
++  REX_SETTING(std::string, local_player_3_name, "", "Name shown for local user 3, empty for none");
++  REX_SETTING(std::string, local_player_4_name, "", "Name shown for local user 4, empty for none");
+   REX_SETTING(std::string, debug_text_encoding, "utf8",
+               "Encoding of narrow debug text of the title", Allowed("utf8", "shift_jis"));
+ 
+diff --git a/include/rex/xam/user_display_name.h b/include/rex/xam/user_display_name.h
 new file mode 100644
-index 0000000..1111111
+index 0000000..2a96fe6
 --- /dev/null
-+++ b/include/rex/system/xam/user_display_name.h
-@@ -0,0 +1,127 @@
++++ b/include/rex/xam/user_display_name.h
+@@ -0,0 +1,123 @@
 +#pragma once
 +
 +#include <cstddef>
@@ -11,11 +27,9 @@ index 0000000..1111111
 +#include <string>
 +#include <string_view>
 +
-+namespace rex {
-+namespace system {
-+namespace xam {
++namespace rex::xam {
 +
-+// XamUserGetName, XamUserGetGamerTag and X_USER_SIGNIN_INFO hold 16 bytes including NUL.
++// XamUserGetName, XamUserGetGamerTag and X_USER_SIGNIN_INFO hold 16 bytes including the NUL.
 +inline constexpr size_t kUserNameBufferSize = 16;
 +inline constexpr size_t kUserDisplayNameMaxBytes = kUserNameBufferSize - 1;
 +inline constexpr uint32_t kLocalUserCount = 4;
@@ -128,150 +142,82 @@ index 0000000..1111111
 +  return true;
 +}
 +
-+}  // namespace xam
-+}  // namespace system
-+}  // namespace rex
-diff --git a/include/rex/system/xam/user_profile.h b/include/rex/system/xam/user_profile.h
-index 0000000..1111111 100644
---- a/include/rex/system/xam/user_profile.h
-+++ b/include/rex/system/xam/user_profile.h
-@@ -218,7 +218,9 @@ class UserProfile {
-   UserProfile();
++}  // namespace rex::xam
+diff --git a/include/rex/xam/user_profile.h b/include/rex/xam/user_profile.h
+index 5ce75bf..0a2404d 100644
+--- a/include/rex/xam/user_profile.h
++++ b/include/rex/xam/user_profile.h
+@@ -263,6 +263,15 @@ class UserProfile {
+   u64 GetXUID() const { return xuid_; }
  
-   uint64_t xuid() const { return xuid_; }
-   std::string name() const { return name_; }
-+  const std::string& profile_id() const { return name_; }
-+  bool display_name(uint32_t user_index, std::string* name) const;
-   uint32_t signin_state() const { return 1; }
-   uint32_t type() const { return 1 | 2; /* local | online profile? */ }
+   std::string GetName() const { return name_; }
++  const std::string& GetProfileID() const { return name_; }
++
++  /**
++   * Returns the name shown for a local user, from the kernel.local_player_N_name settings.
++   * User 0 falls back to the profile name, the other users have no name until one is set.
++   *
++   * @return false if the user has no name.
++   */
++  REX_XAM_API bool GetDisplayName(u32 user_index, std::string* name) const;
  
-diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
-index 0000000..1111111 100644
---- a/src/kernel/xam/xam_user.cpp
-+++ b/src/kernel/xam/xam_user.cpp
-@@ -22,6 +22,7 @@
- #include <rex/types.h>
- #include <rex/string.h>
- #include <rex/system/kernel_state.h>
-+#include <rex/system/xam/user_display_name.h>
- #include <rex/system/xam/user_profile.h>
- #include <rex/system/xenumerator.h>
- #include <rex/system/xio.h>
-@@ -99,7 +100,9 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
-   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-   info->xuid = user_profile->xuid();
-   info->signin_state = user_profile->signin_state();
--  rex::string::copy_truncating(info->name, user_profile->name(), rex::countof(info->name));
-+  std::string name;
-+  user_profile->display_name(user_index, &name);
-+  rex::string::copy_truncating(info->name, name, rex::countof(info->name));
-   return X_E_SUCCESS;
- }
- 
-@@ -108,13 +111,18 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
-     return X_E_INVALIDARG;
-   }
- 
--  if (user_index) {
-+  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-+  std::string user_name;
-+  if (!user_profile->display_name(user_index, &user_name)) {
-     return X_E_NO_SUCH_USER;
-   }
- 
--  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
--  const auto& user_name = user_profile->name();
--  rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
-+  const size_t capacity = std::min(buffer_len, uint32_t(kUserNameBufferSize));
-+  if (!capacity) {
-+    return X_E_SUCCESS;
-+  }
-+  user_name.resize(Utf8PrefixLength(user_name, capacity - 1));
-+  rex::string::copy_truncating(buffer, user_name, capacity);
-   return X_E_SUCCESS;
- }
- 
-@@ -123,16 +131,16 @@ u32 XamUserGetGamerTag_entry(u32 user_index, mapped_wstring buffer, u32 buffer_l
-     return X_E_INVALIDARG;
-   }
- 
--  if (user_index) {
--    return X_E_NO_SUCH_USER;
--  }
--
-   if (!buffer || buffer_len < 16) {
-     return X_E_INVALIDARG;
-   }
- 
-   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
--  auto user_name = rex::string::to_utf16(user_profile->name());
-+  std::string name;
-+  if (!user_profile->display_name(user_index, &name)) {
-+    return X_E_NO_SUCH_USER;
-+  }
-+  auto user_name = rex::string::to_utf16(name);
-   rex::string::copy_and_swap_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
-   return X_E_SUCCESS;
- }
-diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
-index 0000000..1111111 100644
---- a/src/system/xam/content_manager.cpp
-+++ b/src/system/xam/content_manager.cpp
-@@ -537,7 +537,7 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
+   /**
+    * @return Always 1.
+diff --git a/src/base/settings/aliases.cpp b/src/base/settings/aliases.cpp
+index c5a4373..9d02e80 100644
+--- a/src/base/settings/aliases.cpp
++++ b/src/base/settings/aliases.cpp
+@@ -84,6 +84,10 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
+     {"runtime.kernel.user_country", "kernel.user_country"},
+     {"runtime.kernel.license_mask", "kernel.license_mask"},
+     {"runtime.kernel.command_line", "kernel.command_line"},
++    {"local_player_1_name", "kernel.local_player_1_name"},
++    {"local_player_2_name", "kernel.local_player_2_name"},
++    {"local_player_3_name", "kernel.local_player_3_name"},
++    {"local_player_4_name", "kernel.local_player_4_name"},
+     {"filesystem.game_mount_flags", ""},
+     {"profiler", "perf.profiler"},
+     {"single_instance", "app.single_instance"},
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index 2577af3..b0bd525 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -548,7 +548,7 @@ Result<void> ContentManager::DeleteContent(u64 xuid, const kernel::XCONTENT_AGGR
  
  std::filesystem::path ContentManager::ResolveGameUserContentPath() {
-   auto title_id = fmt::format("{:08X}", kernel_state_->title_id());
--  auto user_name = rex::to_path(kernel_state_->user_profile()->name());
-+  auto user_name = rex::to_path(kernel_state_->user_profile()->profile_id());
+   auto title_id = std::format("{:08X}", this->GetTitleID());
+-  auto user_name = rex::string::to_path(user_profile_.GetName());
++  auto user_name = rex::string::to_path(user_profile_.GetProfileID());
  
-   // Per-game per-profile data location:
-   // content_root/title_id/profile/user_name
-diff --git a/src/system/xam/user_profile.cpp b/src/system/xam/user_profile.cpp
-index 0000000..1111111 100644
---- a/src/system/xam/user_profile.cpp
-+++ b/src/system/xam/user_profile.cpp
-@@ -13,18 +13,53 @@
+   return root_path_ / title_id / kGameUserContentDirName / user_name;
+ }
+diff --git a/src/xam/user_profile.cpp b/src/xam/user_profile.cpp
+index bb33b78..0e9192c 100644
+--- a/src/xam/user_profile.cpp
++++ b/src/xam/user_profile.cpp
+@@ -17,8 +17,11 @@
+ #include <rex/logging/log_category.h>
+ #include <rex/platform/file.h>
+ #include <rex/xam/content_manager.h>
++#include <rex/xam/user_display_name.h>
+ #include <rex/xam/user_profile.h>
  
- #include <fmt/format.h>
- 
-+#include <rex/cvar.h>
- #include <rex/logging.h>
- #include <rex/system/kernel_state.h>
-+#include <rex/system/xam/user_display_name.h>
- #include <rex/system/xam/user_profile.h>
- 
- #if defined(_WIN32)
- #include <windows.h>
- #endif
- 
-+REXCVAR_DEFINE_STRING(local_player_1_name, "", "Kernel", "Name shown for local user 1, empty for default");
-+REXCVAR_DEFINE_STRING(local_player_2_name, "", "Kernel", "Name shown for local user 2, empty for none");
-+REXCVAR_DEFINE_STRING(local_player_3_name, "", "Kernel", "Name shown for local user 3, empty for none");
-+REXCVAR_DEFINE_STRING(local_player_4_name, "", "Kernel", "Name shown for local user 4, empty for none");
++#include "xam/xam_module.h"
 +
- namespace rex {
- namespace system {
- namespace xam {
+ namespace rex::xam {
  
-+bool UserProfile::display_name(uint32_t user_index, std::string* name) const {
-+  std::string configured;
-+  switch (user_index) {
-+    case 0:
-+      configured = REXCVAR_GET(local_player_1_name);
-+      break;
-+    case 1:
-+      configured = REXCVAR_GET(local_player_2_name);
-+      break;
-+    case 2:
-+      configured = REXCVAR_GET(local_player_3_name);
-+      break;
-+    case 3:
-+      configured = REXCVAR_GET(local_player_4_name);
-+      break;
-+    default:
-+      return false;
+ UserProfile::UserProfile() {
+@@ -136,6 +139,22 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
+   }
+ }
+ 
++bool UserProfile::GetDisplayName(u32 user_index, std::string* name) const {
++  const XAMSettings& settings = GetXAMSettings();
++  if (user_index >= settings.local_player_names.size() || !name) {
++    return false;
 +  }
-+  if (NormalizeUserDisplayName(configured, name)) {
++  const rex::Setting<std::string>* configured = settings.local_player_names[user_index];
++  if (configured && NormalizeUserDisplayName(configured->Get(), name)) {
 +    return true;
 +  }
 +  if (user_index != 0) {
@@ -281,6 +227,107 @@ index 0000000..1111111 100644
 +  return true;
 +}
 +
- UserProfile::UserProfile() {
-   // 58410A1F checks the user XUID against a mask of 0x00C0000000000000 (3<<54),
-   // if non-zero, it prevents the user from playing the game.
+ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
+   if (setting->IsTitleSpecific()) {
+     auto serialized_setting = setting->Serialize();
+diff --git a/src/xam/xam_module.cpp b/src/xam/xam_module.cpp
+index b5db473..d00e38f 100644
+--- a/src/xam/xam_module.cpp
++++ b/src/xam/xam_module.cpp
+@@ -83,6 +83,14 @@ Result<void> XAMModule::Init() {
+     return Err(license_mask.error());
+   }
+   found.license_mask = *license_mask;
++  for (size_t i = 0; i < found.local_player_names.size(); ++i) {
++    auto name =
++        FindSetting<std::string>(*settings_, std::format("kernel.local_player_{}_name", i + 1));
++    if (!name) {
++      return Err(name.error());
++    }
++    found.local_player_names[i] = *name;
++  }
+   g_settings = found;
+   return {};
+ }
+diff --git a/src/xam/xam_module.h b/src/xam/xam_module.h
+index 0da2742..0db3a2d 100644
+--- a/src/xam/xam_module.h
++++ b/src/xam/xam_module.h
+@@ -34,6 +34,8 @@ struct XAMSettings {
+   Setting<bool>* headless = nullptr;    /**< System dialogs return immediately without showing. */
+   Setting<u32>* user_country = nullptr; /**< Console country code. */
+   Setting<u32>* license_mask = nullptr; /**< Content license mask. */
++  /** The names shown for the four local users. */
++  std::array<Setting<std::string>*, 4> local_player_names{};
+ };
+ 
+ /** Returns the settings the XAM exports read. */
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index fae0b79..5ac1e18 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -33,6 +33,7 @@
+ #include <rex/memory/mapped_ptr.h>
+ #include <rex/xam/achievement_manager.h>
+ #include <rex/xam/content_manager.h>
++#include <rex/xam/user_display_name.h>
+ #include <rex/xam/user_profile.h>
+ #include <rex/kernel/thread_registry.h>
+ #include <rex/types.h>
+@@ -114,7 +115,9 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, [[maybe_unused]] u32 flags,
+   auto& user_profile = CurrentXAM().GetUserProfile();
+   info->xuid = user_profile.GetXUID();
+   info->signin_state = user_profile.GetSigninState();
+-  rex::string::CopyTruncating(info->name, user_profile.GetName(), rex::CountOf(info->name));
++  std::string name;
++  user_profile.GetDisplayName(user_index, &name);
++  rex::string::CopyTruncating(info->name, name, rex::CountOf(info->name));
+   return kernel::X_E_SUCCESS;
+ }
+ 
+@@ -123,13 +126,19 @@ u32 XamUserGetName_entry(u32 user_index, MappedString buffer, u32 buffer_len) {
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
++  auto& user_profile = CurrentXAM().GetUserProfile();
++  std::string user_name;
++  if (!user_profile.GetDisplayName(user_index, &user_name)) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-  const auto& user_name = user_profile.GetName();
+-  rex::string::CopyTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
++  const size_t capacity = std::min(buffer_len, static_cast<u32>(kUserNameBufferSize));
++  if (!capacity) {
++    return kernel::X_E_SUCCESS;
++  }
++  // The name is cut on a character boundary so the title never sees half of a UTF-8 sequence.
++  user_name.resize(Utf8PrefixLength(user_name, capacity - 1));
++  rex::string::CopyTruncating(buffer, user_name, capacity);
+   return kernel::X_E_SUCCESS;
+ }
+ 
+@@ -138,16 +147,16 @@ u32 XamUserGetGamerTag_entry(u32 user_index, MappedWString buffer, u32 buffer_le
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
+-    return kernel::X_E_NO_SUCH_USER;
+-  }
+-
+   if (!buffer || buffer_len < 16) {
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+   auto& user_profile = CurrentXAM().GetUserProfile();
+-  auto user_name = rex::string::ToUTF16(user_profile.GetName());
++  std::string display_name;
++  if (!user_profile.GetDisplayName(user_index, &display_name)) {
++    return kernel::X_E_NO_SUCH_USER;
++  }
++  auto user_name = rex::string::ToUTF16(display_name);
+   rex::string::CopyAndSwapTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
+   return kernel::X_E_SUCCESS;
+ }

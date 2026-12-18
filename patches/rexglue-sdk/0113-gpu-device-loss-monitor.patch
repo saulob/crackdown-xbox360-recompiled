@@ -1,8 +1,23 @@
-diff --git a/include/rex/graphics/device_loss.h b/include/rex/graphics/device_loss.h
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 4f2273b..f85f0bc 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -189,7 +189,9 @@ bool CommandProcessor::Initialize() {
+ 
+ void CommandProcessor::Shutdown() {
+   worker_running_ = false;
+-  write_ptr_index_event_->Set();
++  if (write_ptr_index_event_) {
++    write_ptr_index_event_->Set();
++  }
+   worker_thread_ = ScopeGuard();
+ }
+ 
+diff --git a/src/gpu/xenos/device_loss.h b/src/gpu/xenos/device_loss.h
 new file mode 100644
-index 0000000..1111111
+index 0000000..32660b2
 --- /dev/null
-+++ b/include/rex/graphics/device_loss.h
++++ b/src/gpu/xenos/device_loss.h
 @@ -0,0 +1,367 @@
 +#pragma once
 +
@@ -18,7 +33,7 @@ index 0000000..1111111
 +#include <thread>
 +#include <vector>
 +
-+namespace rex::graphics {
++namespace rex::gpu {
 +
 +enum class GpuBackend : uint32_t {
 +  kUnknown = 0,
@@ -370,53 +385,30 @@ index 0000000..1111111
 +  return res;
 +}
 +
-+}  // namespace rex::graphics
-diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
-index b396b34..c4128a1 100644
---- a/src/graphics/command_processor.cpp
-+++ b/src/graphics/command_processor.cpp
-@@ -201,10 +201,15 @@ bool CommandProcessor::Initialize() {
- }
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index a6ed6be..147e8c1 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -23,6 +23,7 @@
  
- void CommandProcessor::Shutdown() {
-+  // Idempotent: safe on repeated shutdown or after partial Initialize() failure.
-   worker_running_ = false;
--  write_ptr_index_event_->Set();
--  worker_thread_->Wait(0, 0, 0, nullptr);
--  worker_thread_.reset();
-+  if (write_ptr_index_event_) {
-+    write_ptr_index_event_->Set();
-+  }
-+  if (worker_thread_) {
-+    worker_thread_->Wait(0, 0, 0, nullptr);
-+    worker_thread_.reset();
-+  }
- }
- 
- void CommandProcessor::InitializeShaderStorage(const std::filesystem::path& cache_root,
-diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
-index 4a12301..5b8921c 100644
---- a/src/graphics/graphics_system.cpp
-+++ b/src/graphics/graphics_system.cpp
-@@ -21,6 +21,7 @@
- #include <utility>
- 
- #include <rex/cvar.h>
-+#include <rex/graphics/device_loss.h>
- #include <rex/graphics/command_processor.h>
- #include <rex/graphics/flags.h>
- #include <rex/kernel/xboxkrnl/video.h>
-@@ -233,7 +234,12 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread([[maybe_unused]] bool is_respons
+ #include <rex/string/text.h>
+ #include "gpu/xenos/command_processor.h"
++#include "gpu/xenos/device_loss.h"
+ #include "gpu/xenos/vblank_pacing.h"
+ #include <rex/assert.h>
+ #include <rex/chrono.h>
+@@ -235,7 +236,12 @@ void XenosGraphicsDriverBase::OnHostGPULossFromAnyThread([[maybe_unused]] bool i
    if (host_gpu_loss_reported_.test_and_set(std::memory_order_relaxed)) {
      return;
    }
--  rex::FatalError("Graphics device lost (probably due to an internal error)");
+-  REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
 +  const auto& monitor = GpuDeviceLossMonitor::Global();
 +  if (monitor.HasRecord() && monitor.record().summary[0] != '\0') {
-+    rex::FatalError(monitor.record().summary);
++    REXGPU_FATAL("{}", monitor.record().summary);
 +  } else {
-+    rex::FatalError("Graphics device lost (probably due to an internal error)");
++    REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
 +  }
  }
  
- uint32_t GraphicsSystem::ReadRegisterThunk(void* ppc_context, GraphicsSystem* gs, uint32_t addr) {
+ u32 XenosGraphicsDriverBase::ReadRegister(u32 r) {

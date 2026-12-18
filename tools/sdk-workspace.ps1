@@ -2,7 +2,6 @@
 # Dot-sourced by build-common.ps1. Resolution never modifies, moves or deletes a folder.
 
 $SdkWorkspaceOverrideVariables = @('CRACKDOWN_SDK_SOURCE')
-$LegacySdkWorkspaceFolder = 'out\rexglue-sdk-src'
 
 function Get-SdkWorkspaceFolderName($Baseline) {
     $commit = [string]$Baseline['SDK_COMMIT']
@@ -68,7 +67,6 @@ function Get-UsableDefaultSdkWorkspace([string]$Path, $Baseline) {
 }
 
 # Normal builds use out\rexglue-sdk-<version>-<commit>; -WorkDir and CRACKDOWN_SDK_SOURCE are optional overrides.
-# A source of the legacy single folder out\rexglue-sdk-src is reused only when it is already at the pinned commit.
 function Resolve-SdkWorkspace([string]$Root, $Baseline, [string]$WorkDir = '') {
     $origin = ''
     $path = ''
@@ -83,14 +81,7 @@ function Resolve-SdkWorkspace([string]$Root, $Baseline, [string]$WorkDir = '') {
     }
     if (-not $path) {
         $origin = 'default'
-        $path = Join-Path $Root (Join-Path 'out' (Get-SdkWorkspaceFolderName $Baseline))
-        $legacy = Join-Path $Root $LegacySdkWorkspaceFolder
-        if (-not (Test-Path -LiteralPath $path) -and (Get-SdkWorkspaceState $legacy $Baseline).State -eq 'ready') {
-            $origin = 'legacy'
-            $path = $legacy
-        } else {
-            $path = Get-UsableDefaultSdkWorkspace $path $Baseline
-        }
+        $path = Get-UsableDefaultSdkWorkspace (Join-Path $Root (Join-Path 'out' (Get-SdkWorkspaceFolderName $Baseline))) $Baseline
     }
     Assert-SdkWorkspaceSafe $Root $path
     $state = Get-SdkWorkspaceState $path $Baseline

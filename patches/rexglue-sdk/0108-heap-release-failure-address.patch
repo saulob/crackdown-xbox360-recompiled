@@ -1,21 +1,23 @@
-diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
-index 0745bed..c4d19f2 100644
---- a/src/system/xmemory.cpp
-+++ b/src/system/xmemory.cpp
-@@ -1738,9 +1738,15 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index bf35f37..bb2afb2 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -1648,10 +1648,17 @@ bool BaseHeap::ReleaseLocked(u32 base_address, u32* out_region_size) {
+   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
  
-   // Given address must be a region base address.
-   uint32_t base_page_number = (base_address - heap_base_) >> page_size_shift_;
+   u32 base_page_number = (base_address - heap_base_) >> page_size_shift_;
 +  if (base_address < heap_base_ || base_page_number >= page_table_.size()) {
-+    REXSYS_ERROR("BaseHeap::Release failed because {:08X} is out of bounds (heap {:08X})",
-+                 base_address, heap_base_);
++    DeferLog(rex::log::Level::kError,
++             "BaseHeap::Release failed because {:08X} is out of bounds (heap {:08X})", base_address,
++             heap_base_);
 +    return false;
 +  }
    auto base_page_entry = page_table_[base_page_number];
-   if (base_page_entry.base_address != base_page_number) {
--    REXSYS_ERROR("BaseHeap::Release failed because address is not a region start");
-+    REXSYS_ERROR("BaseHeap::Release failed because {:08X} is not a region start (heap {:08X})",
-+                 base_address, heap_base_);
+   if (!base_page_entry.state || base_page_entry.base_address != base_page_number) {
+     DeferLog(rex::log::Level::kError,
+-             "BaseHeap::Release failed because address is not a region start");
++             "BaseHeap::Release failed because {:08X} is not a region start (heap {:08X})",
++             base_address, heap_base_);
      return false;
    }
  

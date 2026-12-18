@@ -1,112 +1,95 @@
-diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
-index e36d946..1c16164 100644
---- a/include/rex/graphics/command_processor.h
-+++ b/include/rex/graphics/command_processor.h
-@@ -232,6 +232,8 @@ class CommandProcessor {
- 
-   // Shared readback resolve mode with backend legacy-flag alias support.
-   ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
-+  // Resolves above the limit are not copied back to guest memory and may defer their writes.
-+  uint32_t GetReadbackResolveSizeLimit(ReadbackResolveMode mode) const;
-   // Shared memexport readback enable state with backend legacy-flag override support.
-   bool IsReadbackMemexportEnabled(bool legacy_backend_flag) const;
- 
-diff --git a/include/rex/graphics/flags.h b/include/rex/graphics/flags.h
-index bbf0295..82840da 100644
---- a/include/rex/graphics/flags.h
-+++ b/include/rex/graphics/flags.h
-@@ -27,6 +27,7 @@ REXCVAR_DECLARE(int32_t, internal_render_scale);
- REXCVAR_DECLARE(bool, resolve_resolution_scale_fill_half_pixel_offset);
- REXCVAR_DECLARE(bool, draw_resolution_scaled_texture_offsets);
- REXCVAR_DECLARE(std::string, readback_resolve);
-+REXCVAR_DECLARE(int32_t, readback_resolve_max_bytes);
- REXCVAR_DECLARE(bool, readback_resolve_half_pixel_offset);
- REXCVAR_DECLARE(bool, readback_memexport);
- REXCVAR_DECLARE(bool, readback_memexport_fast);
-diff --git a/include/rex/graphics/pipeline/render_target/cache.h b/include/rex/graphics/pipeline/render_target/cache.h
-index 3a3b187..9f9e015 100644
---- a/include/rex/graphics/pipeline/render_target/cache.h
-+++ b/include/rex/graphics/pipeline/render_target/cache.h
-@@ -189,11 +189,9 @@ class RenderTargetCache {
- 
-   virtual void BeginFrame();
- 
--  // Resolves with deferred memory writes (resolve_defer_writeback, see DeferredResolve). Readback
--  // needs the resolved memory right away.
--  void SetResolveWritebackDeferralAllowed(bool allowed) {
--    resolve_writeback_deferral_allowed_ = allowed;
--  }
-+  // Resolves larger than the limit may defer their memory writes (resolve_defer_writeback, see
-+  // DeferredResolve). The others are read back and need their memory right away.
-+  void SetResolveReadbackSizeLimit(uint32_t limit) { resolve_readback_size_limit_ = limit; }
-   // Writes the memory of the deferred resolves overlapping the guest range.
-   void MaterializeDeferredResolves(uint32_t start, uint32_t length);
-   // At the beginning of a frame: writes the memory of those not repeated in the previous frame.
-@@ -626,7 +624,7 @@ class RenderTargetCache {
-                                           draw_util::ResolveCopyShaderIndex copy_shader,
-                                           const draw_util::ResolveCopyShaderConstants& constants,
-                                           uint32_t group_count_x, uint32_t group_count_y);
--  bool CanDeferResolveWriteback(const draw_util::ResolveTextureCopy& copy,
-+  bool CanDeferResolveWriteback(const draw_util::ResolveTextureCopy& copy, uint32_t extent_length,
-                                 const TextureCache& texture_cache,
-                                 TextureCache::DeferredResolveTexture texture) const;
-   // Before a resolve writes its range: deferred resolves writing the same bytes are dropped, others
-@@ -681,7 +679,7 @@ class RenderTargetCache {
-   std::vector<DeferredResolve> deferred_resolves_;
-   TextureCache* deferred_resolve_texture_cache_ = nullptr;
-   uint64_t deferred_resolve_frame_ = 0;
--  bool resolve_writeback_deferral_allowed_ = false;
-+  uint32_t resolve_readback_size_limit_ = UINT32_MAX;
- 
-   DrawExtentEstimator draw_extent_estimator_;
- 
-diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
-index 664763c..708cf23 100644
---- a/src/graphics/command_processor.cpp
-+++ b/src/graphics/command_processor.cpp
-@@ -58,6 +58,11 @@ REXCVAR_DEFINE_STRING(readback_resolve, "none", "GPU",
-     .allowed({"none", "fast", "some", "full"})
-     .lifecycle(rex::cvar::Lifecycle::kHotReload);
- 
-+REXCVAR_DEFINE_INT32(readback_resolve_max_bytes, 0, "GPU",
-+                     "With readback_resolve on: copy back only resolves of at most this many bytes "
-+                     "(0 = all). Larger resolves stay GPU-only.")
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+
- REXCVAR_DEFINE_BOOL(readback_resolve_half_pixel_offset, false, "GPU",
-                     "When draw resolution scaling is active, sample from the center of each "
-                     "scaled block during resolve readback downscale")
-@@ -221,6 +226,14 @@ ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 474ad01..9e6da69 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -305,6 +305,14 @@ ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
                                           : ReadbackResolveMode::kDisabled;
  }
  
-+uint32_t CommandProcessor::GetReadbackResolveSizeLimit(ReadbackResolveMode mode) const {
++u32 CommandProcessor::GetReadbackResolveSizeLimit(ReadbackResolveMode mode) const {
 +  if (mode == ReadbackResolveMode::kDisabled) {
 +    return 0;
 +  }
-+  int32_t max_bytes = REXCVAR_GET(readback_resolve_max_bytes);
-+  return max_bytes > 0 ? uint32_t(max_bytes) : UINT32_MAX;
++  i32 max_bytes = GetXenosSettings().readback_resolve_max_bytes.Get();
++  return max_bytes > 0 ? static_cast<u32>(max_bytes) : UINT32_MAX;
 +}
 +
- bool CommandProcessor::IsReadbackMemexportEnabled(bool legacy_backend_flag) const {
-   if (legacy_readback_memexport_cvar_name_ &&
-       rex::cvar::HasNonDefaultValue(legacy_readback_memexport_cvar_name_)) {
-diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
-index 5f926d7..5c9bc33 100644
---- a/src/graphics/pipeline/render_target/cache.cpp
-+++ b/src/graphics/pipeline/render_target/cache.cpp
-@@ -458,11 +458,11 @@ RenderTargetCache::DeferredResolve RenderTargetCache::GetResolveWrites(
+ bool CommandProcessor::IsReadbackMemexportEnabled() const {
+   if (driver_readback_memexport_ != nullptr &&
+       driver_readback_memexport_->GetLayer() != SettingLayer::kDefault) {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 8e59e2f..0bef4f7 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -397,6 +397,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   SwapPostEffect GetActualSwapPostEffect() const { return swap_post_effect_actual_; }
+ 
+   ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
++  u32 GetReadbackResolveSizeLimit(ReadbackResolveMode mode) const;
+   bool IsReadbackMemexportEnabled() const;
+ 
+   TitleInfo title_info_;
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 5352c22..fdaba8c 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -384,9 +384,9 @@ RenderTargetCache::DeferredResolve RenderTargetCache::GetResolveWrites(
  }
  
  bool RenderTargetCache::CanDeferResolveWriteback(
--    const draw_util::ResolveTextureCopy& copy, const TextureCache& texture_cache,
+-    const draw_state::ResolveTextureCopy& copy, const TextureCache& texture_cache,
 -    TextureCache::DeferredResolveTexture texture) const {
-+    const draw_util::ResolveTextureCopy& copy, uint32_t extent_length,
+-  return settings_.resolve_defer_writeback.Get() && resolve_writeback_deferral_allowed_ &&
++    const draw_state::ResolveTextureCopy& copy, u32 extent_length,
 +    const TextureCache& texture_cache, TextureCache::DeferredResolveTexture texture) const {
-   // Rewriting the memory from the texture reproduces only what the texture covers. Without
-   // resolution scaling, other GPU work reads the resolved memory directly.
--  return REXCVAR_GET(resolve_defer_writeback) && resolve_writeback_deferral_allowed_ &&
-+  return REXCVAR_GET(resolve_defer_writeback) && extent_length > resolve_readback_size_limit_ &&
++  return settings_.resolve_defer_writeback.Get() && extent_length > resolve_readback_size_limit_ &&
           IsDrawResolutionScaled() && !AreHostRenderTargetsReduced() &&
           texture_cache.TextureCoversResolve(texture, copy.width, copy.height);
  }
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 83eb9dc..70640ef 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -136,9 +136,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   virtual void BeginFrame();
+ 
+-  void SetResolveWritebackDeferralAllowed(bool allowed) {
+-    resolve_writeback_deferral_allowed_ = allowed;
+-  }
++  void SetResolveReadbackSizeLimit(u32 limit) { resolve_readback_size_limit_ = limit; }
+   void MaterializeDeferredResolves(u32 start, u32 length);
+   void MaterializeStaleDeferredResolves();
+ 
+@@ -567,7 +565,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+                                           draw_state::ResolveCopyShaderIndex copy_shader,
+                                           const draw_state::ResolveCopyShaderConstants& constants,
+                                           u32 group_count_x, u32 group_count_y);
+-  bool CanDeferResolveWriteback(const draw_state::ResolveTextureCopy& copy,
++  bool CanDeferResolveWriteback(const draw_state::ResolveTextureCopy& copy, u32 extent_length,
+                                 const TextureCache& texture_cache,
+                                 TextureCache::DeferredResolveTexture texture) const;
+   void PrepareResolveDestination(const DeferredResolve& writes);
+@@ -617,7 +615,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   std::vector<DeferredResolve> deferred_resolves_;
+   TextureCache* deferred_resolve_texture_cache_ = nullptr;
+   u64 deferred_resolve_frame_ = 0;
+-  bool resolve_writeback_deferral_allowed_ = false;
++  u32 resolve_readback_size_limit_ = UINT32_MAX;
+ 
+   DrawExtentEstimator draw_extent_estimator_;
+ 
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 616ebde..cb58fc8 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -33,6 +33,9 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(std::string, readback_resolve, "none",
+               "Controls CPU readback of render to texture resolve results",
+               Allowed("none", "fast", "some", "full"));
++  REX_SETTING(i32, readback_resolve_max_bytes, 0,
++              "With readback_resolve on: copy back only resolves of at most this many bytes "
++              "(0 = all). Larger resolves stay GPU-only.");
+   REX_SETTING(bool, readback_memexport, true,
+               "Enable CPU readback of shader memexport writes. Keeps guest memory coherent and "
+               "adds GPU and CPU sync cost");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The normal Linux build. Makes sure tools/rexglue/linux-amd64 holds the ReXGlue runtime built from this
-# branch's patches (the active stack, patches/rexglue-sdk-stack.env), building them with tools/build-patched-rexruntime.sh when it does not (git and network access the
+# branch's patches (patches/rexglue-sdk), building them with tools/build-patched-rexruntime.sh when it does not (git and network access the
 # first time), then configures and builds the matching preset into out/build/<preset>. The Debug libraries stay stock.
 #
 #   tools/build.sh                  linux-amd64-release
@@ -9,6 +9,7 @@
 # Needs the extracted linux-amd64 SDK in tools/rexglue and generated/default (tools/codegen.ps1 on Windows). See
 # docs/linux.md.
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project crackdown --config "${1:-release}" -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="$ROOT/tools/rexglue/linux-amd64"

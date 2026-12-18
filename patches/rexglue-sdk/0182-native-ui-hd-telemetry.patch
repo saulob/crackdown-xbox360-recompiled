@@ -1,0 +1,124 @@
+Logs the production GPU operations that decide native UI sharpness, once per distinct shape and at most 48 resolves and
+96 textures per session, with the prefix NATIVE_UI_HD.
+
+A resolve line gives the guest region, the surface pitch, the sample count, the draw resolution scale and the host copy
+size, and the destination pitch, height and format. A texture line gives the size, format, filters and tiling of every
+distinct 2D texture the draws bind. Both sit in code shared by the D3D12 and Vulkan backends.
+
+diff --git a/src/gpu/xenos/draw_state.cpp b/src/gpu/xenos/draw_state.cpp
+index 6f45119..bc7ef70 100644
+--- a/src/gpu/xenos/draw_state.cpp
++++ b/src/gpu/xenos/draw_state.cpp
+@@ -13,6 +13,8 @@
+ #include <atomic>
+ #include <cmath>
+ #include <cstring>
++#include <mutex>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include "gpu/xenos/pipeline/texture/cache.h"
+@@ -704,6 +706,21 @@ const ResolveCopyShaderTraits
+         {"Resolve Copy Full 128bpp", true, 2, 4, 4, 3},
+ };
+ 
++namespace {
++
++bool FirstNativeUiHdResolve(u64 key) {
++  static std::mutex mutex;
++  static std::vector<u64> seen;
++  std::lock_guard<std::mutex> lock(mutex);
++  if (seen.size() >= 48 || std::find(seen.begin(), seen.end(), key) != seen.end()) {
++    return false;
++  }
++  seen.push_back(key);
++  return true;
++}
++
++}  // namespace
++
+ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                     IPhysicalMemory& memory, u32 draw_resolution_scale_x,
+                     u32 draw_resolution_scale_y, bool fixed_rg16_truncated_to_minus_1_to_1,
+@@ -879,6 +896,25 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
+       (rb_copy_dest_pitch.copy_dest_height + (xenos::kTextureTileWidthHeight - 1)) >>
+       xenos::kTextureTileWidthHeightLog2;
+   const xenos::FormatInfo& dest_format_info = *xenos::FormatInfo::Get(dest_format);
++  {
++    const u32 region_width = static_cast<u32>(x1 - x0);
++    const u32 region_height = static_cast<u32>(y1 - y0);
++    const u64 key = (u64(region_width) << 48) ^ (u64(region_height) << 32) ^
++                    (u64(static_cast<u32>(rb_surface_info.surface_pitch)) << 16) ^ (u64(rb_surface_info.msaa_samples) << 10) ^
++                    (u64(static_cast<u32>(rb_copy_dest_pitch.copy_dest_pitch)) << 4) ^ u64(dest_format) ^
++                    (u64(static_cast<u32>(rb_copy_dest_pitch.copy_dest_height)) << 24) ^ (u64(is_depth) << 63);
++    if (FirstNativeUiHdResolve(key)) {
++      REXGPU_INFO(
++          "NATIVE_UI_HD resolve: region {}x{} guest px at ({}, {}), surface pitch {}, {}x msaa, draw "
++          "scale {}x{} so the host copies {}x{}, destination pitch {} height {}, {}{}",
++          region_width, region_height, x0, y0, static_cast<u32>(rb_surface_info.surface_pitch),
++          1 << static_cast<u32>(rb_surface_info.msaa_samples), draw_resolution_scale_x,
++          draw_resolution_scale_y, region_width * draw_resolution_scale_x,
++          region_height * draw_resolution_scale_y, static_cast<u32>(rb_copy_dest_pitch.copy_dest_pitch),
++          static_cast<u32>(rb_copy_dest_pitch.copy_dest_height), xenos::FormatInfo::Get(dest_format)->name,
++          is_depth ? " (depth)" : "");
++    }
++  }
+   if (is_depth || dest_format_info.type == xenos::FormatType::kResolvable) {
+     u32 bpp_log2 = rex::log2_floor(dest_format_info.bits_per_pixel >> 3);
+     u32 dest_base_relative_x_mask =
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 79dc993..48832a3 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -12,7 +12,9 @@
+ #include <algorithm>
+ #include <cstdint>
+ #include <iterator>
++#include <mutex>
+ #include <utility>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/chrono.h>
+@@ -28,6 +30,21 @@
+ 
+ namespace rex::gpu {
+ 
++namespace {
++
++bool FirstNativeUiHdTexture(u64 key) {
++  static std::mutex mutex;
++  static std::vector<u64> seen;
++  std::lock_guard<std::mutex> lock(mutex);
++  if (seen.size() >= 96 || std::find(seen.begin(), seen.end(), key) != seen.end()) {
++    return false;
++  }
++  seen.push_back(key);
++  return true;
++}
++
++}  // namespace
++
+ // Order matches LoadShaderIndex.
+ const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCount] = {
+     {3, 4, 1, 4}, {4, 4, 2, 4}, {4, 4, 4, 3}, {4, 4, 8, 2}, {4, 4, 16, 1}, {4, 4, 2, 4},
+@@ -380,6 +397,19 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+         binding.Reset();
+         continue;
+       }
++      if (fetch.dimension == xenos::DataDimension::k2DOrStacked) {
++        const u32 width = fetch.size_2d.width + 1;
++        const u32 height = fetch.size_2d.height + 1;
++        const u64 key = (u64(width) << 48) ^ (u64(height) << 32) ^ (u64(fetch.format) << 16) ^
++                        (u64(fetch.mag_filter) << 12) ^ (u64(fetch.min_filter) << 10) ^
++                        (u64(fetch.mip_filter) << 8) ^ (u64(static_cast<bool>(fetch.tiled)) << 4);
++        if (FirstNativeUiHdTexture(key)) {
++          REXGPU_INFO("NATIVE_UI_HD texture: {}x{} {}, filters mag {} min {} mip {} (0 point, 1 linear, 2 base map, 3 fetch constant), {}",
++                      width, height, xenos::FormatInfo::Get(fetch.format)->name,
++                      static_cast<u32>(fetch.mag_filter), static_cast<u32>(fetch.min_filter),
++                      static_cast<u32>(fetch.mip_filter), static_cast<bool>(fetch.tiled) ? "tiled" : "linear");
++        }
++      }
+       old_host_swizzles[index] = binding.host_swizzle;
+       binding.host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));
+       binding.integer_scale_bits = GetIntegerScaleBits(

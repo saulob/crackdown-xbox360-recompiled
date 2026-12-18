@@ -1,0 +1,271 @@
+d3d12: the bounded pipeline wait, the stored pipeline loader's thread count, and the performance summary's waits and
+video memory.
+
+IssueDraw waits through PipelineWaitBudget (0187) for a pipeline still being created. Pipeline::creation_done is set
+wherever the final state is stored, the creation threads notify creation_done_cond_, and BeginSubmission starts each
+frame's budget.
+
+The loader of stored pipelines started up to one creation thread and one shader translation thread per logical
+processor less one (31 each on a 32-thread host), ignoring pipeline_creation_threads, which the title sets from the
+host's memory and which the Vulkan loader already follows. Both counts now stay within StorageLoaderThreads (0187).
+
+The summary counts submissions and the time CheckSubmissionFence blocks on the fence and AwaitAsyncSubmissions on the
+submission thread, and reads the local segment's usage and budget with IDXGIAdapter3::QueryVideoMemoryInfo (the
+adapter found by the device's LUID, then kept). Windows only.
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 8675801..b11d847 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -2390,7 +2390,10 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+           bound_depth_and_color_render_target_formats, &pipeline_handle, &root_signature)) {
+     return false;
+   }
+-  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
++  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr &&
++      !pipeline_wait_.Wait([this, pipeline_handle](PipelineWaitBudget::Clock::time_point deadline) {
++        return pipeline_cache_->WaitForPipeline(pipeline_handle, deadline);
++      })) {
+     return true;
+   }
+ 
+@@ -3071,6 +3074,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     const u64 wait_start = rex::Clock::GetHostTickCount();
+ #endif
++    const auto summary_wait_start = PerformanceSummary::Clock::now();
+     bool completed = true;
+     while (WaitForSingleObject(fence_completion_event_, 100) == WAIT_TIMEOUT) {
+       ID3D12Device* dev = GetD3D12Provider().GetDevice();
+@@ -3082,6 +3086,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+         break;
+       }
+     }
++    performance_backend_.gpu_wait += PerformanceSummary::Clock::now() - summary_wait_start;
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     REX_PERF_ADD("gpu_wait_us", HostMicrosecondsSince(wait_start));
+ #endif
+@@ -3399,6 +3404,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+ 
+   if (is_opening_frame) {
+     frame_open_ = true;
++    pipeline_wait_.BeginFrame(GetXenosSettings().async_shader_wait_ms.Get());
+ 
+     std::memset(current_float_constant_map_vertex_, 0, sizeof(current_float_constant_map_vertex_));
+     std::memset(current_float_constant_map_pixel_, 0, sizeof(current_float_constant_map_pixel_));
+@@ -3557,6 +3563,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+     }
+ 
+     ++submission_current_;
++    ++performance_backend_.submissions;
+     draws_since_submission_ = 0;
+ 
+     submission_open_ = false;
+@@ -3666,10 +3673,32 @@ void D3D12CommandProcessor::AwaitAsyncSubmissions() {
+   if (!async_submission_enabled_) {
+     return;
+   }
+-  std::unique_lock<std::mutex> lock(async_submission_mutex_);
+-  async_submission_idle_cv_.wait(lock, [this]() {
+-    return IsDeviceLost() || (async_submission_queue_.empty() && !async_submission_busy_);
+-  });
++  const auto wait_start = PerformanceSummary::Clock::now();
++  {
++    std::unique_lock<std::mutex> lock(async_submission_mutex_);
++    async_submission_idle_cv_.wait(lock, [this]() {
++      return IsDeviceLost() || (async_submission_queue_.empty() && !async_submission_busy_);
++    });
++  }
++  performance_backend_.submission_wait += PerformanceSummary::Clock::now() - wait_start;
++}
++
++void D3D12CommandProcessor::QueryVideoMemory(u64& used_mib, u64& budget_mib) {
++  used_mib = 0;
++  budget_mib = 0;
++  ID3D12Device* device = GetD3D12Provider().GetDevice();
++  if (!video_memory_adapter_ && device) {
++    Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
++    if (SUCCEEDED(GetD3D12Provider().GetDXGIFactory()->QueryInterface(IID_PPV_ARGS(&factory)))) {
++      factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&video_memory_adapter_));
++    }
++  }
++  DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
++  if (video_memory_adapter_ && SUCCEEDED(video_memory_adapter_->QueryVideoMemoryInfo(
++                                   0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
++    used_mib = info.CurrentUsage >> 20;
++    budget_mib = info.Budget >> 20;
++  }
+ }
+ 
+ void D3D12CommandProcessor::AsyncSubmissionThread() {
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index 1b23d75..9fa0f09 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -237,6 +237,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+ 
+   void OnPrimaryBufferEnd() override;
+   bool PollBackgroundWork() override;
++  void QueryVideoMemory(u64& used_mib, u64& budget_mib) override;
+ 
+   Shader* LoadShader(xenos::ShaderType shader_type, u32 guest_address, const u32* host_address,
+                      u32 dword_count) override;
+@@ -449,6 +450,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+   ID3D12Fence* queue_operations_since_submission_fence_ = nullptr;
+   u64 queue_operations_since_submission_fence_last_ = 0;
+   bool queue_operations_done_since_submission_signal_ = false;
++  Microsoft::WRL::ComPtr<IDXGIAdapter3> video_memory_adapter_;
+ 
+   bool frame_open_ = false;
+   /** Title frame index, updated at the start of a frame. */
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+index bb578a6..045b567 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
++++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+@@ -37,6 +37,7 @@
+ #include "gpu/xenos/d3d12/pipeline_cache.h"
+ #include "gpu/xenos/d3d12/render_target_cache.h"
+ #include "gpu/xenos/format/dxbc.h"
++#include "gpu/xenos/pipeline_creation.h"
+ #include "gpu/xenos/pipeline_priority.h"
+ #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+ #include <rex/xenos/register.h>
+@@ -315,6 +316,9 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
+   if (!logical_processor_count) {
+     logical_processor_count = 6;
+   }
++  const size_t storage_loader_threads =
++      StorageLoaderThreads(logical_processor_count,
++                           command_processor_.GetD3D12Settings().pipeline_creation_threads.Get());
+ 
+   u64 shader_storage_initialization_start = rex::Clock::GetHostTickCount();
+   auto shader_storage_file_path =
+@@ -455,7 +459,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
+         std::lock_guard<std::mutex> lock(shaders_translation_thread_mutex);
+         shader_translation_threads_needed = std::min(
+             shader_translation_threads_busy + shaders_to_translate.size() + static_cast<size_t>(1),
+-            logical_processor_count - static_cast<size_t>(1));
++            storage_loader_threads);
+       }
+       while (shader_translation_threads.size() < shader_translation_threads_needed) {
+         auto thread = rex::platform::Thread::Create({}, shader_translation_thread_function);
+@@ -506,8 +510,8 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
+ 
+     size_t creation_thread_original_count = creation_threads_.size();
+     size_t creation_thread_needed_count =
+-        std::max(std::min(pipeline_stored_descriptions.size(), logical_processor_count) -
+-                     static_cast<size_t>(1),
++        std::max(std::min(pipeline_stored_descriptions.size() - static_cast<size_t>(1),
++                          storage_loader_threads),
+                  creation_thread_original_count);
+     while (creation_threads_.size() < creation_thread_needed_count) {
+       size_t creation_thread_index = creation_threads_.size();
+@@ -633,6 +637,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
+       } else {
+         new_pipeline->state.store(CreateD3D12Pipeline(pipeline_runtime_description),
+                                   std::memory_order_release);
++        new_pipeline->creation_done.store(true, std::memory_order_release);
+       }
+       ++pipelines_created;
+     }
+@@ -1006,6 +1011,7 @@ bool PipelineCache::ConfigurePipeline(
+       REX_PERF_INC("pipelines_created_on_gpu_thread");
+     }
+     new_pipeline->state.store(state, std::memory_order_release);
++    new_pipeline->creation_done.store(true, std::memory_order_release);
+   }
+ 
+   if (storage_.pipeline_file.is_open()) {
+@@ -2952,11 +2958,13 @@ void PipelineCache::CreationThread(size_t thread_index) {
+       pipeline_to_create->state.store(CreateD3D12Pipeline(runtime_description),
+                                       std::memory_order_release);
+     }
++    pipeline_to_create->creation_done.store(true, std::memory_order_release);
+ 
+     {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+       --creation_threads_busy_;
+     }
++    creation_done_cond_.notify_all();
+   }
+ }
+ 
+@@ -2976,15 +2984,29 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
+     PipelineRuntimeDescription runtime_description;
+     if (!PrepareRuntimeDescriptionForQueuedCreation(pipeline_to_create, runtime_description)) {
+       pipeline_to_create->state.store(nullptr, std::memory_order_release);
+-      continue;
+-    }
+-    ID3D12PipelineState* state = CreateD3D12Pipeline(runtime_description);
+-    if (state) {
+-      ++created_count;
++    } else {
++      ID3D12PipelineState* state = CreateD3D12Pipeline(runtime_description);
++      if (state) {
++        ++created_count;
++      }
++      pipeline_to_create->state.store(state, std::memory_order_release);
+     }
+-    pipeline_to_create->state.store(state, std::memory_order_release);
++    pipeline_to_create->creation_done.store(true, std::memory_order_release);
+   }
+   return created_count;
+ }
+ 
++bool PipelineCache::WaitForPipeline(void* handle, std::chrono::steady_clock::time_point deadline) {
++  const Pipeline* pipeline = reinterpret_cast<const Pipeline*>(handle);
++  {
++    std::unique_lock<std::mutex> lock(creation_request_lock_);
++    if (!creation_done_cond_.wait_until(lock, deadline, [pipeline]() {
++          return pipeline->creation_done.load(std::memory_order_acquire);
++        })) {
++      return false;
++    }
++  }
++  return pipeline->state.load(std::memory_order_acquire) != nullptr;
++}
++
+ }  // namespace rex::gpu::d3d12
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.h b/src/gpu/xenos/d3d12/pipeline_cache.h
+index 59aacc7..34837b9 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.h
++++ b/src/gpu/xenos/d3d12/pipeline_cache.h
+@@ -12,6 +12,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <deque>
+ #include <filesystem>
+@@ -109,6 +110,13 @@ class PipelineCache {
+     return reinterpret_cast<const Pipeline*>(handle)->state.load(std::memory_order_acquire);
+   }
+ 
++  /**
++   * Waits for a pipeline being created in the background until it is done or the deadline passes.
++   *
++   * @return True when the pipeline was created and can be drawn with.
++   */
++  bool WaitForPipeline(void* handle, std::chrono::steady_clock::time_point deadline);
++
+  private:
+   REX_PACKED_STRUCT(ShaderStoredHeader, {
+     u64 ucode_data_hash;
+@@ -377,6 +385,8 @@ class PipelineCache {
+   struct Pipeline {
+     /** Null if creation failed. */
+     std::atomic<ID3D12PipelineState*> state{nullptr};
++    /** Set once state is final: the pipeline, or null if creation failed. */
++    std::atomic<bool> creation_done{false};
+     std::atomic<ID3D12RootSignature*> root_signature{nullptr};
+     PipelineRuntimeDescription description;
+     D3D12Shader::D3D12Translation* pending_vertex_shader = nullptr;
+@@ -406,6 +416,8 @@ class PipelineCache {
+   size_t CreateQueuedPipelinesOnProcessorThread();
+   std::mutex creation_request_lock_;
+   std::condition_variable creation_request_cond_;
++  /** Notified with creation_request_lock_ released after a background creation finishes. */
++  std::condition_variable creation_done_cond_;
+   /** Protected with creation_request_lock_, notify_one creation_request_cond_ when set. */
+   std::priority_queue<Pipeline*, std::vector<Pipeline*>, PipelineCreationPriorityComparator>
+       creation_queue_;

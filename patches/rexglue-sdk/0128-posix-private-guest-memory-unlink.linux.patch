@@ -1,58 +1,63 @@
-diff --git a/include/rex/memory/utils.h b/include/rex/memory/utils.h
---- a/include/rex/memory/utils.h
-+++ b/include/rex/memory/utils.h
-@@ -147,6 +147,10 @@ constexpr FileMappingHandle kFileMappingHandleInvalid = -1;
+diff --git a/include/rex/memory/virtual_memory.h b/include/rex/memory/virtual_memory.h
+index ef695b0..3546f82 100644
+--- a/include/rex/memory/virtual_memory.h
++++ b/include/rex/memory/virtual_memory.h
+@@ -160,6 +160,9 @@ constexpr FileMappingHandle kFileMappingHandleInvalid = -1;
+  */
+ REX_API FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
+                                                   PageAccess access, bool commit);
++REX_API FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
++                                                  PageAccess access, bool commit,
++                                                  bool unlink_name_after_open);
+ 
+ /** Builds a unique name from the prefix, process ID, underscore and random hex. */
+ REX_API std::filesystem::path CreateFileMappingName(std::string_view prefix);
+diff --git a/src/base/memory_posix.cpp b/src/base/memory_posix.cpp
+index ab06f5e..8519b19 100644
+--- a/src/base/memory_posix.cpp
++++ b/src/base/memory_posix.cpp
+@@ -334,7 +334,13 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
+ }
  
  FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
-                                           PageAccess access, bool commit);
-+// On POSIX, unlink_name_after_open removes the shared-memory name once the mapping is open.
-+FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
-+                                          PageAccess access, bool commit,
-+                                          bool unlink_name_after_open);
- void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path);
- void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, PageAccess access,
-                   size_t file_offset);
-diff --git a/src/core/memory_posix.cpp b/src/core/memory_posix.cpp
---- a/src/core/memory_posix.cpp
-+++ b/src/core/memory_posix.cpp
-@@ -431,6 +431,12 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
- 
- FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
-                                           PageAccess access, bool commit) {
+-                                          PageAccess access, [[maybe_unused]] bool commit) {
++                                          PageAccess access, bool commit) {
 +  return CreateFileMappingHandle(path, length, access, commit, false);
 +}
 +
 +FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
-+                                          PageAccess access, bool commit,
++                                          PageAccess access, [[maybe_unused]] bool commit,
 +                                          [[maybe_unused]] bool unlink_name_after_open) {
  #if REX_PLATFORM_ANDROID
-   // TODO(Triang3l): Check if memfd can be used instead on API 30+.
    if (android_ASharedMemory_create_) {
-@@ -483,6 +489,13 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
-     shm_unlink(full_path.c_str());
-     return kFileMappingHandleInvalid;
-   }
+     int sharedmem_fd = android_ASharedMemory_create_(path.c_str(), length);
+@@ -385,6 +391,14 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
+   // macOS cannot list shared memory names, so a name that a killed process leaves behind keeps
+   // its memory until a reboot. Views map through the descriptor, so the name can go at once.
+   shm_unlink(full_path.c_str());
++#else
 +  if (unlink_name_after_open) {
 +    if (shm_unlink(full_path.c_str()) != 0) {
-+      REXSYS_ERROR("Unable to unlink shared memory mapping {}: {}", full_path, strerror(errno));
++      REXLOG_ERROR("Unable to unlink shared memory mapping {}: {}", full_path, strerror(errno));
 +      close(ret);
 +      return kFileMappingHandleInvalid;
 +    }
 +  }
-   return static_cast<FileMappingHandle>(ret);
  #endif
- }
-diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
---- a/src/system/xmemory.cpp
-+++ b/src/system/xmemory.cpp
-@@ -152,8 +152,8 @@ bool Memory::Initialize() {
+   return ret;
+ #endif
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 2714dac..32e4fc1 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -302,8 +302,8 @@ bool GuestAddressSpace::Initialize() {
    const size_t mapping_size =
-       rex::round_up(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
-                     static_cast<size_t>(system_allocation_granularity_));
+       rex::RoundUpNonZero(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
+                           static_cast<size_t>(system_allocation_granularity_));
 -  mapping_ = rex::memory::CreateFileMappingHandle(file_name_, mapping_size,
 -                                                  rex::memory::PageAccess::kReadWrite, false);
 +  mapping_ = rex::memory::CreateFileMappingHandle(
 +      file_name_, mapping_size, rex::memory::PageAccess::kReadWrite, false, true);
    if (mapping_ == rex::memory::kFileMappingHandleInvalid) {
      REXSYS_ERROR("Unable to reserve the 4gb guest address space.");
-     assert_always();
+     REX_ASSERT_ALWAYS();

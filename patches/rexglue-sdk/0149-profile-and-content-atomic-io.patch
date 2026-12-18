@@ -1,106 +1,59 @@
-diff --git a/src/system/achievement_manager.cpp b/src/system/achievement_manager.cpp
-index 0000000..1111111 100644
---- a/src/system/achievement_manager.cpp
-+++ b/src/system/achievement_manager.cpp
-@@ -21,6 +21,10 @@
- #include <rex/logging.h>
- #include <toml++/toml.hpp>
- 
-+#if defined(_WIN32)
-+#include <windows.h>
-+#endif
-+
- namespace rex::system {
- 
- uint64_t AchievementManager::CurrentFileTime() {
-@@ -232,12 +236,20 @@ void AchievementManager::LoadUnlockState() {
+diff --git a/src/base/platform/file.cpp b/src/base/platform/file.cpp
+index 069a2e4..6155303 100644
+--- a/src/base/platform/file.cpp
++++ b/src/base/platform/file.cpp
+@@ -137,7 +137,8 @@ Result<void> ReplaceWithData(const std::filesystem::path& path, std::span<const
+     remove_temp();
+     return Err(IOError("cannot flush", temp));
+   }
+-  ec = detail::ReplaceHostFile(temp, path, to_disk);
++  // Write-through on every replace, so a power loss after a save cannot leave the old file.
++  ec = detail::ReplaceHostFile(temp, path, true);
+   if (ec) {
+     remove_temp();
+     return Err(ErrorCategory::kIO, std::format("cannot replace '{}', {} ({})",
+diff --git a/src/xam/achievement_manager.cpp b/src/xam/achievement_manager.cpp
+index 6b28d43..21ab88b 100644
+--- a/src/xam/achievement_manager.cpp
++++ b/src/xam/achievement_manager.cpp
+@@ -213,12 +213,20 @@ void AchievementManager::LoadUnlockState() {
      std::lock_guard lock(mutex_);
      if (const auto* unlocked = table["unlocked"].as_table()) {
        for (const auto& [key, value] : *unlocked) {
--        uint32_t id = static_cast<uint32_t>(std::stoul(std::string(key.str())));
-+        uint32_t id = 0;
+-        u32 id = static_cast<u32>(std::stoul(std::string(key.str())));
++        u32 id = 0;
 +        try {
-+          id = static_cast<uint32_t>(std::stoul(std::string(key.str())));
++          id = static_cast<u32>(std::stoul(std::string(key.str())));
 +        } catch (const std::exception&) {
 +          continue;
 +        }
 +        if (id == 0) {
 +          continue;
 +        }
-         uint64_t filetime = 0;
+         u64 filetime = 0;
          if (const auto* entry = value.as_table()) {
-           filetime = static_cast<uint64_t>((*entry)["filetime"].value_or<int64_t>(0));
+           filetime = static_cast<u64>((*entry)["filetime"].value_or<i64>(0));
          }
--        unlocked_achievements_.emplace(id, filetime != 0 ? filetime : CurrentFileTime());
+-        unlocked_achievements_.emplace(id, filetime != 0 ? filetime : GetCurrentFileTime());
 +        unlocked_achievements_.emplace(id, filetime);
        }
-     } else if (const auto* unlocked = table["unlocked"].as_array()) {
+     } else if (const auto* unlocked_ids = table["unlocked"].as_array()) {
        migrated = true;
-@@ -297,20 +310,34 @@ void AchievementManager::SaveUnlockState() const {
-   std::filesystem::path temporary_path = save_path;
-   temporary_path += ".tmp";
-   {
--    std::ofstream file(temporary_path, std::ios::binary);
-+    std::ofstream file(temporary_path, std::ios::binary | std::ios::trunc);
-     if (!file) {
-       REXSYS_WARN("Achievement save: cannot write {}", temporary_path.string());
-       return;
-     }
-     file << content;
-+    file.flush();
-+    if (!file.good()) {
-+      REXSYS_WARN("Achievement save: failed flushing {}", temporary_path.string());
-+      file.close();
-+      std::filesystem::remove(temporary_path, ec);
-+      return;
-+    }
-   }
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index d98e0d0..2577af3 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -46,6 +46,26 @@
  
--  std::filesystem::remove(save_path, ec);
--  ec.clear();
--  std::filesystem::rename(temporary_path, save_path, ec);
--  if (ec) {
--    REXSYS_WARN("Achievement save: rename failed: {}", ec.message());
-+#if defined(_WIN32)
-+  if (!MoveFileExW(temporary_path.c_str(), save_path.c_str(),
-+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-+    REXSYS_WARN("Achievement save: replace failed (win32 error {})", GetLastError());
-+    std::filesystem::remove(temporary_path, ec);
-   }
-+#else
-+  std::filesystem::rename(temporary_path, save_path, ec);
-+  if (ec) {
-+    REXSYS_WARN("Achievement save: rename failed: {}", ec.message());
-+    std::filesystem::remove(temporary_path, ec);
-+  }
-+#endif
- }
+ namespace rex::xam {
  
- void AchievementManager::DispatchCallbacks(
-diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
-index 0000000..1111111 100644
---- a/src/system/xam/content_manager.cpp
-+++ b/src/system/xam/content_manager.cpp
-@@ -26,6 +26,10 @@
- #include <rex/system/xfile.h>
- #include <rex/system/xobject.h>
- 
-+#if defined(_WIN32)
-+#include <windows.h>
-+#endif
++namespace {
 +
- namespace rex {
- namespace system {
- namespace xam {
-@@ -38,6 +42,33 @@ static const char* kGameContentHeaderDirName = "Headers";
- 
- static int content_device_id_ = 0;
- 
-+static bool IsSafeContentFileName(std::string_view name) {
++bool IsSafeContentFileName(std::string_view name) {
 +  if (name.empty() || name == "." || name == "..") {
 +    return false;
 +  }
-+  for (unsigned char c : name) {
++  for (const unsigned char c : name) {
 +    if (c < 0x20 || c == '/' || c == '\\' || c == ':') {
 +      return false;
 +    }
@@ -108,344 +61,113 @@ index 0000000..1111111 100644
 +  return true;
 +}
 +
-+static bool ReplaceFileAtomically(const std::filesystem::path& temp_path,
-+                                  const std::filesystem::path& dest_path) {
-+#if defined(_WIN32)
-+  if (MoveFileExW(temp_path.c_str(), dest_path.c_str(),
-+                  MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-+    return true;
-+  }
-+  return false;
-+#else
-+  std::error_code ec;
-+  std::filesystem::rename(temp_path, dest_path, ec);
-+  return !ec;
-+#endif
++rex::Error InvalidContentName() {
++  return kernel::XResultError(kernel::X_ERROR_INVALID_PARAMETER);
 +}
 +
- ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view root_name,
-                                const XCONTENT_AGGREGATE_DATA& data,
-                                const std::filesystem::path& package_path)
-@@ -175,6 +206,9 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
++}  // namespace
++
+ ContentPackage::ContentPackage(filesystem::IFileSystem& file_system, u32 device_index,
+                                const std::string_view root_name,
+                                const kernel::XCONTENT_AGGREGATE_DATA& data,
+@@ -224,6 +244,9 @@ std::vector<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(
  
  std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
-     const std::string_view root_name, uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-+  if (!IsSafeContentFileName(data.file_name())) {
+     const std::string_view root_name, u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
 +    return nullptr;
 +  }
    auto package_path = ResolvePackagePath(xuid, data);
-   if (!std::filesystem::exists(package_path)) {
-     return nullptr;
-@@ -184,12 +218,19 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
+   std::error_code ec;
+   if (!std::filesystem::exists(package_path, ec)) {
+@@ -249,6 +272,9 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
  }
  
- bool ContentManager::ContentExists(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-+  if (!IsSafeContentFileName(data.file_name())) {
+ bool ContentManager::HasContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
 +    return false;
 +  }
-   auto path = ResolvePackagePath(xuid, data);
--  return std::filesystem::exists(path);
-+  std::error_code ec;
-+  return std::filesystem::exists(path, ec) && !ec;
- }
+   WaitForInstall(ResolvePackagePath(xuid, data));
+   const u32 title_id =
+       data.title_id == kernel::kRunningTitleID ? GetTitleID() : static_cast<u32>(data.title_id);
+@@ -268,6 +294,9 @@ bool ContentManager::HasContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA&
  
- X_RESULT ContentManager::WriteContentHeaderFile(uint64_t xuid, XCONTENT_AGGREGATE_DATA data,
-                                                 uint32_t license_mask) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
+ Result<void> ContentManager::WriteContentHeaderFile(u64 xuid, kernel::XCONTENT_AGGREGATE_DATA data,
+                                                     u32 license_mask) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
 +  }
-   if (data.title_id == uint32_t(-1)) {
-     data.title_id = kernel_state_->title_id();
+   if (data.title_id == static_cast<u32>(-1)) {
+     data.title_id = this->GetTitleID();
    }
-@@ -202,23 +243,35 @@ X_RESULT ContentManager::WriteContentHeaderFile(uint64_t xuid, XCONTENT_AGGREGAT
-       ResolvePackageHeaderPath(data.file_name(), used_xuid, data.title_id, data.content_type);
-   auto parent_path = header_path.parent_path();
- 
--  if (!std::filesystem::exists(parent_path)) {
--    if (!std::filesystem::create_directories(parent_path)) {
-+  std::error_code ec;
-+  if (!std::filesystem::exists(parent_path, ec)) {
-+    std::filesystem::create_directories(parent_path, ec);
-+    if (ec) {
-       return X_ERROR_ACCESS_DENIED;
-     }
-   }
- 
--  rex::filesystem::CreateEmptyFile(header_path);
--
--  auto file = rex::filesystem::OpenFile(header_path, "wb");
-+  auto temp_path = header_path;
-+  temp_path += ".tmp";
-+  auto file = rex::filesystem::OpenFile(temp_path, "wb");
-   if (!file) {
-     return X_ERROR_FILE_NOT_FOUND;
-   }
--  fwrite(&data, 1, sizeof(XCONTENT_AGGREGATE_DATA), file);
--  if (license_mask != 0) {
--    fwrite(&license_mask, 1, sizeof(license_mask), file);
-+  bool ok = fwrite(&data, 1, sizeof(XCONTENT_AGGREGATE_DATA), file) == sizeof(XCONTENT_AGGREGATE_DATA);
-+  if (ok && license_mask != 0) {
-+    ok = fwrite(&license_mask, 1, sizeof(license_mask), file) == sizeof(license_mask);
+@@ -301,6 +330,9 @@ Result<void> ContentManager::WriteContentHeaderFile(u64 xuid, kernel::XCONTENT_A
+ Result<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ReadContentHeaderFile(
+     const std::string_view file_name, u64 xuid, u32 title_id,
+     rex::kernel::XContentType content_type) const {
++  if (!IsSafeContentFileName(file_name)) {
++    return Err<kernel::XCONTENT_AGGREGATE_DATA>(InvalidContentName());
 +  }
-+  if (ok) {
-+    ok = fflush(file) == 0;
-+  }
-+  if (fclose(file) != 0) {
-+    ok = false;
-   }
--  fclose(file);
-+  if (!ok || !ReplaceFileAtomically(temp_path, header_path)) {
-+    std::error_code rm_ec;
-+    std::filesystem::remove(temp_path, rm_ec);
-+    return X_ERROR_ACCESS_DENIED;
-+  }
-   return X_ERROR_SUCCESS;
- }
+   WaitForInstalls();
+   auto header_file_path = ResolvePackageHeaderPath(file_name, xuid, title_id, content_type);
+   constexpr u32 kHeaderSize = sizeof(kernel::XCONTENT_AGGREGATE_DATA);
+@@ -330,6 +362,9 @@ Result<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ReadContentHeaderFile(
  
-@@ -257,6 +310,9 @@ X_RESULT ContentManager::ReadContentHeaderFile(const std::string_view file_name,
- 
- X_RESULT ContentManager::CreateContent(const std::string_view root_name, uint64_t xuid,
-                                        const XCONTENT_AGGREGATE_DATA& data) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
+ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64 xuid,
+                                            const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
 +  }
+   WaitForInstall(ResolvePackagePath(xuid, data));
    {
-     auto global_lock = global_critical_region_.Acquire();
-     if (open_packages_.count(string::string_key_case(root_name))) {
-@@ -265,14 +321,18 @@ X_RESULT ContentManager::CreateContent(const std::string_view root_name, uint64_
-   }
- 
-   auto package_path = ResolvePackagePath(xuid, data);
--  if (std::filesystem::exists(package_path)) {
-+  std::error_code ec;
-+  if (std::filesystem::exists(package_path, ec)) {
-     return X_ERROR_ALREADY_EXISTS;
-   }
--  if (!std::filesystem::create_directories(package_path)) {
-+  std::filesystem::create_directories(package_path, ec);
-+  if (ec) {
-     return X_ERROR_ACCESS_DENIED;
+     std::lock_guard lock(mutex_);
+@@ -351,7 +386,9 @@ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64
+     return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
    }
    auto package = ResolvePackage(root_name, xuid, data);
--  assert_not_null(package);
+-  REX_ASSERT(package != nullptr);
 +  if (!package) {
-+    return X_ERROR_ACCESS_DENIED;
++    return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
 +  }
  
    {
-     auto global_lock = global_critical_region_.Acquire();
-@@ -287,6 +347,9 @@ X_RESULT ContentManager::CreateContent(const std::string_view root_name, uint64_
- X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t xuid,
-                                      const XCONTENT_AGGREGATE_DATA& data,
-                                      uint32_t& content_license) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
+     std::lock_guard lock(mutex_);
+@@ -365,6 +402,9 @@ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64
+ 
+ Result<u32> ContentManager::OpenContent(const std::string_view root_name, u64 xuid,
+                                         const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err<u32>(InvalidContentName());
 +  }
+   WaitForInstall(ResolvePackagePath(xuid, data));
    {
-     auto global_lock = global_critical_region_.Acquire();
-     if (open_packages_.count(string::string_key_case(root_name))) {
-@@ -295,11 +358,14 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t
-   }
+     std::lock_guard lock(mutex_);
+@@ -415,6 +455,9 @@ Result<void> ContentManager::CloseContent(const std::string_view root_name) {
  
+ Result<std::vector<u8>> ContentManager::GetContentThumbnail(
+     u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err<std::vector<u8>>(InvalidContentName());
++  }
    auto package_path = ResolvePackagePath(xuid, data);
--  if (!std::filesystem::exists(package_path)) {
-+  std::error_code ec;
-+  if (!std::filesystem::exists(package_path, ec) || ec) {
-     return X_ERROR_FILE_NOT_FOUND;
-   }
-   auto package = ResolvePackage(root_name, xuid, data);
--  assert_not_null(package);
-+  if (!package) {
-+    return X_ERROR_FILE_NOT_FOUND;
+   auto thumb_path = package_path / detail::kThumbnailFileName;
+   std::unique_lock lock(mutex_);
+@@ -430,6 +473,9 @@ Result<std::vector<u8>> ContentManager::GetContentThumbnail(
+ Result<void> ContentManager::SetContentThumbnail(u64 xuid,
+                                                  const kernel::XCONTENT_AGGREGATE_DATA& data,
+                                                  std::vector<u8> buffer) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
 +  }
-   package->LoadPackageLicenseMask(ResolvePackageHeaderPath(
-       data.file_name(), xuid, kernel_state_->title_id(), data.content_type));
-   content_license = package->GetPackageLicense();
-@@ -331,16 +397,32 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
- 
- X_RESULT ContentManager::GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
-                                              std::vector<uint8_t>* buffer) {
-+  if (!IsSafeContentFileName(data.file_name()) || !buffer) {
-+    return X_ERROR_INVALID_PARAMETER;
-+  }
-   auto global_lock = global_critical_region_.Acquire();
    auto package_path = ResolvePackagePath(xuid, data);
-   auto thumb_path = package_path / kThumbnailFileName;
--  if (std::filesystem::exists(thumb_path)) {
-+  std::error_code ec;
-+  if (std::filesystem::exists(thumb_path, ec) && !ec) {
-     auto file = rex::filesystem::OpenFile(thumb_path, "rb");
--    fseek(file, 0, SEEK_END);
--    size_t file_len = ftell(file);
--    fseek(file, 0, SEEK_SET);
--    buffer->resize(file_len);
--    fread(const_cast<uint8_t*>(buffer->data()), 1, buffer->size(), file);
-+    if (!file) {
-+      return X_ERROR_FILE_NOT_FOUND;
-+    }
-+    if (fseek(file, 0, SEEK_END) != 0) {
-+      fclose(file);
-+      return X_ERROR_FILE_NOT_FOUND;
-+    }
-+    long file_len = ftell(file);
-+    if (file_len < 0 || fseek(file, 0, SEEK_SET) != 0) {
-+      fclose(file);
-+      return X_ERROR_FILE_NOT_FOUND;
-+    }
-+    buffer->resize(static_cast<size_t>(file_len));
-+    if (file_len > 0) {
-+      size_t read_len = fread(buffer->data(), 1, buffer->size(), file);
-+      buffer->resize(read_len);
-+    }
-     fclose(file);
-     return X_ERROR_SUCCESS;
-   } else {
-@@ -351,14 +430,26 @@ X_RESULT ContentManager::GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGRE
+   std::unique_lock lock(mutex_);
+   install_done_.wait(lock, [&] { return !IsInstalling(package_path); });
+@@ -450,6 +496,9 @@ Result<void> ContentManager::SetContentThumbnail(u64 xuid,
+ }
  
- X_RESULT ContentManager::SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
-                                              std::vector<uint8_t> buffer) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
+ Result<void> ContentManager::DeleteContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
 +  }
-   auto global_lock = global_critical_region_.Acquire();
    auto package_path = ResolvePackagePath(xuid, data);
--  std::filesystem::create_directories(package_path);
--  if (std::filesystem::exists(package_path)) {
-+  std::error_code ec;
-+  std::filesystem::create_directories(package_path, ec);
-+  if (!ec && std::filesystem::exists(package_path, ec)) {
-     auto thumb_path = package_path / kThumbnailFileName;
-     auto file = rex::filesystem::OpenFile(thumb_path, "wb");
--    fwrite(buffer.data(), 1, buffer.size(), file);
--    fclose(file);
-+    if (!file) {
-+      return X_ERROR_ACCESS_DENIED;
-+    }
-+    bool ok = buffer.empty() || fwrite(buffer.data(), 1, buffer.size(), file) == buffer.size();
-+    if (ok) {
-+      ok = fflush(file) == 0;
-+    }
-+    if (fclose(file) != 0 || !ok) {
-+      return X_ERROR_ACCESS_DENIED;
-+    }
-     return X_ERROR_SUCCESS;
-   } else {
-     return X_ERROR_FILE_NOT_FOUND;
-@@ -367,5 +459,8 @@ X_RESULT ContentManager::SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGRE
- 
- X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
-+  }
-   auto global_lock = global_critical_region_.Acquire();
- 
-   if (IsContentOpen(data)) {
-@@ -407,6 +502,9 @@ X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_
- 
- X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
-                                                  const XCONTENT_AGGREGATE_DATA& data) {
-+  if (!IsSafeContentFileName(data.file_name())) {
-+    return X_ERROR_INVALID_PARAMETER;
-+  }
-   // Unmount phase: tolerant of not-mounted state
-   ContentPackage* package = nullptr;
-   {
-diff --git a/src/system/xam/user_profile.cpp b/src/system/xam/user_profile.cpp
-index 0000000..1111111 100644
---- a/src/system/xam/user_profile.cpp
-+++ b/src/system/xam/user_profile.cpp
-@@ -17,6 +17,10 @@
- #include <rex/system/kernel_state.h>
- #include <rex/system/xam/user_profile.h>
- 
-+#if defined(_WIN32)
-+#include <windows.h>
-+#endif
-+
- namespace rex {
- namespace system {
- namespace xam {
-@@ -138,13 +142,25 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
-     auto file_path = content_dir / setting_id;
-     auto file = rex::filesystem::OpenFile(file_path, "rb");
-     if (file) {
--      fseek(file, 0, SEEK_END);
--      uint32_t input_file_size = static_cast<uint32_t>(ftell(file));
--      fseek(file, 0, SEEK_SET);
-+      if (fseek(file, 0, SEEK_END) != 0) {
-+        fclose(file);
-+        return;
-+      }
-+      long raw_size = ftell(file);
-+      if (raw_size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-+        fclose(file);
-+        return;
-+      }
-+      size_t input_file_size = static_cast<size_t>(raw_size);
- 
-       std::vector<uint8_t> serialized_data(input_file_size);
--      fread(serialized_data.data(), 1, serialized_data.size(), file);
-+      size_t read_bytes =
-+          input_file_size > 0 ? fread(serialized_data.data(), 1, serialized_data.size(), file) : 0;
-       fclose(file);
-+      if (read_bytes != input_file_size) {
-+        REXSYS_WARN("UserProfile::LoadSetting: short read on {}", file_path.string());
-+        return;
-+      }
-       setting->Deserialize(serialized_data);
-       setting->loaded_title_id = kernel_state_->title_id();
-     }
-@@ -159,12 +176,49 @@ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
-   if (setting->is_title_specific()) {
-     auto serialized_setting = setting->Serialize();
-     auto content_dir = kernel_state_->content_manager()->ResolveGameUserContentPath();
--    std::filesystem::create_directories(content_dir);
-+    std::error_code ec;
-+    std::filesystem::create_directories(content_dir, ec);
-+    if (ec) {
-+      REXSYS_WARN("UserProfile::SaveSetting: cannot create {}: {}", content_dir.string(), ec.message());
-+      return;
-+    }
-     auto setting_id = fmt::format("{:08X}", setting->setting_id);
-     auto file_path = content_dir / setting_id;
--    auto file = rex::filesystem::OpenFile(file_path, "wb");
--    fwrite(serialized_setting.data(), 1, serialized_setting.size(), file);
--    fclose(file);
-+    auto temp_path = file_path;
-+    temp_path += ".tmp";
-+    auto file = rex::filesystem::OpenFile(temp_path, "wb");
-+    if (!file) {
-+      REXSYS_WARN("UserProfile::SaveSetting: cannot open {}", temp_path.string());
-+      return;
-+    }
-+    bool ok = serialized_setting.empty() ||
-+              fwrite(serialized_setting.data(), 1, serialized_setting.size(), file) ==
-+                  serialized_setting.size();
-+    if (ok) {
-+      ok = fflush(file) == 0;
-+    }
-+    if (fclose(file) != 0) {
-+      ok = false;
-+    }
-+    if (!ok) {
-+      std::filesystem::remove(temp_path, ec);
-+      REXSYS_WARN("UserProfile::SaveSetting: failed writing {}", file_path.string());
-+      return;
-+    }
-+#if defined(_WIN32)
-+    if (!MoveFileExW(temp_path.c_str(), file_path.c_str(),
-+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-+      std::filesystem::remove(temp_path, ec);
-+      REXSYS_WARN("UserProfile::SaveSetting: replace failed for {} (win32 error {})",
-+                  file_path.string(), GetLastError());
-+    }
-+#else
-+    std::filesystem::rename(temp_path, file_path, ec);
-+    if (ec) {
-+      std::filesystem::remove(temp_path, ec);
-+      REXSYS_WARN("UserProfile::SaveSetting: rename failed for {}: {}", file_path.string(), ec.message());
-+    }
-+#endif
-   } else {
-     // Unsupported for now.  Other settings aren't per-game and need to be
-     // stored some other way.
+   u64 used_xuid =
+       (data.xuid != static_cast<u64>(-1) && data.xuid != 0) ? static_cast<u64>(data.xuid) : xuid;

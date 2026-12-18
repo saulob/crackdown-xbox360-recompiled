@@ -5,13 +5,18 @@
 .DESCRIPTION
   APU, XMADecoder, TitleState and SocketObject are hidden in the shipped modules, so crackdown_lote1_runtime_tests and
   crackdown_lote3_audio_runtime_tests link the module object files of the patched SDK build instead, the way the SDK's own
-  unit tests do. tests\sdk_internal\include.cmake adds them to that build's configure; the option is removed again afterwards,
-  so tools\build-patched-rexruntime.ps1 never sees it. The test runs headless from the SDK output folder, beside the
+  unit tests do; the object files that import from another linked module come from test-only copies
+  (tests\sdk_internal\monolithic_objects.cmake), so the link has no LNK4217 warning and one stb_image.
+  tests\sdk_internal\include.cmake adds them to that build's configure; the option is removed again afterwards, so
+  tools\build-patched-rexruntime.ps1 never sees it. Any compiler or linker warning fails the build. The test runs headless from the SDK output folder, beside the
   libraries it was built with. tools\test.ps1 runs this for the two tests.
+  Run directly, the terminal shows one progress area and the whole output is in out\logs\validation\run_NNN, with the
+  share file; -Verbose prints every line as well. Exit codes: 0 passed, 1 failed, 2 blocked (the workspace cannot build it).
 
 .EXAMPLE
   .\tools\run-sdk-internal-test.ps1 -Name crackdown_lote3_audio_runtime_tests -Config Release
 #>
+[CmdletBinding()]
 param(
     [Parameter(Mandatory)]
     [ValidateSet('crackdown_lote1_runtime_tests', 'crackdown_lote3_audio_runtime_tests')]
@@ -23,8 +28,18 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path $PSScriptRoot -Parent
+$showVerbose = [bool]($PSBoundParameters.ContainsKey('Verbose') -and $PSBoundParameters['Verbose'])
+$VerbosePreference = 'SilentlyContinue'
+if (-not $env:CRACKDOWN_VALIDATION_CHILD) {
+    . (Join-Path $PSScriptRoot '_validation.ps1')
+    $bound = [ordered]@{ Name = $Name; Config = $Config }
+    if ($NoRun) { $bound['NoRun'] = $NoRun }
+    exit (Invoke-CompactScript $PSCommandPath $bound 'SDK internal test' $Name 'WINDOWS' 'sdk-internal.log' $showVerbose (Get-BlockedValidationJudge))
+}
+
 . (Join-Path $PSScriptRoot 'build-common.ps1')
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+. (Join-Path $PSScriptRoot '_sdk_internal.ps1')
 
 $Layout = Get-RexglueLayout $Root $Config
 $workspace = Get-ReadySdkWorkspace $Root $Layout.Baseline
@@ -34,7 +49,7 @@ if (-not $workspace) {
 }
 $problems = @(Get-RexglueInstallProblems $Layout)
 if ($problems.Count -gt 0) {
-    Write-Output "Installed ReXGlue runtime ($Config) is not current with patches\$($Layout.StackName): $($problems -join '; ')"
+    Write-Output "Installed ReXGlue runtime ($Config) is not current with patches\rexglue-sdk: $($problems -join '; ')"
     exit 1
 }
 
@@ -47,39 +62,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $Tree 'CMakeCache.txt') -PathType Le
 $toolchain = Get-BuildToolchain
 $include = (Join-Path $Root 'tests\sdk_internal\include.cmake').Replace('\', '/')
 
-# The duplicate stb_image definitions of rexxam and rexui are the same upstream code, each built into its own library.
-$duplicateNotice = '^lld-link: warning: duplicate symbol: stbi_'
-$warnings = [Collections.Generic.List[string]]::new()
-$ignored = 0
-function Add-BuildLine([string]$Line) {
-    if ($Line -match $duplicateNotice) { $script:ignored++ }
-    elseif ($Line -match '(?i)\bwarning:') { $script:warnings.Add($Line) }
-    elseif ($Line -match '(?i)\berror\b') { Write-Output $Line }
-}
-
-try {
-    $configure = & $toolchain.CMake -S $Src -B $Tree "-DCMAKE_PROJECT_INCLUDE=$include" 2>&1
-    if ($LASTEXITCODE) { $configure | ForEach-Object { Write-Output "$_" }; throw "ReXGlue configure failed ($LASTEXITCODE)" }
-    $parallel = [Math]::Max(1, [Math]::Min(8, [Environment]::ProcessorCount / 2))
-    $built = & $toolchain.CMake --build $Tree --config $Config --target $Name --parallel $parallel 2>&1
-    $code = $LASTEXITCODE
-    foreach ($line in $built) { Add-BuildLine "$line" }
-    if ($code) { $built | ForEach-Object { Write-Output "$_" }; throw "Build of $Name failed ($code)" }
-} finally {
-    $null = & $toolchain.CMake -S $Src -B $Tree -UCMAKE_PROJECT_INCLUDE 2>&1
-}
-if ($warnings.Count -gt 0) {
-    $warnings | ForEach-Object { Write-Output $_ }
-    Write-Output "FAIL: $($warnings.Count) compiler or linker warning(s) building $Name"
-    exit 1
-}
-Write-Output "Built $Name ($Config) against the patched SDK objects; $ignored known stb_image duplicate notices"
-if ($NoRun) { exit 0 }
-
+$parallel = [Math]::Max(1, [Math]::Min(8, [Environment]::ProcessorCount / 2))
 $exe = Join-Path $Src "out\$RexglueRuntimePreset\$Config\$Name.exe"
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Write-Output "FAIL: $exe was not produced"; exit 1 }
-Push-Location (Split-Path $exe)
-try {
-    & $exe
-    exit $LASTEXITCODE
-} finally { Pop-Location }
+Invoke-SdkInternalTest -Name $Name -Config $Config -Cmake @($toolchain.CMake) -Source $Src -Tree $Tree -Include $include `
+    -Exe @($exe) -WorkingDirectory (Split-Path $exe) -Parallel $parallel -Reported ([bool]$env:CRACKDOWN_VALIDATION_SUITES) -NoRun:$NoRun
+exit $script:SdkInternalExit

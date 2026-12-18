@@ -22,6 +22,7 @@
 #include <rex/kernel/heap.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/thread_state.h>
 #include <rex/kernel/title_runtime.h>
@@ -45,6 +46,7 @@
 #include "player_match_net.h"
 #include "setting_access.h"
 #include "system_link.h"
+#include "title_runtime_support.h"
 
 #include "guest_functions.h"
 
@@ -1281,8 +1283,9 @@ void WriteOnlineLog(LogBudget&, std::string_view prefix, std::string_view text, 
 const GuestImage& SelectedGuest() {
   static const hooks::GuestCalls calls{nullptr,            nullptr,      SessionOptionsStandIn,
                                        OptionValueStandIn, kDlcFeatures, kDlcCovers,
+                                       nullptr,            nullptr,      nullptr,
                                        0x82663C68u};
-  static const GuestImage image{content::GuestBuild::kBase, "test", nullptr, &calls};
+  static const GuestImage image{content::GuestBuild::kBase, "test", nullptr, nullptr, &calls};
   return image;
 }
 bool OpenInvitePicker() { return false; }
@@ -1406,7 +1409,12 @@ int main() {
   image.image_base = 0x82000000;
   image.image_size = 0x10000;
   image.func_mappings = kEmptyMappings;
-  auto runtime = std::make_unique<rex::kernel::TitleRuntime>(image);
+  rex::kernel::RecompiledModule code("crackdown_test_code", image);
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  EXPECT(runtime);
+  if (!runtime) {
+    return 1;
+  }
   EXPECT(runtime->Load());
   if (runtime->IsLoaded()) {
     auto body = [&runtime] {
@@ -1425,7 +1433,7 @@ int main() {
     }
     for (const uint32_t block : g.blocks) runtime->GetGuestHeap().SystemHeapFree(block);
     g_service.reset();
-    runtime->Unload();
+    runtime->Unload(rex::kernel::TitleUnloadReason::kTitleExit);
   }
 
   std::printf("session_lifecycle_runtime_tests: %s (%d checks, %d failures)\n", g_failures ? "FAILED" : "OK", g_checks,

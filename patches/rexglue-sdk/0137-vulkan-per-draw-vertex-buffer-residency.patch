@@ -1,0 +1,81 @@
+Vulkan half of 0134: deduplicates vertex buffer residency within a single draw only. IssueDraw passes an empty
+"in sync" bitmap to GatherVertexFetchRanges and never adds to it, so in-place CPU vertex rewrites always consult
+SharedMemory::RequestRanges.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 5fbe36a..65de703 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -591,7 +591,6 @@ const VulkanSettings& VulkanCommandProcessor::GetVulkanSettings() const {
+ 
+ void VulkanCommandProcessor::ClearCaches() {
+   CommandProcessor::ClearCaches();
+-  InvalidateAllVertexBufferResidency();
+   cache_clear_requested_ = true;
+ }
+ 
+@@ -699,7 +698,6 @@ bool VulkanCommandProcessor::SetupContext() {
+   if (!CommandProcessor::SetupContext()) {
+     REXGPU_FAIL(false, "Failed to initialize base command processor context");
+   }
+-  InvalidateAllVertexBufferResidency();
+ 
+   const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+@@ -1766,7 +1764,6 @@ void VulkanCommandProcessor::ShutdownContext() {
+   if (!IsDeviceLost()) {
+     AwaitAllQueueOperationsCompletion();
+   }
+-  InvalidateAllVertexBufferResidency();
+   ShutdownOcclusionQueryResources();
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   ShutdownGPUTiming();
+@@ -2033,8 +2030,6 @@ void VulkanCommandProcessor::WriteRegister(u32 index, u32 value) {
+       texture_cache_->TextureFetchConstantWritten(
+           (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 6);
+     }
+-    InvalidateVertexBufferResidency(
+-        (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 2);
+   }
+ }
+ 
+@@ -2119,7 +2114,6 @@ void VulkanCommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u
+     if (texture_cache_) {
+       texture_cache_->TextureFetchConstantsWritten(first_fetch_dword / 6, last_fetch_dword / 6);
+     }
+-    InvalidateVertexBufferResidencyRange(first_fetch_dword / 2, last_fetch_dword / 2);
+     return;
+   }
+ 
+@@ -2152,8 +2146,6 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 frontbuffer_width,
+                                        u32 frontbuffer_height) {
+   REX_PROFILE_SCOPE("gpu");
+-  vertex_buffers_in_sync_[0] = 0;
+-  vertex_buffers_in_sync_[1] = 0;
+ 
+   if (!graphics_system_)
+     return;
+@@ -3798,9 +3790,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+ 
+   const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->GetConstantRegisterMap();
+   draw_request_ranges_.clear();
++  // Residency is not remembered between draws: the guest may rewrite vertex data in place without
++  // writing the fetch constant, which only SharedMemory::RequestRanges notices.
++  constexpr u64 kNoVertexBuffersInSync[2] = {};
+   u64 vfetch_gathered[2] = {};
+   const VertexFetchGatherResult vfetch_gather = GatherVertexFetchRanges(
+-      constant_map_vertex.vertex_fetch_bitmap, vertex_buffers_in_sync_,
++      constant_map_vertex.vertex_fetch_bitmap, kNoVertexBuffersInSync,
+       GetXenosSettings().allow_invalid_fetch_constants.Get(),
+       [&regs](u32 index) { return regs.GetVertexFetch(index); }, draw_request_ranges_,
+       vfetch_gathered);
+@@ -3834,8 +3829,6 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+                 "Failed to request the vertex buffers and memexport streams of a draw in the "
+                 "shared memory");
+   }
+-  vertex_buffers_in_sync_[0] |= vfetch_gathered[0];
+-  vertex_buffers_in_sync_[1] |= vfetch_gathered[1];
+   if (memexport_writes_possible && memexport_ranges_.empty()) {
+     if (!shared_memory_->RequestRange(0, SharedMemory::kBufferSize)) {
+       REXGPU_FAIL(false,

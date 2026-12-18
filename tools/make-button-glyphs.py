@@ -6,8 +6,8 @@ Needs Microsoft Edge or Chrome for the rasterization; the rest is the Python sta
 The sheet is a grid of 128x128 cells: the 40 controller glyphs first, in font atlas order (char U+0190 + n),
 then the keyboard/mouse keycaps starting on a fresh row. The DDS is uncompressed A8R8G8B8, one mip level,
 straight (non-premultiplied) alpha. Refuses to run when a manifest name is unknown or duplicated, or when an
-SVG is missing or unreferenced. Key names are the keybind names of rexglue's src/ui/keybinds.cpp
-(checked against out/rexglue-sdk-src when present) plus a few prompt-only names (EXTRA_KEYS).
+SVG is missing or unreferenced. Key names are the keybind names of rexglue's src/base/virtual_key.cpp
+(checked against the pinned SDK workspace in out/ when present) plus a few prompt-only names (EXTRA_KEYS).
 
   python tools/make-button-glyphs.py
   python tools/make-button-glyphs.py --browser /path/to/chrome
@@ -26,7 +26,19 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GLYPHS = ROOT / "packaging" / "glyphs"
 SVGS = GLYPHS / "svg"
-SDK_KEYBINDS = ROOT / "out" / "rexglue-sdk-src" / "src" / "ui" / "keybinds.cpp"
+
+
+def pinned_sdk_workspace():
+    """out/rexglue-sdk-<version>-<commit12>, the source workspace of the SDK patches/rexglue-sdk/baseline.env pins."""
+    values = {}
+    for line in (ROOT / "patches" / "rexglue-sdk" / "baseline.env").read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            values[key.strip()] = value.strip()
+    return ROOT / "out" / f"rexglue-sdk-{values.get('SDK_VERSION', '')}-{values.get('SDK_COMMIT', '')[:12]}"
+
+
+SDK_KEYBINDS = pinned_sdk_workspace() / "src" / "base" / "virtual_key.cpp"
 CELL = 128
 COLUMNS = 16
 FIRST_CHAR = 0x0190
@@ -54,7 +66,7 @@ CONTROLLER = (
 )
 CONTROLLER_COUNT = 40
 
-# Every name of kKeyNames in rexglue src/ui/keybinds.cpp (F13-F24 have no glyph).
+# Every name of kKeyNames in rexglue src/base/virtual_key.cpp (F13-F24 have no glyph).
 KEYBIND_NAMES = frozenset(
     [f"F{i}" for i in range(1, 25)] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
     + ["Backtick", "Minus", "Plus", "Comma", "Period", "Semicolon", "Slash", "Backslash", "LBracket", "RBracket",
@@ -104,7 +116,7 @@ def check_manifest():
         if name in seen:
             sys.exit(f"Duplicate key name {name}")
         if name not in known and name not in EXTRA_KEYS:
-            sys.exit(f"Unknown key name {name}: not in keybinds.cpp nor EXTRA_KEYS")
+            sys.exit(f"Unknown key name {name}: not an SDK key name nor in EXTRA_KEYS")
         seen.add(name)
     files = [svg for _, svg in CONTROLLER] + [key_file(name) for name in KEYS]
     on_disk = {path.stem for path in SVGS.glob("*.svg")}

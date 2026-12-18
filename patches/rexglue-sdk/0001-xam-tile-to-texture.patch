@@ -1,68 +1,75 @@
-diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
-index 8778066..a0a248c 100644
---- a/src/kernel/xam/xam_user.cpp
-+++ b/src/kernel/xam/xam_user.cpp
-@@ -12,7 +12,9 @@
- // Disable warnings about unused parameters for kernel functions
- #pragma GCC diagnostic ignored "-Wunused-parameter"
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 9da1adb..3e5a38c 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -10,7 +10,20 @@
+  */
  
+ #include "xam/xam_state.h"
 +#include <algorithm>
  #include <cstring>
 +#include <vector>
++
++#include <rex/filesystem/xdbf.h>
++// rexui keeps its own decoder private, and XAM sits below it.
++#define STB_IMAGE_IMPLEMENTATION
++#define STBI_NO_STDIO
++#define STBI_ONLY_PNG
++#define STBI_NO_FAILURE_STRINGS
++#pragma GCC diagnostic push
++#pragma GCC diagnostic ignored "-Wunused-function"
++#include <stb/stb_image.h>
++#pragma GCC diagnostic pop
  
- #include <rex/cvar.h>
- #include <rex/kernel/xam/private.h>
-@@ -27,6 +29,8 @@
- #include <rex/system/xio.h>
- #include <rex/system/xthread.h>
- #include <rex/system/xtypes.h>
-+#include <rex/memory/utils.h>
-+#include <rex/ui/image_decode.h>
- 
- REXCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
- 
-@@ -687,6 +691,36 @@ u32 XamParseGamerTileKey_entry(mapped_u32 key_ptr, mapped_u32 out1_ptr, mapped_u
-   return X_ERROR_SUCCESS;
+ #include "xam/xam_ui.h"
+ #include <rex/logging/log_category.h>
+@@ -710,6 +723,41 @@ u32 XamParseGamerTileKey_entry([[maybe_unused]] MappedU32 key_ptr, MappedU32 out
+   return kernel::X_ERROR_SUCCESS;
  }
  
-+// Writes the title's XDBF icon into a linear k_8_8_8_8 surface with the given row pitch: one big-endian dword per
-+// texel, red in the low byte. Texels outside the decoded image keep the fill.
 +void WriteTileImage(void* buffer, u32 stride, u32 height, u64 image_id) {
-+  const util::XdbfGameData db = REX_KERNEL_STATE()->title_xdbf();
-+  if (!db.is_valid()) {
++  const std::unique_ptr<filesystem::IXDBFTitleData> db = CurrentXAM().OpenTitleXDBF();
++  if (!db || !db->IsValid()) {
 +    return;
 +  }
-+  const util::XdbfBlock block = db.GetEntry(util::XdbfSection::kImage, image_id);
++  const filesystem::XDBFBlock block = db->GetEntry(filesystem::XDBFSection::kImage, image_id);
 +  if (!block) {
 +    return;
 +  }
 +  int image_width = 0;
 +  int image_height = 0;
-+  const std::vector<uint8_t> rgba =
-+      rex::ui::DecodeImageRGBA(block.buffer, block.size, image_width, image_height);
-+  if (rgba.empty()) {
++  int channels = 0;
++  stbi_uc* pixels = stbi_load_from_memory(block.buffer, static_cast<int>(block.size), &image_width,
++                                          &image_height, &channels, 4);
++  if (!pixels || image_width <= 0 || image_height <= 0) {
++    if (pixels) {
++      stbi_image_free(pixels);
++    }
 +    return;
 +  }
-+  auto* bytes = static_cast<uint8_t*>(buffer);
-+  const u32 columns = (std::min)(u32(image_width), stride / 4);
-+  const u32 rows = (std::min)(u32(image_height), height);
++  auto* bytes = static_cast<u8*>(buffer);
++  const u32 columns = std::min(static_cast<u32>(image_width), stride / 4);
++  const u32 rows = std::min(static_cast<u32>(image_height), height);
 +  for (u32 y = 0; y < rows; ++y) {
 +    for (u32 x = 0; x < columns; ++x) {
-+      const uint8_t* texel = rgba.data() + (size_t(y) * size_t(image_width) + x) * 4;
-+      const u32 packed = (u32(texel[3]) << 24) | (u32(texel[2]) << 16) | (u32(texel[1]) << 8) | u32(texel[0]);
-+      rex::memory::store_and_swap<u32>(bytes + size_t(y) * stride + size_t(x) * 4, packed);
++      const u8* texel = pixels + (static_cast<size_t>(y) * static_cast<size_t>(image_width) + x) * 4;
++      const u32 packed = (static_cast<u32>(texel[3]) << 24) | (static_cast<u32>(texel[2]) << 16) |
++                         (static_cast<u32>(texel[1]) << 8) | static_cast<u32>(texel[0]);
++      rex::memory::store_and_swap<u32>(
++          bytes + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4, packed);
 +    }
 +  }
++  stbi_image_free(pixels);
 +}
 +
- u32 XamReadTileToTexture_entry(u32 unknown, u32 title_id, u64 tile_id, u32 user_index,
-                                mapped_void buffer_ptr, u32 stride, u32 height, u32 overlapped_ptr) {
-   // TODO(gibbed): unknown=0,2,3,9
-@@ -696,6 +730,7 @@ u32 XamReadTileToTexture_entry(u32 unknown, u32 title_id, u64 tile_id, u32 user_
+ u32 XamReadTileToTexture_entry([[maybe_unused]] u32 unknown, [[maybe_unused]] u32 title_id,
+                                u64 tile_id, [[maybe_unused]] u32 user_index, MappedVoid buffer_ptr,
+                                u32 stride, u32 height, u32 overlapped_ptr) {
+@@ -719,6 +767,7 @@ u32 XamReadTileToTexture_entry([[maybe_unused]] u32 unknown, [[maybe_unused]] u3
  
-   size_t size = size_t(stride) * size_t(height);
+   size_t size = static_cast<size_t>(stride) * static_cast<size_t>(height);
    std::memset(buffer_ptr, 0xFF, size);
 +  WriteTileImage(buffer_ptr, stride, height, tile_id);
  
    if (overlapped_ptr) {
-     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
+     CurrentTitle().overlapped_dispatcher.Complete(overlapped_ptr,

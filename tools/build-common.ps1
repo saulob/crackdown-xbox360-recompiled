@@ -187,21 +187,6 @@ function Get-PlatformPatches([string]$PatchDir, [string]$Platform) {
     return @($names | ForEach-Object { [pscustomobject]@{ Name = $_; Path = $selected[$_].FullName } })
 }
 
-# The one place that selects the active ReXGlue patch stack and, with it, its baseline.env. Rolling back to the
-# v0.10.0 stack means setting ACTIVE_SDK_STACK=rexglue-sdk in patches\rexglue-sdk-stack.env (docs\rexglue-migration-guide.md,
-# section 6). A tree without the file (a synthetic test tree) uses patches\rexglue-sdk.
-function Get-RexglueStackName([string]$Root) {
-    $selector = Join-Path $Root 'patches\rexglue-sdk-stack.env'
-    if (-not (Test-Path -LiteralPath $selector -PathType Leaf)) { return 'rexglue-sdk' }
-    $name = (Read-KeyValueFile $selector)['ACTIVE_SDK_STACK']
-    if ($name -notmatch '^rexglue-sdk(-v[0-9]+(\.[0-9]+)*)?$') {
-        throw 'patches\rexglue-sdk-stack.env must set ACTIVE_SDK_STACK to rexglue-sdk or rexglue-sdk-vX.Y'
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $Root "patches\$name\baseline.env") -PathType Leaf)) {
-        throw "patches\$name\baseline.env (selected by patches\rexglue-sdk-stack.env) does not exist"
-    }
-    return $name
-}
 
 # KEY=VALUE lines in file order.
 function Read-KeyValueFile([string]$Path) {

@@ -128,7 +128,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
                                   "Reinstall the port.");
       return 1;
     }
-    CrackdownApp app(*guest->image, std::move(startup), args);
+    CrackdownApp app(guest->module(), std::move(startup), args);
     if (app.Init(args)) {
       app.RunSession();
     }
@@ -138,8 +138,8 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
  private:
   enum class LauncherChoice { kNone, kPlay, kRestart, kQuit };
 
-  CrackdownApp(const rex::ppc::PPCImage& image, crackdown::StartupSelection startup, const rex::CLIArgList& args)
-      : TitleApp("crackdown", image), startup_(std::move(startup)), args_(args) {}
+  CrackdownApp(rex::kernel::RecompiledModule& code, crackdown::StartupSelection startup, const rex::CLIArgList& args)
+      : TitleApp("crackdown", code), startup_(std::move(startup)), args_(args) {}
 
   // The launcher runs first, before the title is loaded, and chooses what the process does next.
   void RunSession() {

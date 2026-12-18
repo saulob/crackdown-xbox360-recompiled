@@ -1,62 +1,24 @@
-diff --git a/src/kernel/xam/xam_ui.cpp b/src/kernel/xam/xam_ui.cpp
-index 0000000..1111111 100644
---- a/src/kernel/xam/xam_ui.cpp
-+++ b/src/kernel/xam/xam_ui.cpp
-@@ -9,6 +9,8 @@
-  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
-  */
- 
-+#include <atomic>
-+
- #include <rex/logging.h>
- #include <rex/runtime.h>
- #include <rex/string.h>
-@@ -549,6 +551,34 @@ u32 XamShowCommunitySessionsUI_entry(u32 r3, u32 r4) {
-   return X_ERROR_FUNCTION_FAILED;
- }
- 
-+u32 XamShowMarketplaceUI_entry(u32 user_index, u32 entrypoint, u64 offer_id,
-+                               u32 content_categories) {
-+  static std::atomic<bool> logged{false};
-+  if (!logged.exchange(true)) {
-+    REXKRNL_INFO("XamShowMarketplaceUI: Xbox Marketplace unavailable offline (user={})", user_index);
-+  }
-+  if (auto* ks = REX_KERNEL_STATE()) {
-+    ks->BroadcastNotification(0x00000009, 0);
-+  }
-+  return X_ERROR_FUNCTION_FAILED;
-+}
-+
-+u32 XamShowFriendsUI_entry(u32 user_index) {
-+  static std::atomic<bool> logged{false};
-+  if (!logged.exchange(true)) {
-+    REXKRNL_INFO("XamShowFriendsUI: Xbox Live Friends unavailable offline (user={})", user_index);
-+  }
-+  return X_ERROR_FUNCTION_FAILED;
-+}
-+
-+u32 XamShowGamerCardUIForXUID_entry(u32 user_index, u64 xuid) {
-+  static std::atomic<bool> logged{false};
-+  if (!logged.exchange(true)) {
-+    REXKRNL_INFO("XamShowGamerCardUIForXUID: Xbox Live GamerCard unavailable offline (user={})", user_index);
-+  }
-+  return X_ERROR_FUNCTION_FAILED;
-+}
-+
- uint32_t XamShowMessageBoxUIEx_entry() {
-   // TODO(tomc): implement properly
-   static bool warned = false;
-@@ -571,6 +599,9 @@ REX_EXPORT(__imp__XamShowDeviceSelectorUI, rex::kernel::xam::XamShowDeviceSelect
- REX_EXPORT(__imp__XamShowDirtyDiscErrorUI, rex::kernel::xam::XamShowDirtyDiscErrorUI_entry)
- REX_EXPORT(__imp__XamShowPartyUI, rex::kernel::xam::XamShowPartyUI_entry)
- REX_EXPORT(__imp__XamShowCommunitySessionsUI, rex::kernel::xam::XamShowCommunitySessionsUI_entry)
-+REX_EXPORT(__imp__XamShowMarketplaceUI, rex::kernel::xam::XamShowMarketplaceUI_entry)
-+REX_EXPORT(__imp__XamShowFriendsUI, rex::kernel::xam::XamShowFriendsUI_entry)
-+REX_EXPORT(__imp__XamShowGamerCardUIForXUID, rex::kernel::xam::XamShowGamerCardUIForXUID_entry)
- REX_EXPORT(__imp__XamShowMessageBoxUIEx, rex::kernel::xam::XamShowMessageBoxUIEx_entry)
- 
- REX_EXPORT_STUB(__imp__XamIsGuideDisabled);
-@@ -609,12 +640,10 @@ REX_EXPORT_STUB(__imp__XamShowFitnessWarnAboutTimeUI);
+diff --git a/src/kernel/xam/xam_forwards.cpp b/src/kernel/xam/xam_forwards.cpp
+index a698da5..2b55cd4 100644
+--- a/src/kernel/xam/xam_forwards.cpp
++++ b/src/kernel/xam/xam_forwards.cpp
+@@ -180,6 +180,11 @@ REX_XAM_FORWARD(__imp__XamResetInactivity)
+ REX_XAM_FORWARD(__imp__XamSessionCreateHandle)
+ REX_XAM_FORWARD(__imp__XamSessionRefObjByHandle)
+ REX_XAM_FORWARD(__imp__XamShowCommunitySessionsUI)
++REX_XAM_FORWARD(__imp__XamShowMarketplaceUI)
++REX_XAM_FORWARD(__imp__XamShowFriendsUI)
++REX_XAM_FORWARD(__imp__XamShowGamerCardUIForXUID)
++REX_XAM_FORWARD(__imp__XamUserGetMembershipTierFromXUID)
++REX_XAM_FORWARD(__imp__XamUserGetOnlineCountryFromXUID)
+ REX_XAM_FORWARD(__imp__XamShowDeviceSelectorUI)
+ REX_XAM_FORWARD(__imp__XamShowDirtyDiscErrorUI)
+ REX_XAM_FORWARD(__imp__XamShowKeyboardUI)
+diff --git a/src/kernel/xam/xam_stub.cpp b/src/kernel/xam/xam_stub.cpp
+index e044c21..409e47f 100644
+--- a/src/kernel/xam/xam_stub.cpp
++++ b/src/kernel/xam/xam_stub.cpp
+@@ -1376,12 +1376,10 @@ REX_EXPORT_STUB(__imp__XamShowFitnessWarnAboutTimeUI);
  REX_EXPORT_STUB(__imp__XamShowFofUI);
  REX_EXPORT_STUB(__imp__XamShowForcedNameChangeUI);
  REX_EXPORT_STUB(__imp__XamShowFriendRequestUI);
@@ -69,7 +31,7 @@ index 0000000..1111111 100644
  REX_EXPORT_STUB(__imp__XamShowGamerCardUIForXUIDp);
  REX_EXPORT_STUB(__imp__XamShowGamesUI);
  REX_EXPORT_STUB(__imp__XamShowGenericOnlineAppUI);
-@@ -632,7 +661,6 @@ REX_EXPORT_STUB(__imp__XamShowMarketplaceDownloadItemsUI);
+@@ -1399,7 +1397,6 @@ REX_EXPORT_STUB(__imp__XamShowMarketplaceDownloadItemsUI);
  REX_EXPORT_STUB(__imp__XamShowMarketplaceGetOrderReceipts);
  REX_EXPORT_STUB(__imp__XamShowMarketplacePurchaseOrderUI);
  REX_EXPORT_STUB(__imp__XamShowMarketplacePurchaseOrderUIEx);
@@ -77,74 +39,7 @@ index 0000000..1111111 100644
  REX_EXPORT_STUB(__imp__XamShowMarketplaceUIEx);
  REX_EXPORT_STUB(__imp__XamShowMessageBox);
  REX_EXPORT_STUB(__imp__XamShowMessageComposeUI);
-diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
-index 0000000..1111111 100644
---- a/src/kernel/xam/xam_user.cpp
-+++ b/src/kernel/xam/xam_user.cpp
-@@ -12,8 +12,9 @@
- // Disable warnings about unused parameters for kernel functions
- #pragma GCC diagnostic ignored "-Wunused-parameter"
- 
- #include <algorithm>
-+#include <atomic>
- #include <cstring>
- #include <vector>
- 
- #include <rex/cvar.h>
-@@ -760,6 +761,33 @@ u32 XamSessionRefObjByHandle_entry(u32 handle, mapped_u32 obj_ptr) {
-   return X_ERROR_SUCCESS;
- }
- 
-+u32 XamUserCreateStatsEnumerator_entry(u32 title_id, u32 mode, u32 pivot, u32 num_rows,
-+                                       u32 num_specs, mapped_void specs,
-+                                       mapped_u32 buffer_size_ptr, mapped_u32 handle_ptr) {
-+  if (buffer_size_ptr) {
-+    *buffer_size_ptr = 0;
-+  }
-+  if (handle_ptr) {
-+    *handle_ptr = X_INVALID_HANDLE_VALUE;
-+  }
-+  if (!buffer_size_ptr || !handle_ptr) {
-+    return X_ERROR_INVALID_PARAMETER;
-+  }
-+  static std::atomic<bool> logged{false};
-+  if (!logged.exchange(true)) {
-+    REXKRNL_INFO("XamUserCreateStatsEnumerator: Xbox Live leaderboards unavailable offline");
-+  }
-+  return X_ERROR_NOT_LOGGED_ON;
-+}
-+
-+u32 XamUserGetMembershipTierFromXUID_entry(u64 xuid) {
-+  return 0;
-+}
-+
-+u32 XamUserGetOnlineCountryFromXUID_entry(u64 xuid) {
-+  return 0;
-+}
-+
- }  // namespace xam
- }  // namespace kernel
- }  // namespace rex
-@@ -793,20 +820,23 @@ REX_EXPORT(__imp__XamReadTileToTexture, rex::kernel::xam::XamReadTileToTexture_e
- REX_EXPORT(__imp__XamWriteGamerTile, rex::kernel::xam::XamWriteGamerTile_entry)
- REX_EXPORT(__imp__XamSessionCreateHandle, rex::kernel::xam::XamSessionCreateHandle_entry)
- REX_EXPORT(__imp__XamSessionRefObjByHandle, rex::kernel::xam::XamSessionRefObjByHandle_entry)
-+REX_EXPORT(__imp__XamUserCreateStatsEnumerator,
-+           rex::kernel::xam::XamUserCreateStatsEnumerator_entry)
-+REX_EXPORT(__imp__XamUserGetMembershipTierFromXUID,
-+           rex::kernel::xam::XamUserGetMembershipTierFromXUID_entry)
-+REX_EXPORT(__imp__XamUserGetOnlineCountryFromXUID,
-+           rex::kernel::xam::XamUserGetOnlineCountryFromXUID_entry)
- 
- REX_EXPORT_STUB(__imp__XamUserAddRecentPlayer);
- REX_EXPORT_STUB(__imp__XamUserAllowedToPostToSocialNetwork);
- REX_EXPORT_STUB(__imp__XamUserCreateAvatarAssetEnumerator);
- REX_EXPORT_STUB(__imp__XamUserCreatePlayerEnumerator);
--REX_EXPORT_STUB(__imp__XamUserCreateStatsEnumerator);
- REX_EXPORT_STUB(__imp__XamUserCreateTitlesPlayedEnumerator);
- REX_EXPORT_STUB(__imp__XamUserFlushLogonQueue);
- REX_EXPORT_STUB(__imp__XamUserGetAge);
- REX_EXPORT_STUB(__imp__XamUserGetAgeGroup);
+@@ -1473,8 +1470,6 @@ REX_EXPORT_STUB_RETURN(__imp__XamUserGetAgeGroup, rex::kernel::X_ERROR_FUNCTION_
  REX_EXPORT_STUB(__imp__XamUserGetCachedUserFlags);
  REX_EXPORT_STUB(__imp__XamUserGetDeviceId);
  REX_EXPORT_STUB(__imp__XamUserGetIndexFromXUID);
@@ -152,3 +47,79 @@ index 0000000..1111111 100644
 -REX_EXPORT_STUB(__imp__XamUserGetOnlineCountryFromXUID);
  REX_EXPORT_STUB(__imp__XamUserGetOnlineLanguageFromXUID);
  REX_EXPORT_STUB(__imp__XamUserGetOnlineXUIDFromOfflineXUID);
+ REX_EXPORT_STUB(__imp__XamUserGetReportingInfo);
+diff --git a/src/xam/xam_ui.cpp b/src/xam/xam_ui.cpp
+index ccb10f2..6c7e5e0 100644
+--- a/src/xam/xam_ui.cpp
++++ b/src/xam/xam_ui.cpp
+@@ -391,6 +391,34 @@ u32 XamShowCommunitySessionsUI_entry([[maybe_unused]] u32 r3, [[maybe_unused]] u
+   return kernel::X_ERROR_FUNCTION_FAILED;
+ }
+ 
++u32 XamShowMarketplaceUI_entry(u32 user_index, [[maybe_unused]] u32 entrypoint,
++                               [[maybe_unused]] u64 offer_id,
++                               [[maybe_unused]] u32 content_categories) {
++  static std::atomic<bool> logged{false};
++  if (!logged.exchange(true)) {
++    REXXAM_INFO("XamShowMarketplaceUI: Xbox Marketplace unavailable offline (user={})", user_index);
++  }
++  CurrentTitle().notifier.BroadcastNotification(0x00000009, 0);
++  return kernel::X_ERROR_FUNCTION_FAILED;
++}
++
++u32 XamShowFriendsUI_entry(u32 user_index) {
++  static std::atomic<bool> logged{false};
++  if (!logged.exchange(true)) {
++    REXXAM_INFO("XamShowFriendsUI: Xbox Live Friends unavailable offline (user={})", user_index);
++  }
++  return kernel::X_ERROR_FUNCTION_FAILED;
++}
++
++u32 XamShowGamerCardUIForXUID_entry(u32 user_index, [[maybe_unused]] u64 xuid) {
++  static std::atomic<bool> logged{false};
++  if (!logged.exchange(true)) {
++    REXXAM_INFO("XamShowGamerCardUIForXUID: Xbox Live GamerCard unavailable offline (user={})",
++                user_index);
++  }
++  return kernel::X_ERROR_FUNCTION_FAILED;
++}
++
+ }  // namespace xam
+ }  // namespace rex
+ 
+@@ -401,4 +429,7 @@ REX_XAM_BODY(__imp__XamShowDeviceSelectorUI, rex::xam::XamShowDeviceSelectorUI_e
+ REX_XAM_BODY(__imp__XamShowDirtyDiscErrorUI, rex::xam::XamShowDirtyDiscErrorUI_entry)
+ REX_XAM_BODY(__imp__XamShowPartyUI, rex::xam::XamShowPartyUI_entry)
+ REX_XAM_BODY(__imp__XamShowCommunitySessionsUI, rex::xam::XamShowCommunitySessionsUI_entry)
++REX_XAM_BODY(__imp__XamShowMarketplaceUI, rex::xam::XamShowMarketplaceUI_entry)
++REX_XAM_BODY(__imp__XamShowFriendsUI, rex::xam::XamShowFriendsUI_entry)
++REX_XAM_BODY(__imp__XamShowGamerCardUIForXUID, rex::xam::XamShowGamerCardUIForXUID_entry)
+ REX_XAM_BODY(__imp__XamShowMessageBoxUIEx, rex::xam::XamShowMessageBoxUIEx_entry)
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 5ac1e18..cf90141 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -833,6 +833,14 @@ u32 XamSessionRefObjByHandle_entry(u32 handle, MappedU32 obj_ptr) {
+   return kernel::X_ERROR_SUCCESS;
+ }
+ 
++u32 XamUserGetMembershipTierFromXUID_entry([[maybe_unused]] u64 xuid) {
++  return 0;
++}
++
++u32 XamUserGetOnlineCountryFromXUID_entry([[maybe_unused]] u64 xuid) {
++  return 0;
++}
++
+ }  // namespace xam
+ }  // namespace rex
+ 
+@@ -860,6 +868,8 @@ REX_XAM_BODY(__imp__XamUserCreateAchievementEnumerator,
+ REX_XAM_BODY(__imp__XamUserCreateStatsEnumerator, rex::xam::XamUserCreateStatsEnumerator_entry)
+ REX_XAM_BODY(__imp__XamParseGamerTileKey, rex::xam::XamParseGamerTileKey_entry)
+ REX_XAM_BODY(__imp__XamReadTileToTexture, rex::xam::XamReadTileToTexture_entry)
++REX_XAM_BODY(__imp__XamUserGetMembershipTierFromXUID, rex::xam::XamUserGetMembershipTierFromXUID_entry)
++REX_XAM_BODY(__imp__XamUserGetOnlineCountryFromXUID, rex::xam::XamUserGetOnlineCountryFromXUID_entry)
+ REX_XAM_BODY(__imp__XamWriteGamerTile, rex::xam::XamWriteGamerTile_entry)
+ REX_XAM_BODY(__imp__XamSessionCreateHandle, rex::xam::XamSessionCreateHandle_entry)
+ REX_XAM_BODY(__imp__XamSessionRefObjByHandle, rex::xam::XamSessionRefObjByHandle_entry)

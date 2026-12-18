@@ -530,6 +530,19 @@ void TestStencilTileWrapRuns() {
 // ---------------------------------------------------------------------------
 // 6. Lote 6 SDK patch contracts, patched source verification & defaults
 // ---------------------------------------------------------------------------
+// A backend IssueDraw with the shared gather: no remembered residency, vertex ranges may be streamed, memexport
+// ranges may not, and a refused request fails the draw instead of drawing from unbacked memory.
+void CheckGatheredVertexResidency(const std::string& command_processor) {
+  CHECK(Has(command_processor, "constexpr u64 kNoVertexBuffersInSync[2] = {};"));
+  CHECK(Has(command_processor, "constant_map_vertex.vertex_fetch_bitmap, kNoVertexBuffersInSync,"));
+  CHECK(Has(command_processor, "GetXenosSettings().allow_invalid_fetch_constants.Get(),"));
+  CHECK(Has(command_processor, "shared_memory_->RequestRanges(draw_request_ranges_.data(), vertex_range_count, true)"));
+  CHECK(Has(command_processor, "draw_request_ranges_.size() - vertex_range_count)) {"));
+  CHECK(!Has(command_processor, "vertex_buffers_in_sync_"));
+  CHECK(!Has(command_processor, "InvalidateVertexBufferResidency"));
+  CHECK(!Has(command_processor, "InvalidateAllVertexBufferResidency"));
+}
+
 void TestLote6PatchesAndDefaults() {
   // Verify all 10 new Lote 6 patches exist and have expected contents.
   const std::string p133 = ReadPatch("0133-d3d12-index-buffer-view-memo.windows.patch");
@@ -544,11 +557,20 @@ void TestLote6PatchesAndDefaults() {
   const std::string p142 = ReadPatch("0142-gpu-plugin-thinlto.linux.patch");
 
   CHECK(Has(p133, "current_index_buffer_view_") && Has(p133, "start_index = guest_index_base >> index_size_log2"));
-  CHECK(Has(p134, "u64 vertex_buffers_resident[2] = {};") && !Has(p134, "vfetch_request_size = 0"));
+  // IssueDraw gathers through GatherVertexFetchRanges and 0134/0137 hand it an empty cross-draw bitmap, so residency
+  // is never remembered between draws.
+  CHECK(Has(p134, "constexpr u64 kNoVertexBuffersInSync[2] = {};") &&
+        Has(p137, "constexpr u64 kNoVertexBuffersInSync[2] = {};"));
+  CHECK(Has(p134, "-  InvalidateAllVertexBufferResidency();") && Has(p137, "-  InvalidateAllVertexBufferResidency();"));
+  for (const std::string* patch : {&p134, &p137}) {
+    CHECK(Has(*patch, "-    InvalidateVertexBufferResidency(") && Has(*patch, "-    InvalidateVertexBufferResidencyRange("));
+    CHECK(Has(*patch, "-  vertex_buffers_in_sync_[0] |= vfetch_gathered[0];") &&
+          Has(*patch, "-  vertex_buffers_in_sync_[1] |= vfetch_gathered[1];"));
+    CHECK(!Has(*patch, "+  vertex_buffers_in_sync_") && !Has(*patch, "+    vertex_buffers_in_sync_"));
+  }
   CHECK(Has(p135, "REX_SETTING(bool, gpu_stream_dynamic_pages, false,") &&
         Has(p135, "REX_SETTING(bool, gpu_stream_skip_unchanged, true,"));
   CHECK(Has(p136, "CopyPagesForUpload") && Has(p136, "OnGuestFrameEnd("));
-  CHECK(Has(p137, "u64 vertex_buffers_resident[2] = {};"));
   CHECK(Has(p138, "CopyPagesForUpload") && Has(p138, "OnGuestFrameEnd("));
   CHECK(Has(p139, "gpu_skip_unchanged_constant_writes") && Has(p139, "StoreSwappedRegisters"));
   CHECK(Has(p140, "CopyUsedFloatConstants"));
@@ -562,11 +584,9 @@ void TestLote6PatchesAndDefaults() {
   const std::string d3d12_cp = ReadSdkFile("src/gpu/xenos/d3d12/command_processor.cpp");
   const std::string d3d12_settings = ReadSdkFile("src/gpu/xenos/host/d3d12/d3d12_settings.h");
   CHECK(Has(d3d12_cp, "current_index_buffer_view_ = index_buffer_view;"));
-  CHECK(Has(d3d12_cp, "u64 vertex_buffers_resident[2] = {};"));
-  // Lote 2 size-0 kInvalidVertex 4 KiB backing preserved alongside allow_streamed=true!
-  CHECK(Has(d3d12_cp, "vfetch_request_size = 4096;") &&
-        Has(d3d12_cp, "shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_request_size,"));
+  CheckGatheredVertexResidency(d3d12_cp);
 #endif
+  CheckGatheredVertexResidency(ReadSdkFile("src/gpu/xenos/vulkan/command_processor.cpp"));
   CHECK(Has(xenos_settings, "REX_SETTING(bool, gpu_skip_unchanged_constant_writes, true,"));
 #if defined(_WIN32)
   CHECK(Has(d3d12_settings, "REX_SETTING(bool, async_submission, true,"));

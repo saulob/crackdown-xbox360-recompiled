@@ -9,21 +9,15 @@ Xenia's RtlCompareStringN does. Before, "abc" (3) and "abcd" (4) compared equal.
 function; the change only affects titles that do.
 
 diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
-index ddae230..fbc068b 100644
+index 80922c6..a08f039 100644
 --- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
 +++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
-@@ -120,10 +120,14 @@ u32 RtlCompareStringN_entry(mapped_string string_1, u32 string_1_len, mapped_str
-   if (string_2_len == 0xFFFF) {
-     len2 = uint32_t(std::strlen(string_2));
-   }
--  auto len = std::min(string_1_len, string_2_len);
-+  auto len = std::min(len1, len2);
+@@ -146,6 +146,9 @@ u32 RtlCompareStringN_entry(MappedString string_1, u32 string_1_len, MappedStrin
  
-   int ret = case_insensitive ? rex::string::compare_case_n(string_1, string_2, len)
+   int ret = case_insensitive ? rex::string::CompareIgnoreCaseN(string_1, string_2, len)
                               : std::strncmp(string_1, string_2, len);
-+  // Equal over the shorter length: the shorter string sorts first.
 +  if (ret == 0) {
-+    ret = int(len1) - int(len2);
++    ret = static_cast<int>(len1) - static_cast<int>(len2);
 +  }
  
    return ret;

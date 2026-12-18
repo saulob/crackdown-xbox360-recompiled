@@ -1,23 +1,14 @@
-diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
---- a/src/graphics/command_processor.cpp
-+++ b/src/graphics/command_processor.cpp
-@@ -206,6 +206,9 @@ void CommandProcessor::Shutdown() {
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f85f0bc..7b2a9b9 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -192,6 +192,9 @@ void CommandProcessor::Shutdown() {
    if (write_ptr_index_event_) {
      write_ptr_index_event_->Set();
    }
 +  if (guest_progress_event_) {
 +    guest_progress_event_->Set();
 +  }
-   if (worker_thread_) {
-     worker_thread_->Wait(0, 0, 0, nullptr);
-     worker_thread_.reset();
-@@ -1137,6 +1140,9 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
-         }
-       } else {
-         rex::thread::MaybeYield();
-+        if (!worker_running_) {
-+          return false;
-+        }
-       }
-     }
-   } while (!matched);
+   worker_thread_ = ScopeGuard();
+ }
+ 

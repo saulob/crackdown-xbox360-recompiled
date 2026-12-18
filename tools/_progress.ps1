@@ -7,6 +7,7 @@ $script:ProgressConfidence = 0.75
 $script:ProgressUnknown = 15
 $script:RegressionFactor = 1.5
 $script:RegressionSeconds = 10
+$script:ProgressMinBase = 2      # seconds a duration needs before a percentage of it is shown or a regression is judged
 
 function Format-Count([double]$Value) {
     ([long][Math]::Max(0, [Math]::Floor($Value))).ToString('N0', [cultureinfo]::InvariantCulture)
@@ -114,6 +115,8 @@ function New-ProgressReporter($Groups, [double]$Now, [bool]$Interactive, [script
         Tick = 0
         Width = 0
         Write = $Write
+        EtaSink = $null
+        LastEta = -10.0
     }
 }
 
@@ -238,6 +241,7 @@ function Start-ProgressGroup($R, [string]$Name, [double]$Now, [switch]$Backgroun
     $R.Tick = 0
     & $R.Write (Format-ProgressLine $R $Now) $false
     $R.LastEmit = $Now
+    Send-ProgressEta $R $Now
 }
 
 function Set-ProgressChecks($R, [double]$Now, $Checks, $Expected = $null, [bool]$Estimate = $false, [string]$Detail = '', [string]$Name = '') {
@@ -250,8 +254,18 @@ function Set-ProgressChecks($R, [double]$Now, $Checks, $Expected = $null, [bool]
     return Update-Progress $R $Now
 }
 
+# The estimate for a parent run that draws its own progress area: one marker line, at most every two seconds.
+function Send-ProgressEta($R, [double]$Now) {
+    if (-not $R.EtaSink -or ($Now - $R.LastEta) -lt 2) { return }
+    $R.LastEta = $Now
+    $eta = Get-ProgressEta $R $Now
+    $finish = Format-Finish $R.StartClock.AddSeconds((ConvertTo-SafeSeconds ($Now - $R.RunStart))) $eta
+    & $R.EtaSink ('@@crackdown-eta|{0}|{1}' -f (Format-Eta $eta), $finish)
+}
+
 function Update-Progress($R, [double]$Now, [switch]$Force) {
     if ((Get-RunningGroups $R).Count -eq 0) { return $false }
+    Send-ProgressEta $R $Now
     if (-not $Force -and ($Now - $R.LastEmit) -lt ($R.Interval - 0.05)) { return $false }
     Write-ProgressUpdate $R $Now
     return $true
@@ -280,14 +294,16 @@ function Get-SlowestGroups($R, [int]$Count = 10) {
 
 function Get-Regressions($R) {
     return , @($R.Groups | Where-Object {
-        $_.State -eq 'PASS' -and $_.Known -and $_.Seconds -gt $_.Estimate * $script:RegressionFactor -and $_.Seconds - $_.Estimate -ge $script:RegressionSeconds
+        $_.State -eq 'PASS' -and $_.Known -and $_.Estimate -ge $script:ProgressMinBase -and $_.Seconds -gt $_.Estimate * $script:RegressionFactor -and $_.Seconds - $_.Estimate -ge $script:RegressionSeconds
     })
 }
 
+# A percentage against a duration of about nothing means nothing: under $script:ProgressMinBase only the difference is shown.
 function Format-Change([double]$Seconds, [double]$Previous) {
     $delta = $Seconds - $Previous
     $sign = if ($delta -lt 0) { '-' } else { '+' }
-    $percent = if ($Previous -gt 0) { (100.0 * [Math]::Abs($delta) / $Previous).ToString('0.0', [cultureinfo]::InvariantCulture) } else { '0.0' }
+    if ($Previous -lt $script:ProgressMinBase) { return '{0}{1}' -f $sign, (Format-Elapsed ([Math]::Abs($delta))) }
+    $percent = (100.0 * [Math]::Abs($delta) / $Previous).ToString('0.0', [cultureinfo]::InvariantCulture)
     return '{0}{1}, {0}{2}%' -f $sign, (Format-Elapsed ([Math]::Abs($delta))), $percent
 }
 

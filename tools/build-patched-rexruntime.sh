@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Builds the ReXGlue Linux runtime from the pinned source with this project's patches and installs it into an extracted
-# linux-amd64 SDK folder: the modular libraries of v0.12.0 (Release and RelWithDebInfo), or librexruntime.so and
-# librexgpu-xenos.so of the v0.10.0 rollback stack. Which stack and baseline apply is selected in one place,
-# patches/rexglue-sdk-stack.env (tools/rexglue-stack.sh).
+# linux-amd64 SDK folder: the libraries baseline.env lists (Release and RelWithDebInfo). The patches and baseline.env are
+# in patches/rexglue-sdk (tools/rexglue-stack.sh).
 # tools/build.sh and tools/package-linux.sh run this themselves, and the CMake build checks the SDK with --check; see
 # docs/build-workflow.md.
 #
@@ -26,8 +25,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=rexglue-stack.sh
 . "$ROOT/tools/rexglue-stack.sh"
-STACK="$(rexglue_stack_name "$ROOT")" || exit 1
-PATCH_DIR="$ROOT/patches/$STACK"
+PATCH_DIR="$(rexglue_patch_dir "$ROOT")" || exit 1
 BASELINE_FILE="$PATCH_DIR/baseline.env"
 PATCH_PLATFORM=linux
 STAMP_NAME=rexruntime-patch.txt
@@ -37,8 +35,6 @@ CXX=clang++-20
 BUILD_FLAGS=-march=x86-64-v2
 LINK_RPATH='$ORIGIN:$ORIGIN/../lib'
 BUILD_CONFIGS=(RelWithDebInfo Release)
-# The v0.10.0 runtime loads the GPU plugin through these.
-PLUGIN_ENTRY_POINTS=(rex_gpu_abi_version rex_gpu_create)
 # Libraries a ReXGlue library may need besides the ones this script manages.
 SYSTEM_NEEDED=(libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1
   libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libwayland-client.so.0)
@@ -50,42 +46,34 @@ SDK_TAG="$(baseline SDK_TAG)"
 SDK_COMMIT="$(baseline SDK_COMMIT)"
 SDK_REPO="$(baseline SDK_REPO)"
 [ -n "$SDK_VERSION" ] && [ -n "$SDK_TAG" ] && [ -n "$SDK_COMMIT" ] && [ -n "$SDK_REPO" ] ||
-  fail "patches/$STACK/baseline.env lacks the SDK pin"
+  fail "patches/rexglue-sdk/baseline.env lacks the SDK pin"
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 text_sha() { sha256sum | cut -d' ' -f1; }
 join_by() { local IFS="$1"; shift; echo "$*"; }
 
 # The managed libraries. LIBS are the paths in the SDK folder for Release and RelWithDebInfo; PATCHED_LIBS are those a
 # patched install must not share with the stock release; BUILD_TARGETS are the CMake targets that produce them.
-MODULAR=0
-rexglue_runtime_modular "$BASELINE_FILE" && MODULAR=1
 LIBS=()
 PATCHED_LIBS=()
 BUILD_TARGETS=()
-if [ "$MODULAR" = 1 ]; then
-  omits=",$(baseline SDK_RELEASE_OMITS),"
-  patched=",$(baseline SDK_LINUX_PATCHED_MODULES),"
-  for module in $(baseline SDK_LINUX_MODULES | tr ',' ' '); do
-    target="$module"
-    [ "$module" != SDL3 ] || target=SDL3-shared
-    BUILD_TARGETS+=("$target")
-    for suffix in "" rd; do
-      case "$omits" in *",$module,"*) [ -n "$suffix" ] || continue ;; esac
-      if [ "$module" = SDL3 ]; then file="libSDL3$suffix.so.0"; else file="lib$module$suffix.so"; fi
-      LIBS+=("lib/$file")
-      case "$patched" in *",$module,"*) PATCHED_LIBS+=("lib/$file") ;; esac
-    done
+omits=",$(baseline SDK_RELEASE_OMITS),"
+patched=",$(baseline SDK_LINUX_PATCHED_MODULES),"
+for module in $(baseline SDK_LINUX_MODULES | tr ',' ' '); do
+  target="$module"
+  [ "$module" != SDL3 ] || target=SDL3-shared
+  BUILD_TARGETS+=("$target")
+  for suffix in "" rd; do
+    case "$omits" in *",$module,"*) [ -n "$suffix" ] || continue ;; esac
+    if [ "$module" = SDL3 ]; then file="libSDL3$suffix.so.0"; else file="lib$module$suffix.so"; fi
+    LIBS+=("lib/$file")
+    case "$patched" in *",$module,"*) PATCHED_LIBS+=("lib/$file") ;; esac
   done
-  for static in $(baseline SDK_LINUX_STATIC_LIBS | tr ',' ' '); do
-    BUILD_TARGETS+=("$static")
-    LIBS+=("lib/lib$static.a" "lib/lib${static}rd.a")
-  done
-else
-  LIBS=(lib/librexruntime.so lib/librexruntimerd.so lib/librexgpu-xenos.so lib/librexgpu-xenosrd.so)
-  PATCHED_LIBS=("${LIBS[@]}")
-  BUILD_TARGETS=(rexruntime rexgpu-xenos)
-fi
-[ "${#LIBS[@]}" -gt 0 ] || fail "patches/$STACK/baseline.env lists no Linux libraries"
+done
+for static in $(baseline SDK_LINUX_STATIC_LIBS | tr ',' ' '); do
+  BUILD_TARGETS+=("$static")
+  LIBS+=("lib/lib$static.a" "lib/lib${static}rd.a")
+done
+[ "${#LIBS[@]}" -gt 0 ] || fail "patches/rexglue-sdk/baseline.env lists no Linux libraries"
 
 # The patches in the order they are applied: NNNN-name.patch applies everywhere, NNNN-name.windows.patch only on
 # Windows and NNNN-name.linux.patch only here. Sorted by name; the numbers are unique, so the order is unambiguous.
@@ -98,10 +86,10 @@ collect_patches() {
   for file in "$PATCH_DIR"/*.patch; do
     name="$(basename "$file")"
     [[ "$name" =~ ^([0-9]{4})-[a-z0-9]+(-[a-z0-9]+)*(\.(windows|linux))?\.patch$ ]] ||
-      fail "patches/$STACK/$name is not named NNNN-name[.windows|.linux].patch"
+      fail "patches/rexglue-sdk/$name is not named NNNN-name[.windows|.linux].patch"
     number="${BASH_REMATCH[1]}"
     [ -z "${numbers[$number]:-}" ] ||
-      fail "patches/$STACK/$name and ${numbers[$number]} share the number $number"
+      fail "patches/rexglue-sdk/$name and ${numbers[$number]} share the number $number"
     numbers[$number]="$name"
     case "$name" in
       *.windows.patch) ;;
@@ -109,7 +97,7 @@ collect_patches() {
     esac
   done
   shopt -u nullglob
-  [ "${#names[@]}" -gt 0 ] || fail "no patches in patches/$STACK"
+  [ "${#names[@]}" -gt 0 ] || fail "no patches in patches/rexglue-sdk"
   mapfile -t PATCHES < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort)
 }
 collect_patches
@@ -120,12 +108,10 @@ patch_set_sha() {  # every patch's name and hash, in order
   local name
   for name in "${PATCHES[@]}"; do echo "$name $(sha "$PATCH_DIR/$name")"; done | text_sha
 }
-header_leaves() {  # the SDK headers the patches add or change (modular stacks only)
+header_leaves() {  # the SDK headers the patches add or change
   local name
-  [ "$MODULAR" = 1 ] || return 0
   for name in "${PATCHES[@]}"; do sed -n 's|^diff --git a/\(include/rex/[^ ]*\) b/.*|\1|p' "$PATCH_DIR/$name"; done | LC_ALL=C sort -u
 }
-stock_pattern() { if [ "$MODULAR" = 1 ]; then echo '^SHA256_lib/lib'; else echo '^SHA256_lib/librex'; fi; }
 inputs_sha() {  # everything the installed files are built from
   {
     echo "sdk_version=$SDK_VERSION"
@@ -135,15 +121,13 @@ inputs_sha() {  # everything the installed files are built from
     echo "compiler=$(compiler)"
     echo "build_flags=$BUILD_FLAGS"
     echo "link_rpath=$LINK_RPATH"
-    echo "stock_files=$(grep -E "$(stock_pattern)" "$BASELINE_FILE" | tr -d '\r' | LC_ALL=C sort | text_sha)"
+    echo "stock_files=$(grep -E '^SHA256_lib/lib' "$BASELINE_FILE" | tr -d '\r' | LC_ALL=C sort | text_sha)"
     echo "build_targets=$(join_by , "${BUILD_TARGETS[@]}")"
     echo "build_configs=$(join_by , "${BUILD_CONFIGS[@]}")"
-    if [ "$MODULAR" = 1 ]; then
-      echo "layout=modular"
-      echo "layout_files=$(join_by , "${LIBS[@]}")"
-      echo "layout_patched=$(join_by , "${PATCHED_LIBS[@]}")"
-      echo "layout_headers=$(header_leaves | tr '\n' ',')"
-    fi
+    echo "layout=modular"
+    echo "layout_files=$(join_by , "${LIBS[@]}")"
+    echo "layout_patched=$(join_by , "${PATCHED_LIBS[@]}")"
+    echo "layout_headers=$(header_leaves | tr '\n' ',')"
     local name
     for name in "${PATCHES[@]}"; do echo "patch $name $(sha "$PATCH_DIR/$name")"; done
   } | text_sha
@@ -151,7 +135,7 @@ inputs_sha() {  # everything the installed files are built from
 official_sha() {  # lib: the SHA-256 of the stock release file, lower case
   local hash
   hash="$(baseline "SHA256_$1" | tr 'A-F' 'a-f')"
-  [ -n "$hash" ] || fail "patches/$STACK/baseline.env has no stock hash for $1"
+  [ -n "$hash" ] || fail "patches/rexglue-sdk/baseline.env has no stock hash for $1"
   echo "$hash"
 }
 is_patched_lib() {  # lib
@@ -194,7 +178,7 @@ sdk_identity_problems() {  # SDK_DIR
   if [ "$(printf '%s\n' "$versions" | sed '/^$/d' | wc -l)" -gt 1 ]; then
     echo "  mixed ReXGlue versions in $sdk: package $package, config $config, headers $header"
   elif [ -n "$versions" ] && [ "$versions" != "$SDK_VERSION" ]; then
-    echo "  wrong ReXGlue baseline: $sdk holds ReXGlue $versions; patches/$STACK selects $SDK_VERSION"
+    echo "  wrong ReXGlue baseline: $sdk holds ReXGlue $versions; patches/rexglue-sdk pins $SDK_VERSION"
   fi
 }
 
@@ -203,7 +187,6 @@ sdk_identity_problems() {  # SDK_DIR
 # newer glibc than the one the runtime is built on.
 sdl3_aliases() {  # SDK_DIR: "ALIAS_PATH MAIN_LEAF" for every other name the SDK's SDL3 files carry
   local sdk="$1" suffix path
-  [ "$MODULAR" = 1 ] || return 0
   for suffix in "" rd; do
     [ -f "$sdk/lib/libSDL3$suffix.so.0" ] || continue
     for path in "$sdk/lib/libSDL3$suffix.so" "$sdk"/lib/libSDL3$suffix.so.[0-9]*.[0-9]*.[0-9]*; do
@@ -216,16 +199,10 @@ sdl3_aliases() {  # SDK_DIR: "ALIAS_PATH MAIN_LEAF" for every other name the SDK
 check_stamp() {  # SDK_DIR
   local sdk="$1" stamp="$1/$STAMP_NAME" problems=0 lib actual line identity listed leaf
   command -v "$CXX" >/dev/null || { echo "  $CXX not found" >&2; return 1; }
-  if [ "$MODULAR" = 1 ]; then
-    identity="$(sdk_identity_problems "$sdk")"
-    if [ -n "$identity" ]; then echo "$identity" >&2; return 1; fi
-  fi
+  identity="$(sdk_identity_problems "$sdk")"
+  if [ -n "$identity" ]; then echo "$identity" >&2; return 1; fi
   if [ ! -f "$stamp" ]; then
-    if [ "$MODULAR" = 1 ]; then
-      echo "  ReXGlue $SDK_VERSION patched runtime is not built yet: $STAMP_NAME is missing in $sdk (run tools/build-patched-rexruntime.sh $sdk)" >&2
-    else
-      echo "  $STAMP_NAME is missing" >&2
-    fi
+    echo "  ReXGlue $SDK_VERSION patched runtime is not built yet: $STAMP_NAME is missing in $sdk (run tools/build-patched-rexruntime.sh $sdk)" >&2
     return 1
   fi
   while IFS= read -r line; do
@@ -247,25 +224,23 @@ check_stamp() {  # SDK_DIR
       echo "  $lib is the stock ReXGlue release file" >&2; problems=1
     fi
   done
-  if [ "$MODULAR" = 1 ]; then
-    while read -r alias main; do
-      [ -n "$alias" ] || continue
-      [ "$(sha "$alias")" = "$(sha "$sdk/lib/$main")" ] ||
-        { echo "  ${alias#"$sdk"/} is not the rebuilt $main (run tools/build-patched-rexruntime.sh $sdk)" >&2; problems=1; }
-    done < <(sdl3_aliases "$sdk")
-    for leaf in $(header_leaves); do
-      grep -q "^[0-9a-f]\{64\}  $leaf\$" "$stamp" || { echo "  header $leaf is not in $STAMP_NAME" >&2; problems=1; continue; }
-      [ -f "$sdk/$leaf" ] || { echo "  missing header: $leaf" >&2; problems=1; continue; }
-      grep -qx "$(sha "$sdk/$leaf")  $leaf" "$stamp" || { echo "  header $leaf does not match the patched build" >&2; problems=1; }
-    done
-    listed="$(sed -n 's/^[0-9a-f]\{64\}  //p' "$stamp" | LC_ALL=C sort)"
-    for leaf in $listed; do
-      case " ${LIBS[*]} $(header_leaves | tr '\n' ' ')" in
-        *" $leaf "*) ;;
-        *) echo "  $STAMP_NAME lists $leaf, which is not part of this runtime" >&2; problems=1 ;;
-      esac
-    done
-  fi
+  while read -r alias main; do
+    [ -n "$alias" ] || continue
+    [ "$(sha "$alias")" = "$(sha "$sdk/lib/$main")" ] ||
+      { echo "  ${alias#"$sdk"/} is not the rebuilt $main (run tools/build-patched-rexruntime.sh $sdk)" >&2; problems=1; }
+  done < <(sdl3_aliases "$sdk")
+  for leaf in $(header_leaves); do
+    grep -q "^[0-9a-f]\{64\}  $leaf\$" "$stamp" || { echo "  header $leaf is not in $STAMP_NAME" >&2; problems=1; continue; }
+    [ -f "$sdk/$leaf" ] || { echo "  missing header: $leaf" >&2; problems=1; continue; }
+    grep -qx "$(sha "$sdk/$leaf")  $leaf" "$stamp" || { echo "  header $leaf does not match the patched build" >&2; problems=1; }
+  done
+  listed="$(sed -n 's/^[0-9a-f]\{64\}  //p' "$stamp" | LC_ALL=C sort)"
+  for leaf in $listed; do
+    case " ${LIBS[*]} $(header_leaves | tr '\n' ' ')" in
+      *" $leaf "*) ;;
+      *) echo "  $STAMP_NAME lists $leaf, which is not part of this runtime" >&2; problems=1 ;;
+    esac
+  done
   return "$problems"
 }
 
@@ -340,9 +315,8 @@ stock_file() {  # SDK_DIR LEAF OUT_FILE: one stock release file, from the SDK do
 }
 
 # Release libraries the test programs of BUILD_DIR must load.
-runtime_marker() { if [ "$MODULAR" = 1 ]; then echo '[librexbase.so]'; else echo '[librexruntime.so]'; fi; }
 require_release_build() {  # BUILD_DIR TEST: the test must load the Release runtime the stamp records
-  readelf -d "$1/$2" | grep -qF "$(runtime_marker)" || fail "$1 is not a Release project build"
+  readelf -d "$1/$2" | grep -qF '[librexbase.so]' || fail "$1 is not a Release project build"
 }
 stage_runtime() {  # SDK_DIR STAGE_DIR: the Release runtime libraries, as the SDK stages them
   local name
@@ -443,13 +417,11 @@ SDK="${1:-}"
   fail "usage: $0 SDK_DIR [WORK_DIR] (SDK_DIR is the extracted linux-amd64 SDK)"
 SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE" "${2:-}")" || exit 1
 
-for tool in git "$CC" "$CXX" cmake ninja sha256sum readelf nm; do
+for tool in git "$CC" "$CXX" cmake ninja sha256sum readelf; do
   command -v "$tool" >/dev/null || fail "$tool not found"
 done
-if [ "$MODULAR" = 1 ]; then
-  identity="$(sdk_identity_problems "$SDK")"
-  [ -z "$identity" ] || { echo "$identity" >&2; fail "$SDK is not the ReXGlue $SDK_VERSION SDK this stack builds against"; }
-fi
+identity="$(sdk_identity_problems "$SDK")"
+[ -z "$identity" ] || { echo "$identity" >&2; fail "$SDK is not the ReXGlue $SDK_VERSION SDK these patches build against"; }
 
 if [ -e "$SRC" ] && [ ! -d "$SRC/.git" ] && [ -n "$(ls -A "$SRC" 2>/dev/null)" ]; then
   fail "$SRC is not empty and is not a git checkout; nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override"
@@ -478,8 +450,7 @@ echo "== Build ${BUILD_TARGETS[*]} (${BUILD_CONFIGS[*]})"
 # -ffile-prefix-map keeps the build folder out of the libraries' log strings; the RUNPATH is the stock libraries'
 # instead of the build folder and the empty entries CMake would add.
 FLAGS="$BUILD_FLAGS -ffile-prefix-map=$SRC=."
-EXTRA=()
-[ "$MODULAR" != 1 ] || EXTRA+=(-DREXGLUE_BUILD_TESTS=OFF)
+EXTRA=(-DREXGLUE_BUILD_TESTS=OFF)
 (
   cd "$SRC"
   cmake --preset linux-amd64 "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" \
@@ -504,26 +475,14 @@ for lib in "${LIBS[@]}"; do
   fi
   DYNAMIC="$(readelf -d "$BUILT" 2>/dev/null)"
   grep -qF "[$LINK_RPATH]" <<< "$DYNAMIC" || fail "$(basename "$lib") does not have the RUNPATH $LINK_RPATH"
-  if [ "$MODULAR" = 1 ]; then
-    # Every library a ReXGlue library needs is one this script installs, or a system library.
-    allowed=" $(rexglue_staged_names "$BASELINE_FILE" "$(lib_config "$lib")" | tr '\n' ' ') ${SYSTEM_NEEDED[*]} "
-    while IFS= read -r needed; do
-      case "$allowed" in
-        *" $needed "*) ;;
-        *) fail "$(basename "$lib") needs $needed, which is neither a ReXGlue runtime library nor an expected system library" ;;
-      esac
-    done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<< "$DYNAMIC")
-    continue
-  fi
-  case "$lib" in
-    lib/librexgpu-xenos*)
-      grep -qE '\(NEEDED\).*\[librexruntime(rd)?\.so\]' <<< "$DYNAMIC" || fail "$(basename "$lib") does not link the ReXGlue runtime"
-      EXPORTS="$(nm -D --defined-only "$BUILT" | awk '{print $3}')"
-      for symbol in "${PLUGIN_ENTRY_POINTS[@]}"; do
-        grep -qx "$symbol" <<< "$EXPORTS" || fail "$(basename "$lib") does not export $symbol"
-      done
-      ;;
-  esac
+  # Every library a ReXGlue library needs is one this script installs, or a system library.
+  allowed=" $(rexglue_staged_names "$BASELINE_FILE" "$(lib_config "$lib")" | tr '\n' ' ') ${SYSTEM_NEEDED[*]} "
+  while IFS= read -r needed; do
+    case "$allowed" in
+      *" $needed "*) ;;
+      *) fail "$(basename "$lib") needs $needed, which is neither a ReXGlue runtime library nor an expected system library" ;;
+    esac
+  done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<< "$DYNAMIC")
 done
 
 rm -f "$SDK/$STAMP_NAME"
@@ -545,7 +504,7 @@ done
   echo "compiler=$(compiler)"
   echo "patch_sha256=$(patch_set_sha)"
   echo "patches=$(patch_names)"
-  [ "$MODULAR" != 1 ] || echo "layout=modular"
+  echo "layout=modular"
   for lib in "${LIBS[@]}"; do echo "$(sha "$SDK/$lib")  $lib"; done
   for leaf in $(header_leaves); do echo "$(sha "$SDK/$leaf")  $leaf"; done
 } > "$SDK/$STAMP_NAME"

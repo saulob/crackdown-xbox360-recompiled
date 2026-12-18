@@ -1,30 +1,47 @@
-diff --git a/src/core/perf/counter.cpp b/src/core/perf/counter.cpp
-index 536009e..2b873af 100644
---- a/src/core/perf/counter.cpp
-+++ b/src/core/perf/counter.cpp
-@@ -27,6 +27,7 @@ namespace rex::perf {
+diff --git a/src/base/perf/counter.cpp b/src/base/perf/counter.cpp
+index 3d8f0aa..1bb991c 100644
+--- a/src/base/perf/counter.cpp
++++ b/src/base/perf/counter.cpp
+@@ -46,8 +46,11 @@ namespace rex::platform {
+ 
  namespace {
  
- constexpr size_t kNumCounters = static_cast<size_t>(CounterId::kCount);
-+constexpr int64_t kFunctionsDispatchedBatch = 1024;
++constexpr i64 kFunctionsDispatchedBatch = 1024;
++
+ std::array<std::atomic<i64>, kMaxCounters> g_counters{};
+ std::array<std::atomic<i64>, kMaxCounters> g_snapshot{};
++std::atomic<size_t> g_functions_dispatched_idx{kMaxCounters};
  
- std::array<std::atomic<int64_t>, kNumCounters> g_counters{};
- std::array<std::atomic<int64_t>, kNumCounters> g_snapshot{};
-@@ -94,6 +95,17 @@ void SetCounter(CounterId id, int64_t value) {
+ constexpr size_t kNameCapacity = 48;
+ using CounterName = std::array<char, kNameCapacity>;
+@@ -191,6 +194,9 @@ Result<CounterID> RegisterCounter(const char* name, CounterType type) {
+   }
+   g_names[count] = MakeName(name);
+   g_types[count] = type;
++  if (std::strcmp(name, "functions_dispatched") == 0) {
++    g_functions_dispatched_idx.store(count, std::memory_order_release);
++  }
+   g_count.store(count + 1, std::memory_order_release);
+   return static_cast<CounterID>(count);
  }
+@@ -220,8 +226,18 @@ void SetCounter(CounterID id, i64 value) {
  
- void IncrementCounter(CounterId id, int64_t delta) {
-+  if (id == CounterId::kFunctionsDispatched) [[likely]] {
-+    // Every guest indirect call lands here. Threads running guest code at once must not all lock the same
-+    // cache line, so each one counts privately and publishes in batches.
-+    thread_local int64_t pending = 0;
+ void IncrementCounter(CounterID id, i64 delta) {
+   const size_t idx = static_cast<size_t>(id);
+-  if (idx < kMaxCounters)
+-    g_counters[idx].fetch_add(delta, std::memory_order_relaxed);
++  if (idx >= kMaxCounters)
++    return;
++  if (idx == g_functions_dispatched_idx.load(std::memory_order_relaxed)) [[likely]] {
++    thread_local i64 pending = 0;
 +    pending += delta;
 +    if (pending >= kFunctionsDispatchedBatch) {
-+      g_counters[static_cast<size_t>(id)].fetch_add(pending, std::memory_order_relaxed);
++      g_counters[idx].fetch_add(pending, std::memory_order_relaxed);
 +      pending = 0;
 +    }
 +    return;
 +  }
-   g_counters[static_cast<size_t>(id)].fetch_add(delta, std::memory_order_relaxed);
++  g_counters[idx].fetch_add(delta, std::memory_order_relaxed);
  }
  
+ i64 GetCounter(CounterID id) {

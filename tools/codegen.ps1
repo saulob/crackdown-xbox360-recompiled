@@ -2,7 +2,7 @@
 .SYNOPSIS
   Downloads the pinned ReXGlue SDK, checks game\assets\Default.xex and
   generates the recompiled C++ sources into generated\default. This is the only entry point that regenerates them.
-  When a patch in the active stack (patches\rexglue-sdk-stack.env) changes the codegen, it generates with a codegen tool built from the patches.
+  When a patch in patches\rexglue-sdk changes the codegen, it generates with a codegen tool built from the patches.
 
   -Build tu6 recompiles Title Update 6 instead, into generated\tu6 (tools\codegen-tu6.ps1 does that). Its input is
   Default.xex with Default.xexp applied, made in out\tu6\game: -UpdatePackage names the update's Xbox 360 package, and the
@@ -63,7 +63,7 @@ if ($codegenTool -ne 'stock') {
     $rexglue = Get-PatchedCodegenPath $root $codegenTool
     $toolFiles = @(Get-RexglueCodegenFiles $layout | ForEach-Object { Join-Path (Split-Path $rexglue) $_ })
     if (@($toolFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count) {
-        Write-Host "Building the ReXGlue codegen from patches\$($layout.StackName) ($codegenTool)..."
+        Write-Host "Building the ReXGlue codegen from patches\rexglue-sdk ($codegenTool)..."
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-patched-rexruntime.ps1') -Codegen
         if ($LASTEXITCODE) { throw "Building the patched ReXGlue codegen failed ($LASTEXITCODE)" }
     }

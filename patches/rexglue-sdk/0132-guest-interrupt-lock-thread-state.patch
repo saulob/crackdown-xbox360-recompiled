@@ -1,37 +1,56 @@
 diff --git a/resources/templates/codegen/pch_h.inja b/resources/templates/codegen/pch_h.inja
+index bb8ee98..d22ef67 100644
 --- a/resources/templates/codegen/pch_h.inja
 +++ b/resources/templates/codegen/pch_h.inja
-@@ -40,7 +40,11 @@
+@@ -40,11 +40,16 @@
+ 
  #include <atomic>
  #include <cassert>
 +#include <chrono>
  #include <csetjmp>
  #include <cstdlib>
-+#if defined(__x86_64__) || defined(_M_X64)
-+#include <immintrin.h>
-+#endif
++#include <mutex>
  #include <stdexcept>
  #include <string_view>
  #include <unordered_map>
-@@ -533,26 +537,43 @@ inline void ppc_trap(PPCContext& ctx, u8* base, u16 trap_type) {
- // Interrupt Locks
- //=============================================================================
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#endif
  
--inline std::atomic<i32>& ppc_global_lock_count_() {
--  static std::atomic<i32> count{0};
--  return count;
-+inline i32& ppc_global_lock_depth_() {
-+  thread_local i32 depth = 0;
+ 
+ {% if not has_variant %}extern const rex::ppc::PPCImage kPPCImageConfig;
+@@ -245,13 +250,69 @@ extern const rex::ppc::PPCCallUsage kPPCCallUsage[];{% endif %}
+ #define ppc_trap(ctx, base, trap_type) ::rex::ppc::Trap((ctx), (base), (trap_type))
+ 
+ 
+-// The interrupt enable bit is bit 0x8000 of ctx.msr. No lock exists behind these macros.
+-// mfmsr reads ctx.msr, where the bit is set while interrupts are enabled.
++// The interrupt enable bit is bit 0x8000 of ctx.msr, which mfmsr reads per thread. A region with
++// interrupts disabled also excludes every other guest thread from its own such region.
++inline std::recursive_timed_mutex& ppc_interrupt_mutex_() {
++  static std::recursive_timed_mutex mutex;
++  return mutex;
++}
++
++// Releases the regions a thread left through an exception or exit while interrupts were disabled.
++struct PpcInterruptDepth {
++  int depth = 0;
++  ~PpcInterruptDepth() {
++    for (; depth > 0; --depth) {
++      ppc_interrupt_mutex_().unlock();
++    }
++  }
++};
++
++inline PpcInterruptDepth& ppc_interrupt_depth_() {
++  thread_local PpcInterruptDepth depth;
 +  return depth;
- }
- 
--#define REX_CHECK_GLOBAL_LOCK()                                        \
--  ([&]() -> u64 {                                                      \
--    auto lock_ = rex::thread::global_critical_region::AcquireDirect(); \
--    return ppc_global_lock_count_().load() ? 0 : 0x8000;               \
--  }())
-+inline void ppc_enter_global_lock_() {
-+  auto& mutex = rex::thread::global_critical_region::mutex();
++}
++
++// Polls for 20 us before blocking, as the holder usually leaves sooner than a wait would wake. A
++// wait that outlasts a stop request ends the thread, so the holder's exit cannot strand it.
++inline void ppc_disable_interrupts_(PPCContext& ctx) {
++  auto& mutex = ppc_interrupt_mutex_();
 +  if (!mutex.try_lock()) {
 +    const auto give_up = std::chrono::steady_clock::now() + std::chrono::microseconds(20);
 +    bool locked = false;
@@ -43,36 +62,36 @@ diff --git a/resources/templates/codegen/pch_h.inja b/resources/templates/codege
 +        __builtin_arm_yield();
 +#endif
 +      }
-+      if (mutex.try_lock()) {
-+        locked = true;
-+        break;
++      locked = mutex.try_lock();
++    } while (!locked && std::chrono::steady_clock::now() < give_up);
++    while (!locked) {
++      if (ctx.stop_requested && ctx.stop_requested->load(std::memory_order_acquire)) {
++        throw rex::ThreadStop{};
 +      }
-+    } while (std::chrono::steady_clock::now() < give_up);
-+    if (!locked) {
-+      mutex.lock();
++      locked = mutex.try_lock_for(std::chrono::milliseconds(2));
 +    }
 +  }
-+  ++ppc_global_lock_depth_();
++  ++ppc_interrupt_depth_().depth;
++  ctx.msr &= ~static_cast<u32>(0x8000);
 +}
- 
--#define REX_ENTER_GLOBAL_LOCK()                          \
--  do {                                                   \
--    rex::thread::global_critical_region::mutex().lock(); \
--    ppc_global_lock_count_().fetch_add(1);               \
--  } while (0)
-+inline void ppc_leave_global_lock_() {
-+  auto& depth = ppc_global_lock_depth_();
-+  assert(depth >= 1 && "LeaveGlobalLock called without matching EnterGlobalLock");
-+  --depth;
-+  rex::thread::global_critical_region::mutex().unlock();
++
++inline void ppc_enable_interrupts_() {
++  auto& held = ppc_interrupt_depth_();
++  assert(held.depth >= 1 && "interrupts enabled without matching disable");
++  if (held.depth >= 1) {
++    --held.depth;
++    ppc_interrupt_mutex_().unlock();
++  }
 +}
++
+ #define REX_CHECK_GLOBAL_LOCK() (static_cast<u64>(ctx.msr))
  
--#define REX_LEAVE_GLOBAL_LOCK()                                                           \
--  do {                                                                                    \
--    auto old_count_ = ppc_global_lock_count_().fetch_sub(1);                              \
--    assert(old_count_ >= 1 && "LeaveGlobalLock called without matching EnterGlobalLock"); \
--    rex::thread::global_critical_region::mutex().unlock();                                \
--  } while (0)
-+#define REX_CHECK_GLOBAL_LOCK() (ppc_global_lock_depth_() ? u64(0) : u64(0x8000))
-+#define REX_ENTER_GLOBAL_LOCK() ppc_enter_global_lock_()
-+#define REX_LEAVE_GLOBAL_LOCK() ppc_leave_global_lock_()
+ // mtmsrd from r13 clears the bit, which disables interrupts.
+-#define REX_ENTER_GLOBAL_LOCK() (ctx.msr &= ~static_cast<u32>(0x8000))
++#define REX_ENTER_GLOBAL_LOCK() ppc_disable_interrupts_(ctx)
+ 
+-// mtmsrd from any other register sets the bit through the ctx.msr update before this macro, so
+-// nothing is left to do here.
+-#define REX_LEAVE_GLOBAL_LOCK() ((void)0)
++// mtmsrd from any other register sets the bit through the ctx.msr update before this macro.
++#define REX_LEAVE_GLOBAL_LOCK() ppc_enable_interrupts_()

@@ -18,10 +18,8 @@ set(CRACKDOWN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tools/rexglue/${_crackdown
 set(CRACKDOWN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 set(CRACKDOWN_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-# The active patch stack and its baseline select the patch folder and the SDK version the private headers must match.
-file(STRINGS "${CRACKDOWN_REPO_ROOT}/patches/rexglue-sdk-stack.env" _crackdown_stack_line REGEX "^ACTIVE_SDK_STACK=")
-string(REGEX REPLACE "^ACTIVE_SDK_STACK=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_STACK "${_crackdown_stack_line}")
-set(CRACKDOWN_PATCH_DIR "${CRACKDOWN_REPO_ROOT}/patches/${CRACKDOWN_SDK_STACK}")
+# The patch folder; its baseline.env names the SDK version the private headers must match.
+set(CRACKDOWN_PATCH_DIR "${CRACKDOWN_REPO_ROOT}/patches/rexglue-sdk")
 file(STRINGS "${CRACKDOWN_PATCH_DIR}/baseline.env" _crackdown_version_line REGEX "^SDK_VERSION=")
 string(REGEX REPLACE "^SDK_VERSION=([^\r\n]*).*" "\\1" CRACKDOWN_SDK_VERSION "${_crackdown_version_line}")
 

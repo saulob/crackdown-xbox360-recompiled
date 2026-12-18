@@ -9,6 +9,7 @@
 #include "guest_image.h"
 
 extern const rex::ppc::PPCImage kPPCImageConfig;
+rex::kernel::RecompiledModule& GetRecompiledModule();
 
 // The guest function at `address`, and its own code (the part a hook replaces and can still call).
 #define CRACKDOWN_GUEST_FUNC(address) CRACKDOWN_GUEST_JOIN(sub_, address)

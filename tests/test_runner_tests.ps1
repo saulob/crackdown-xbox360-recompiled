@@ -67,18 +67,10 @@ function Start-SyntheticRun($Tests) {
 }
 
 try {
-    # 0. Vulkan fix expectations follow the stack: Windows trees of the historical stacks have no Vulkan backend
-foreach ($stack in 'rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13') {
-    Check (-not (Test-VulkanFixesExpected $stack 'windows')) "$stack builds no Vulkan backend on Windows, so its Windows tree is not held to Vulkan fixes"
-    Check (Test-VulkanFixesExpected $stack 'linux') "$stack Linux tree is held to the Vulkan fixes"
-}
-foreach ($platform in 'windows', 'linux') {
-    Check (Test-VulkanFixesExpected 'rexglue-sdk-v0.14' $platform) "rexglue-sdk-v0.14 $platform tree is held to the Vulkan fixes"
-    Check (Test-VulkanFixesExpected 'rexglue-sdk-v0.15' $platform) "a stack after v0.14 is held to the Vulkan fixes on $platform until named historical"
-}
-$v014 = Join-Path $repoRoot 'patches\rexglue-sdk-v0.14'
+    # 0. The Vulkan backend is built on both platforms, so its fixes apply on Windows too.
+$patchDir = Join-Path $repoRoot 'patches\rexglue-sdk'
 foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-draw-vertex-buffer-residency.patch') {
-    Check (@(Get-PlatformPatches $v014 'windows' | Where-Object { $_.Name -eq $name }).Count -eq 1) "the active stack applies $name on Windows"
+    Check (@(Get-PlatformPatches $patchDir 'windows' | Where-Object { $_.Name -eq $name }).Count -eq 1) "the series applies $name on Windows"
 }
 
 # 1. Path safety guards
@@ -214,9 +206,9 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
     }
     Check (-not $testsCmake.Contains('crackdown_shutdown_order_tests')) 'graphical shutdown_order_tests is excluded from headless tests/CMakeLists.txt'
 
-    # 7. Patch series (Windows + Linux) and runtime fingerprint invalidation
-    $patchCheck = Test-RexgluePatchSeries $repoRoot 'Release'
-    Equal $patchCheck.Code 0 "ReXGlue patch series and fingerprint validation passes ($($patchCheck.Lines -join ' | '))"
+    # 7. The series replay needs the pinned SDK source; without it the step is blocked, never passed.
+    $noSource = Test-RexglueCandidate $repoRoot ''
+    Equal $noSource.Code 78 "the series replay reports BLOCKED without an SDK source workspace ($($noSource.Lines -join ' | '))"
 
     # 7b. Sequential patch application regression tests (isolated synthetic git repo in $work)
     $synRepo = Assert-SafeIsolatedPath (Join-Path $work 'syn-sdk-repo') $tempRoot $repoRoot
@@ -275,18 +267,21 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
     $trailing = Test-PatchSeriesApplication $synRepo $synHead @([pscustomobject]@{ Name = '0004-trailing-space.patch'; Path = $pTrailPath }) 'windows' $tempRoot $repoRoot -Strict
     Equal $trailing.Code 1 'strict series replay rejects a patch whose added line ends in whitespace'
 
-    $stackDir = 'patches/' + (Get-RexglueStackName $repoRoot)
+    $stackDir = 'patches/rexglue-sdk'
     $oldAttrEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $stackFiles = @(& git -C $repoRoot ls-files -- $stackDir 2>&1)
+    $stackFiles = @(& git -C $repoRoot ls-files --cached --others --exclude-standard -- $stackDir 2>&1)
     $notLf = @(& git -C $repoRoot check-attr eol -- @stackFiles 2>&1 | Where-Object { "$_" -notmatch ': eol: lf$' })
     $ErrorActionPreference = $oldAttrEap
-    Check ($stackFiles.Count -gt 0 -and $notLf.Count -eq 0) "every file of the active patch stack checks out with LF, so its hashes match on every clone ($($notLf -join '; '))"
+    Check ($stackFiles.Count -gt 0 -and $notLf.Count -eq 0) "every file of patches/rexglue-sdk checks out with LF, so its hashes match on every clone ($($notLf -join '; '))"
 
     $missingSrc = Test-PatchSeriesApplication (Join-Path $work 'does-not-exist') $synHead @($p1Obj) 'linux' $tempRoot $repoRoot
     Equal $missingSrc.Code 78 'missing SDK source reports BLOCKED (exit code 78)'
 
-    # 8. CLI integration checks via tools\test.ps1 (-ListGroups, invalid -Group, invalid -Filter)
+    # 8. CLI integration checks via tools\test.ps1 (-ListGroups, invalid -Group, invalid -Filter); a standalone run must not write
+    #    a compact run folder into the repository, so these ones print plainly.
+    $savedChildEnv = $env:CRACKDOWN_VALIDATION_CHILD
+    $env:CRACKDOWN_VALIDATION_CHILD = '1'
     $listRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repoRoot 'tools\test.ps1'), '-ListGroups') $true $repoRoot
     Equal $listRun.Code 0 'tools\test.ps1 -ListGroups exits 0'
     $listText = $listRun.Lines -join "`n"
@@ -297,6 +292,41 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
 
     $badFltRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repoRoot 'tools\test.ps1'), '-Filter', '[bad_regex') $true $repoRoot
     Check ($badFltRun.Code -ne 0) 'tools\test.ps1 rejects invalid -Filter with non-zero exit code'
+    [Environment]::SetEnvironmentVariable('CRACKDOWN_VALIDATION_CHILD', $savedChildEnv)
+
+    # 9. The compact run: its own numbered folder in the folder it is told to use, never the repository's, and -Verbose, -ListGroups
+    #    and a child of a compact run print plain lines instead.
+    $compactRoot = Join-Path $work 'compact-logs'
+    $savedRoot, $savedChild = $env:CRACKDOWN_VALIDATION_ROOT, $env:CRACKDOWN_VALIDATION_CHILD
+    try {
+        $env:CRACKDOWN_VALIDATION_ROOT = $compactRoot
+        $env:CRACKDOWN_VALIDATION_CHILD = ''
+        $env:CRACKDOWN_PROGRESS = '0'
+        $testScript = Join-Path $repoRoot 'tools\test.ps1'
+        $compactRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $testScript, '-Group', 'definitely_invalid_group') $true $repoRoot
+        $compactText = @($compactRun.Lines) -join "`n"
+        $runs = @(if (Test-Path -LiteralPath $compactRoot) { Get-ChildItem -LiteralPath $compactRoot -Directory -Filter 'run_*' })
+        Check ($compactRun.Code -eq 1 -and $runs.Count -eq 1 -and $compactText.Contains('CRACKDOWN TESTS FAILED')) 'an invalid -Group fails the compact run with exit code 1'
+        Check ($compactText.Contains("Unknown test group 'definitely_invalid_group'") -and $compactText.Contains('Log: ')) 'the compact report shows the reason and the log path'
+        Check ((Test-Path -LiteralPath (Join-Path $compactRoot 'latest\summary.txt')) -and (Test-Path -LiteralPath (Join-Path $runs[0].FullName 'tests.log'))) 'the compact run keeps its summary and the full script log'
+        Check (-not $compactText.Contains([string][char]27)) 'a redirected compact run prints no ANSI codes'
+
+        $verboseRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $testScript, '-Group', 'definitely_invalid_group', '-Verbose') $true $repoRoot
+        $verboseRuns = @(Get-ChildItem -LiteralPath $compactRoot -Directory -Filter 'run_*' | Sort-Object Name)
+        Check ($verboseRun.Code -eq 1 -and $verboseRuns.Count -eq 2 -and (@($verboseRun.Lines) + @($verboseRun.Hidden) -join "`n").Contains('Unknown test group')) '-Verbose prints every line and still keeps a run folder'
+        Check ($verboseRuns.Count -eq 2 -and (Test-Path -LiteralPath (Join-Path $verboseRuns[1].FullName 'crackdown-validation.zip') -PathType Leaf) -and (@($verboseRun.Lines) + @($verboseRun.Hidden) -join "`n").Contains('Share this file:')) '-Verbose writes the share file and says where it is'
+
+        $listCompact = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $testScript, '-ListGroups') $true $repoRoot
+        Check ($listCompact.Code -eq 0 -and @(Get-ChildItem -LiteralPath $compactRoot -Directory -Filter 'run_*').Count -eq 2) '-ListGroups prints plainly and creates no run folder'
+
+        $env:CRACKDOWN_VALIDATION_CHILD = '1'
+        $childRun = Invoke-Native $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $testScript, '-Group', 'definitely_invalid_group') $true $repoRoot
+        Check ($childRun.Code -eq 1 -and @(Get-ChildItem -LiteralPath $compactRoot -Directory -Filter 'run_*').Count -eq 2) 'a test runner started by a compact run does not start another one'
+    } finally {
+        [Environment]::SetEnvironmentVariable('CRACKDOWN_VALIDATION_ROOT', $savedRoot)
+        [Environment]::SetEnvironmentVariable('CRACKDOWN_VALIDATION_CHILD', $savedChild)
+        [Environment]::SetEnvironmentVariable('CRACKDOWN_PROGRESS', $null)
+    }
 } finally {
     Stop-LiveNative
     $verified = Assert-SafeIsolatedPath $work $tempRoot $repoRoot

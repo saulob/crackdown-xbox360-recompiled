@@ -1,82 +1,28 @@
 Adapted from patches/sdk/0024-gpu-draw-state-memo.patch in Unowa001/crackdown-recomp.
 Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
 
-diff --git a/include/rex/graphics/pipeline/render_target/cache.h b/include/rex/graphics/pipeline/render_target/cache.h
---- a/include/rex/graphics/pipeline/render_target/cache.h
-+++ b/include/rex/graphics/pipeline/render_target/cache.h
-@@ -189,6 +189,9 @@ class RenderTargetCache {
- 
-   virtual void BeginFrame();
- 
-+  // gpu_draw_state_memo: skip per-draw work whose inputs have not changed since the previous draw.
-+  static bool IsDrawStateMemoEnabled();
-+
-   // Resolves larger than the limit may defer their memory writes (resolve_defer_writeback, see
-   // DeferredResolve). The others are read back and need their memory right away.
-   void SetResolveReadbackSizeLimit(uint32_t limit) { resolve_readback_size_limit_ = limit; }
-@@ -790,6 +793,15 @@ class RenderTargetCache {
-   // since standard containers use dynamic allocation for elements, though
-   // changes to this throughout a frame are pretty rare.
-   std::map<uint32_t, OwnershipRange> ownership_ranges_;
-+  // Incremented on every change of ownership_ranges_.
-+  uint64_t ownership_generation_ = 1;
-+  // The ownership claims of the last Update that made them, in EDRAM base order, and
-+  // ownership_generation_ right after them.
-+  uint64_t ownership_memo_generation_ = 0;
-+  uint32_t ownership_memo_count_ = 0;
-+  RenderTargetKey ownership_memo_keys_[1 + xenos::kMaxColorRenderTargets];
-+  uint32_t ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets];
-+  uint32_t ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets];
- 
-   // Render targets actually used by the draw call with the last successful
-   // update. 0 is depth, color starting from 1, nullptr if not bound.
-diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
---- a/src/graphics/pipeline/render_target/cache.cpp
-+++ b/src/graphics/pipeline/render_target/cache.cpp
-@@ -37,6 +37,11 @@ REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend, tru
- REXCVAR_DEFINE_BOOL(snorm16_render_target_full_range, true, "GPU",
-                     "Use full range for SNORM16 render targets");
- 
-+REXCVAR_DEFINE_BOOL(gpu_draw_state_memo, true, "GPU",
-+                    "Skip per-draw render target ownership, transfer and sampler work when the "
-+                    "state it depends on has not changed since the previous draw")
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+
- REXCVAR_DEFINE_BOOL(direct_host_resolve, true, "GPU",
-                     "Resolve from host render targets directly to shared memory when possible")
-     .lifecycle(rex::cvar::Lifecycle::kHotReload);
-@@ -372,6 +377,7 @@ void RenderTargetCache::InitializeCommon() {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index fdaba8c..6205782 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -317,6 +317,7 @@ void RenderTargetCache::InitializeCommon() {
  }
  
- void RenderTargetCache::DestroyAllRenderTargets(bool shutting_down) {
+ void RenderTargetCache::DestroyAllRenderTargets() noexcept {
 +  ++ownership_generation_;
    ownership_ranges_.clear();
-   SetEdramTilesDirty(0, xenos::kEdramTileCount, true);
-   if (!shutting_down) {
-@@ -432,6 +438,10 @@ void RenderTargetCache::BeginFrame() {
-   ResetAccumulatedRenderTargets();
- }
+   SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
+   render_targets_.clear();
+@@ -677,16 +678,41 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
  
-+bool RenderTargetCache::IsDrawStateMemoEnabled() {
-+  return REXCVAR_GET(gpu_draw_state_memo);
-+}
-+
- namespace {
- bool GuestRangesOverlap(uint32_t start_a, uint32_t length_a, uint32_t start_b, uint32_t length_b) {
-   start_a &= 0x1FFFFFFF;
-@@ -825,16 +835,44 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
-   // draw with whatever contents currently are in the render target in this
-   // case).
+   // Transfers are assumed to succeed from here on, even if the implementation fails them.
  
-+  // The claimed extents do not overlap (each ends before the next base), so if the previous update
-+  // claimed exactly the same ones and the ownership has not changed since, claiming them again
-+  // would change nothing and need no transfers.
 +  bool ownership_memo_hit = false;
 +  if (!interlock_barrier_only && IsDrawStateMemoEnabled() &&
 +      ownership_memo_generation_ == ownership_generation_ &&
 +      ownership_memo_count_ == edram_bases_sorted_count) {
 +    ownership_memo_hit = true;
-+    for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
++    for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
 +      if (ownership_memo_keys_[i] != rt_keys[edram_bases_sorted[i].second] ||
 +          ownership_memo_start_tiles_[i] != rt_skipped_tiles[i] ||
 +          ownership_memo_length_tiles_[i] != rt_lengths_tiles[i] - rt_skipped_tiles[i]) {
@@ -85,9 +31,9 @@ diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeli
 +      }
 +    }
 +  }
-   for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
-     const std::pair<uint32_t, uint32_t>& rt_base_index = edram_bases_sorted[i];
-     uint32_t rt_bit_index = rt_base_index.second;
+   for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
+     const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
+     u32 rt_bit_index = rt_base_index.second;
 -    ChangeOwnership(rt_keys[rt_bit_index], rt_skipped_tiles[i],
 -                    rt_lengths_tiles[i] - rt_skipped_tiles[i],
 -                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
@@ -97,11 +43,11 @@ diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeli
 +                      interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
 +    }
      last_update_used_start_tiles_[rt_bit_index] =
-         (rt_keys[rt_bit_index].base_tiles + rt_skipped_tiles[i]) & (xenos::kEdramTileCount - 1);
+         (rt_keys[rt_bit_index].base_tiles + rt_skipped_tiles[i]) & (xenos::kEDRAMTileCount - 1);
      last_update_used_length_tiles_[rt_bit_index] = rt_lengths_tiles[i] - rt_skipped_tiles[i];
    }
 +  if (!interlock_barrier_only && !ownership_memo_hit) {
-+    for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
++    for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
 +      ownership_memo_keys_[i] = rt_keys[edram_bases_sorted[i].second];
 +      ownership_memo_start_tiles_[i] = rt_skipped_tiles[i];
 +      ownership_memo_length_tiles_[i] = rt_lengths_tiles[i] - rt_skipped_tiles[i];
@@ -111,28 +57,71 @@ diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeli
 +  }
  
    if (interlock_barrier_only) {
-     // No copying transfers or render target bindings - only needed the barrier.
-@@ -1461,6 +1499,7 @@ uint32_t RenderTargetCache::GetDrawOverwrittenRenderTargets(
- void RenderTargetCache::PixelShaderInterlockFullEdramBarrierPlaced() {
-   assert_true(GetPath() == Path::kPixelShaderInterlock);
-   // Clear ownership - any overlap of data written before the barrier is safe.
+     return true;
+@@ -1264,6 +1290,7 @@ u32 RenderTargetCache::GetDrawOverwrittenRenderTargets(
+ 
+ void RenderTargetCache::PixelShaderInterlockFullEDRAMBarrierPlaced() {
+   REX_ASSERT(GetPath() == Path::kPixelShaderInterlock);
 +  ++ownership_generation_;
-   OwnershipRange empty_range(xenos::kEdramTileCount, RenderTargetKey(), RenderTargetKey(),
+   OwnershipRange empty_range(xenos::kEDRAMTileCount, RenderTargetKey(), RenderTargetKey(),
                               RenderTargetKey());
    if (ownership_ranges_.size() == 1) {
-@@ -1598,6 +1637,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, uint32_t start_til
+@@ -1446,6 +1473,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+       auto it_pre = std::prev(it);
        if (it_pre->second.end_tiles > extent_start &&
            !it_pre->second.IsOwnedBy(dest, host_depth_encoding_different)) {
-         // Different render target overlapping the range - split the head.
 +        ++ownership_generation_;
          ownership_ranges_.emplace(extent_start, it_pre->second);
          it_pre->second.end_tiles = extent_start;
-         // Let the next loop do the transfer and needed merging and splitting
-@@ -1677,6 +1717,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, uint32_t start_til
+         it = std::next(it_pre);
+@@ -1510,6 +1538,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+           }
          }
        }
-       // Claim the current range.
 +      ++ownership_generation_;
        SetEdramTilesDirty(it->first, it->second.end_tiles - it->first, true);
        it->second.render_target = dest;
        if (host_depth_encoding_different) {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 70640ef..ba18cae 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -136,6 +136,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   virtual void BeginFrame();
+ 
++  bool IsDrawStateMemoEnabled() const { return settings_.gpu_draw_state_memo.Get(); }
++
+   void SetResolveReadbackSizeLimit(u32 limit) { resolve_readback_size_limit_ = limit; }
+   void MaterializeDeferredResolves(u32 start, u32 length);
+   void MaterializeStaleDeferredResolves();
+@@ -742,6 +744,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+    * represented by empty render target keys.
+    */
+   std::map<u32, OwnershipRange> ownership_ranges_;
++  u64 ownership_generation_ = 1;
++  u64 ownership_memo_generation_ = 0;
++  u32 ownership_memo_count_ = 0;
++  RenderTargetKey ownership_memo_keys_[1 + xenos::kMaxColorRenderTargets];
++  u32 ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets] = {};
++  u32 ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets] = {};
+ 
+   /**
+    * Render targets of the last successful update draw. Index 0 is depth, colors start from 1.
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index e25d309..f1ddc24 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -114,6 +114,12 @@ class XenosSettings : public SettingOwner {
+               "Use R16G16B16A16_UNORM for gamma render targets (more accurate than sRGB)");
+   REX_SETTING(bool, snorm16_render_target_full_range, true,
+               "Use full range for SNORM16 render targets");
++  REX_SETTING(bool, gpu_skip_unchanged_constant_writes, true,
++              "Keep uploaded constant buffers, texture bindings and sampler state when "
++              "float, bool, loop or fetch constants are rewritten with identical values");
++  REX_SETTING(bool, gpu_draw_state_memo, true,
++              "Skip per-draw render target ownership, transfer and sampler work when the "
++              "state it depends on has not changed since the previous draw");
+   REX_SETTING(bool, direct_host_resolve, true,
+               "Resolve from host render targets to shared memory when possible");
+   REX_SETTING(bool, resolve_copy_into_textures, true,

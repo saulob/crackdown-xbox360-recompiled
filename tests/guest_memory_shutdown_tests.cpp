@@ -1,6 +1,8 @@
-// Headless runtime test: TitleState::Shutdown clears the process runtime before it stops guest threads and the audio
-// worker, and those threads still run the game's mixer callback with its PCM firewall hook. The hook must keep using
-// valid guest memory there (crackdown_009: the firewall read guest 0x40251B80 as a host address and crashed).
+// Headless runtime test: the game's mixer callback and its PCM firewall hook run on a guest thread while the runtime is
+// shut down. The hook must keep using valid guest memory, including in a window where the process runtime is already
+// cleared (crackdown_009: the firewall read guest 0x40251B80 as a host address and crashed). v0.15 stops the guest and
+// audio threads before it clears the process runtime, so that window no longer opens; if an SDK opens it, the hook is
+// checked there too. The mixer must not run once the runtime is torn down.
 // Each run is a child process, as the failure is an access violation.
 // Run: crackdown_guest_memory_shutdown_tests [runs]
 
@@ -21,6 +23,7 @@
 #include <rex/cli.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/ppc/image.h>
@@ -29,6 +32,7 @@
 #include "audio_pcm_firewall.h"
 #include "guest_memory.h"
 #include "setting_access.h"
+#include "title_runtime_support.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -62,12 +66,15 @@ constexpr int kWindowRounds = 16;
 constexpr int kRunningRounds = 64;
 constexpr auto kChildLimit = std::chrono::seconds(20);
 
-enum ChildExit { kOk = 0, kSetupFailed = 2, kWrongBase = 3, kNotSanitized = 4, kWindowMissed = 5, kHostBase = 6 };
+constexpr auto kAfterTeardown = std::chrono::milliseconds(300);
+
+enum ChildExit { kOk = 0, kSetupFailed = 2, kWrongBase = 3, kNotSanitized = 4, kStillMixing = 5, kHostBase = 6 };
 
 struct Title {
   uint32_t frame = 0;
   std::atomic<int> running_rounds{0};
   std::atomic<int> window_rounds{0};
+  std::atomic<int> rounds{0};
   std::atomic<int> wrong_base{0};
   std::atomic<int> not_sanitized{0};
 };
@@ -92,8 +99,8 @@ bool FrameSilent(uint8_t* base) {
 }
 
 // The mixer callback as the audio worker runs it: mix a frame, then the firewall hook before the submit. It spins
-// without a kernel wait until shutdown has cleared the process runtime, mixes in that window, then waits so the stop
-// reaches it.
+// without a kernel wait, so the stop reaches it only when the runtime forces it out. If shutdown clears the process
+// runtime while it runs, it mixes in that window, then waits so the stop reaches it.
 REX_RECOMPILED_CODE_SECTION REX_FUNC(Mixer) {
   for (;;) {
     const bool in_window = REX_RUNTIME() == nullptr;
@@ -101,12 +108,13 @@ REX_RECOMPILED_CODE_SECTION REX_FUNC(Mixer) {
     PPCRegister samples{};
     samples.u64 = title.frame;
     crackdown_audio_pcm_firewall(samples);
+    title.wrong_base += crackdown::guest::Membase() != base;
+    title.not_sanitized += !FrameSilent(base);
+    title.rounds.fetch_add(1);
     if (!in_window) {
       ++title.running_rounds;
       continue;
     }
-    title.wrong_base += crackdown::guest::Membase() != base;
-    title.not_sanitized += !FrameSilent(base);
     if (title.window_rounds.fetch_add(1) + 1 >= kWindowRounds) {
       KernelThread::GetCallingThread()->Delay(0, 0, uint64_t(-1 * 10000));
     }
@@ -137,8 +145,9 @@ int RunChild() {
   image.image_base = kCodeBase;
   image.image_size = 0x10000;
   image.func_mappings = kMappings;
-  auto runtime = std::make_unique<TitleRuntime>(image);
-  if (!runtime->Load()) {
+  rex::kernel::RecompiledModule code("crackdown_test_code", image);
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  if (!runtime || !runtime->Load()) {
     return kSetupFailed;
   }
   if (crackdown::guest::Membase() != runtime->GetMembase().GetBase()) {
@@ -163,8 +172,10 @@ int RunChild() {
 
   std::printf("    mixer rounds after the runtime was cleared: %d\n", title.window_rounds.load());
   std::fflush(stdout);
-  if (title.window_rounds.load() < kWindowRounds) {
-    return kWindowMissed;
+  const int rounds_at_teardown = title.rounds.load();
+  std::this_thread::sleep_for(kAfterTeardown);
+  if (title.rounds.load() != rounds_at_teardown) {
+    return kStillMixing;
   }
   if (title.wrong_base.load() || !host_base_cleared) {
     return kWrongBase;
@@ -185,8 +196,8 @@ const char* Describe(unsigned code, bool crashed, bool hung) {
       return "FAIL: the hook did not use the thread's guest memory base";
     case kNotSanitized:
       return "FAIL: the firewall left samples unsanitized during shutdown";
-    case kWindowMissed:
-      return "FAIL: the mixer never ran after the runtime was cleared";
+    case kStillMixing:
+      return "FAIL: the mixer kept running after the runtime was torn down";
     case kHostBase:
       return "FAIL: a host thread does not see the loaded runtime's base";
     default:

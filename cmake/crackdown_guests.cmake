@@ -26,7 +26,7 @@ function(crackdown_write_guest_symbols id prefix generated_dir out_dir)
     if(_count LESS 1000)
         message(FATAL_ERROR "Guest ${id}: ${_funcs} declares only ${_count} guest functions")
     endif()
-    list(APPEND _decls kPPCImageConfig kPPCFuncMappings kPPCCallUsage crackdown_RegisterFunctions)
+    list(APPEND _decls kPPCImageConfig kPPCFuncMappings kPPCCallUsage crackdown_RegisterFunctions GetRecompiledModule)
     list(JOIN _decls "\n" _names)
     string(REGEX REPLACE "([A-Za-z0-9_]+)(\n|$)" "#define \\1 ${prefix}\\1\n" _body "${_names}")
 

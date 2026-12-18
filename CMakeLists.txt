@@ -371,7 +371,7 @@ else()
     target_link_libraries(crackdown PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
-# Every build checks that tools/rexglue holds the runtime built from the patches of the active stack, and that the
+# Every build checks that tools/rexglue holds the runtime built from the patches in patches/rexglue-sdk, and that the
 # copies the SDK staged next to the program are those; tools/build.ps1 and tools/build.sh rebuild the runtime when it is
 # not current. The SDK's staging relinks the program when a staged library changes.
 if(WIN32)

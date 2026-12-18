@@ -32,36 +32,30 @@ void TestVulkanAndLinuxSdkPatchesPresent() {
   std::printf("Vulkan performance, correctness, RenderDoc and Linux runtime SDK patches are present\n");
   const fs::path patch_dir = RepoRoot() / "patches" / "rexglue-sdk";
   const char* required_patches[] = {
-      "0009-renderdoc-detect-loaded-only.patch",
       "0011-vulkan-device-preference.patch",
-      "0013-spirv-texture-exp-adjust.linux.patch",
-      "0014-cache-vulkan-swapchain-paint-pipeline.linux.patch",
       "0027-linux-command-thread-wait.linux.patch",
-      "0028-posix-wait-multiple-contention.linux.patch",
-      "0038-vulkan-submissions-and-occlusion.linux.patch",
-      "0039-vulkan-render-target-transfers.linux.patch",
-      "0040-vulkan-edram-dump-dirty-tiles.linux.patch",
-      "0043-vulkan-resolve-copy-into-textures.linux.patch",
-      "0046-vulkan-resolve-deferred-writeback.linux.patch",
-      "0049-vulkan-internal-render-scale.linux.patch",
-      "0053-vulkan-occlusion-query-results.linux.patch",
-      "0058-vulkan-readback-resolve-max-bytes.linux.patch",
+      "0038-vulkan-submissions-and-occlusion.patch",
+      "0039-vulkan-render-target-transfers.patch",
+      "0040-vulkan-edram-dump-dirty-tiles.patch",
+      "0043-vulkan-resolve-copy-into-textures.patch",
+      "0046-vulkan-resolve-deferred-writeback.patch",
+      "0049-vulkan-internal-render-scale.patch",
+      "0053-vulkan-occlusion-query-results.patch",
+      "0058-vulkan-readback-resolve-max-bytes.patch",
       "0067-sdl-video-failure-guidance.linux.patch",
-      "0114-pipeline-storage-pending-flush.patch",
       "0117-vulkan-vram-fallback-and-device-fault.patch",
       "0118-vulkan-device-lost-and-crash-guards.patch",
-      "0124-posix-wait-multiple-event-driven.linux.patch",
       "0128-posix-private-guest-memory-unlink.linux.patch",
-      "0137-vulkan-per-draw-vertex-buffer-residency.linux.patch",
-      "0138-vulkan-streamed-dynamic-pages.linux.patch",
-      "0139-vulkan-unchanged-constant-writes.linux.patch",
-      "0140-vulkan-float-constant-runs.linux.patch",
-      "0141-vulkan-index-buffer-binding-memo.linux.patch",
+      "0137-vulkan-per-draw-vertex-buffer-residency.patch",
+      "0138-vulkan-streamed-dynamic-pages.patch",
+      "0139-vulkan-unchanged-constant-writes.patch",
+      "0140-vulkan-float-constant-runs.patch",
+      "0141-vulkan-index-buffer-binding-memo.patch",
       "0142-gpu-plugin-thinlto.linux.patch",
       "0143-texture-mip-layout.patch",
       "0153-inline-bit-scan-forward.linux.patch",
       "0154-texture-cache-resolve-target-index.linux.patch",
-      "0155-vulkan-draw-state-memo.linux.patch",
+      "0155-vulkan-draw-state-memo.patch",
   };
   for (const char* name : required_patches) {
     const fs::path path = patch_dir / name;
@@ -73,7 +67,7 @@ void TestVulkanAndLinuxSdkPatchesPresent() {
   CHECK(Has(p153, "std::countr_zero"));
   const std::string p154 = Read("patches/rexglue-sdk/0154-texture-cache-resolve-target-index.linux.patch");
   CHECK(Has(p154, "textures_by_base_page_"));
-  const std::string p155 = Read("patches/rexglue-sdk/0155-vulkan-draw-state-memo.linux.patch");
+  const std::string p155 = Read("patches/rexglue-sdk/0155-vulkan-draw-state-memo.patch");
   CHECK(Has(p155, "IsDrawStateMemoEnabled()"));
   CHECK(Has(p155, "first_run"));
 }
@@ -212,10 +206,6 @@ void TestLinuxParityImplementationsInSources() {
   CHECK(!Has(crash, "backtrace("));
   CHECK(!Has(crash, "localtime_r("));
 
-  const std::string rdoc = Read("patches/rexglue-sdk/0009-renderdoc-detect-loaded-only.patch");
-  CHECK(Has(rdoc, "RTLD_NOLOAD"));
-  CHECK(Has(rdoc, "LoadExisting"));
-
   const std::string http = Read("src/launcher_http.cpp");
   CHECK(Has(http, "mkdtemp"));
   CHECK(Has(http, "execvp(\"curl\""));
@@ -250,10 +240,10 @@ void TestLinuxParityImplementationsInSources() {
   CHECK(Has(ps_codegen, "^diff --git a/(src/codegen/|resources/templates/codegen/)"));
   CHECK(Has(sh_codegen, "^diff --git a/(src/codegen/|resources/templates/codegen/)"));
   CHECK(Has(sh_codegen, "*.linux.patch"));
-  // Verify the 3 new Linux runtime patches do not touch codegen paths.
+  // These runtime patches do not touch codegen paths.
   for (const char* name : {"patches/rexglue-sdk/0153-inline-bit-scan-forward.linux.patch",
                            "patches/rexglue-sdk/0154-texture-cache-resolve-target-index.linux.patch",
-                           "patches/rexglue-sdk/0155-vulkan-draw-state-memo.linux.patch"}) {
+                           "patches/rexglue-sdk/0155-vulkan-draw-state-memo.patch"}) {
     const std::string body = Read(name);
     CHECK(!Has(body, "diff --git a/src/codegen/"));
     CHECK(!Has(body, "diff --git a/resources/templates/codegen/"));

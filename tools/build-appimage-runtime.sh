@@ -67,6 +67,22 @@ download() {  # url file sha256
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
+seed_runtime() {  # out: the reviewed runtime from the shared store; the pinned Alpine packages can no longer rebuild it
+  local dir="${UB_RUNTIME_STORE:-}/$RUNTIME_SHA256" out="$1"
+  [[ -n ${UB_RUNTIME_STORE:-} && -f $dir/runtime-x86_64 ]] || return 1
+  [ "$(sha256sum "$dir/runtime-x86_64" | cut -d' ' -f1)" = "$RUNTIME_SHA256" ] || return 1
+  mkdir -p "$(dirname "$out")"
+  cp -p "$dir/runtime-x86_64" "$out.new" && mv -f "$out.new" "$out"
+  if [ -f "$dir/runtime.manifest" ]; then cp -p "$dir/runtime.manifest" "$out.manifest"; fi
+}
+
+keep_runtime() {  # out: stores a verified runtime in the shared store, same layout
+  local dir="${UB_RUNTIME_STORE:-}/$RUNTIME_SHA256"
+  [[ -n ${UB_RUNTIME_STORE:-} && ! -f $dir/runtime-x86_64 ]] || return 0
+  [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$RUNTIME_SHA256" ] || return 0
+  { mkdir -p "$dir" && cp -p "$1" "$dir/runtime-x86_64" && { [ ! -f "$1.manifest" ] || cp -p "$1.manifest" "$dir/runtime.manifest"; }; } || true
+}
+
 fetch_source() {  # dir
   local src="$1"
   if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$RUNTIME_COMMIT" ]; then
@@ -167,8 +183,12 @@ case "${1:-}" in
     OUT="$(realpath -m "$1")"
     WORK="$(realpath -m "${2:-$ROOT/out/appimage-runtime}")"
     STAMP="$OUT.stamp"
-    if [ -f "$OUT" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$(fingerprint)" ] && check_runtime "$OUT" >/dev/null 2>&1 &&
-      [ "$(sha256sum "$OUT" | cut -d' ' -f1)" = "$RUNTIME_SHA256" ]; then
+    runtime_current() {
+      [ -f "$OUT" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$(fingerprint)" ] && check_runtime "$OUT" >/dev/null 2>&1 &&
+        [ "$(sha256sum "$OUT" | cut -d' ' -f1)" = "$RUNTIME_SHA256" ]
+    }
+    if ! runtime_current && seed_runtime "$OUT" && check_runtime "$OUT" >/dev/null 2>&1; then fingerprint > "$STAMP"; fi
+    if runtime_current; then
       echo "AppImage runtime: current ($(fingerprint))"
     else
       rm -f "$STAMP"
@@ -180,5 +200,6 @@ case "${1:-}" in
       fingerprint > "$STAMP"
       echo "AppImage runtime: built ($(fingerprint)), sha256 $BUILT"
     fi
+    keep_runtime "$OUT"
     ;;
 esac

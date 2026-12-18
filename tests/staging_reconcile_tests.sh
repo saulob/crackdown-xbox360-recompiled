@@ -6,8 +6,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=../tools/rexglue-stack.sh
 . "$ROOT/tools/rexglue-stack.sh"
-STACK="$(rexglue_stack_name "$ROOT")" || exit 1
-BASELINE="$ROOT/patches/$STACK/baseline.env"
+BASELINE="$(rexglue_patch_dir "$ROOT")/baseline.env" || exit 1
 TOOL="$ROOT/tools/build-patched-rexruntime.sh"
 
 WORK="$(realpath -e "$(mktemp -d "${TMPDIR:-/tmp}/crackdown-staging-reconcile.XXXXXX")")"

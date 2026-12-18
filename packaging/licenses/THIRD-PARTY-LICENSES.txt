@@ -1,13 +1,13 @@
 THIRD-PARTY LICENSES
 ====================
 
-The Crackdown PC port includes the components below, with ReXGlue SDK 0.14.0
-(https://github.com/rexglue/rexglue-sdk, tag v0.14.0, commit 54dc932), whose license is in ReXGlue-LICENSE.txt.
+The Crackdown PC port includes the components below, with ReXGlue SDK 0.15.0
+(https://github.com/rexglue/rexglue-sdk, tag v0.15.0, commit 0a5135f), whose license is in ReXGlue-LICENSE.txt.
 The ReXGlue modules next to crackdown.exe (rexapp, rexapu, rexapu-sdl3, rexbase, rexfilesystem, rexgpu, rexgpu-xenos-d3d12,
 rexgpu-xenos-null, rexgpu-xenos-vulkan, rexhid, rexhid-sdl3, rexhid-xinput, rexkernel, rexppc, rexui, rexui-sdl3, rexxam
-and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.14.0 source with this project's compatibility and
+and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.15.0 source with this project's compatibility and
 performance patches. Each SDK entry below names the modules that contain it. Commits are the versions that ReXGlue SDK
-0.14.0 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL PowerPC
+0.15.0 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL PowerPC
 disassembler of the SDK's codegen tool.
 The fonts at the end ship in the fonts folder next to crackdown.exe.
 
@@ -2188,14 +2188,14 @@ XMA context guards, animation clock steps, presenter frame latency, vehicle acti
 ========================================================================
 
 Source: https://github.com/Unowa001/crackdown-recomp (patches/sdk/0018 and patches/sdk/0020, crackdown/src/hooks_xaudio.cpp
-and hooks_events.cpp, commit c23c6ff; patches/sdk/0021 to 0024 and 0026, commit f959e96; patches/sdk/0003 and 0006 and
+and hooks_events.cpp, commit c23c6ff; patches/sdk/0021, 0022, 0024 and 0026, commit f959e96; patches/sdk/0003 and 0006 and
 the sim_anim_step literals in crackdown/src/hooks_framerate.cpp, commit 7a152d0; patches/sdk/0027, commit 66916ff;
 the sim_vehicle_30hz vehicle action step in crackdown/src/hooks_framerate.cpp and hooks_diag_physics.cpp, commit 875b2cb)
 License: BSD 3-Clause
 
-patches/rexglue-sdk-v0.14/0054 and 0055 are adapted from 0018 and 0020, the hooks in src/audio_guest_sync.cpp from
-hooks_xaudio.cpp and hooks_events.cpp, patches/rexglue-sdk-v0.14/0078 to 0083 from 0021 to 0024 and 0026,
-patches/rexglue-sdk-v0.14/0095 from 0006, 0096 from 0003 and 0103 from 0027, crackdown_crowd_anim_step and
+patches/rexglue-sdk/0054 and 0055 are adapted from 0018 and 0020, the hooks in src/audio_guest_sync.cpp from
+hooks_xaudio.cpp and hooks_events.cpp, patches/rexglue-sdk/0078 and 0080 to 0083 from 0021, 0022, 0024 and 0026,
+patches/rexglue-sdk/0095 from 0006, 0096 from 0003 and 0103 from 0027, crackdown_crowd_anim_step and
 crackdown_cosmetic_timer_step in src/frame_pacing.cpp from sim_anim_step, and src/vehicle_action_step.cpp from
 sim_vehicle_30hz. Each patch starts with the same attribution.
 

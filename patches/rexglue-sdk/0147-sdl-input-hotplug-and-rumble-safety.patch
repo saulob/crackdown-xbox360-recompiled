@@ -1,133 +1,33 @@
-diff --git a/include/rex/input/sdl/sdl_input_driver.h b/include/rex/input/sdl/sdl_input_driver.h
-index cf0e3d1..b047264 100644
---- a/include/rex/input/sdl/sdl_input_driver.h
-+++ b/include/rex/input/sdl/sdl_input_driver.h
-@@ -67,6 +67,9 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
-     DeviceId id;
-     // Per pad rather than per guest user, so it survives reassignment.
-     KeystrokeState keystroke;
-+    uint16_t last_rumble_left = 0;
-+    uint16_t last_rumble_right = 0;
-+    bool rumble_active = false;
-   };
- 
-   // WindowListener
-@@ -89,6 +92,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
-   bool TestSDLVersion() const;
-   void UpdateXCapabilities(ControllerState& state);
-   void QueueControllerUpdate();
-+  void StopAllRumbleLocked();
- 
-   rex::ui::Window* attached_window_ = nullptr;
-   bool sdl_events_initialized_;
-diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
-index c7c440d..f17d53a 100644
---- a/src/input/sdl/sdl_input_driver.cpp
-+++ b/src/input/sdl/sdl_input_driver.cpp
-@@ -124,10 +124,14 @@ void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
-       attached_window_->app_context().CallInUIThreadSynchronous(
-           [this]() { attached_window_->app_context().ExecutePendingFunctionsFromUIThread(); });
-     }
--    for (auto& controller : controllers_) {
--      SDL_CloseGamepad(controller.sdl);
-+    {
-+      std::lock_guard<std::mutex> lock(controllers_mutex_);
-+      StopAllRumbleLocked();
-+      for (auto& controller : controllers_) {
-+        SDL_CloseGamepad(controller.sdl);
-+      }
-+      controllers_.clear();
-     }
--    controllers_.clear();
-     if (SDL_Gamepad_initialized_) {
-       SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
-       SDL_Gamepad_initialized_ = false;
-@@ -140,7 +144,10 @@ void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
-   }
+diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
+index 56d7a2e..fa38930 100644
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -275,6 +275,9 @@ void SDL3InputDriver::State::OnJoystickAddedLocked(const SDL_Event& event) {
  }
  
--void SDLInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {}
-+void SDLInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
-+  std::lock_guard<std::mutex> lock(controllers_mutex_);
-+  StopAllRumbleLocked();
-+}
- 
- void SDLInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {}
- 
-@@ -226,6 +233,9 @@ X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
- 
- X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) {
-   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
-+  if (!vibration) {
-+    return X_ERROR_BAD_ARGUMENTS;
-+  }
- 
-   QueueControllerUpdate();
- 
-@@ -236,13 +246,37 @@ X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibr
-     return X_ERROR_DEVICE_NOT_CONNECTED;
-   }
- 
-+  const bool active = this->is_active();
-+  const uint16_t left = active ? static_cast<uint16_t>(vibration->left_motor_speed) : 0;
-+  const uint16_t right = active ? static_cast<uint16_t>(vibration->right_motor_speed) : 0;
-+  const bool want_active = left != 0 || right != 0;
-+  if (want_active == controller->rumble_active && left == controller->last_rumble_left &&
-+      right == controller->last_rumble_right) {
-+    return X_ERROR_SUCCESS;
-+  }
-+
-   // XInput vibration holds until the guest changes it, but SDL rumble expires,
-   // and a zero duration expires on the next SDL_UpdateJoysticks. Arm it for
-   // SDL's maximum instead; each call cancels the previous effect anyway.
--  return SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed,
--                           vibration->right_motor_speed, kRumbleDurationMs)
--             ? X_ERROR_SUCCESS
--             : X_ERROR_FUNCTION_FAILED;
-+  const bool ok = SDL_RumbleGamepad(controller->sdl, left, right,
-+                                    want_active ? kRumbleDurationMs : 0);
-+  if (ok || !want_active) {
-+    controller->last_rumble_left = left;
-+    controller->last_rumble_right = right;
-+    controller->rumble_active = ok && want_active;
-+  }
-+  return ok ? X_ERROR_SUCCESS : X_ERROR_FUNCTION_FAILED;
-+}
-+
-+void SDLInputDriver::StopAllRumbleLocked() {
-+  for (auto& controller : controllers_) {
-+    if (controller.sdl && controller.rumble_active) {
-+      SDL_RumbleGamepad(controller.sdl, 0, 0, 0);
-+    }
-+    controller.last_rumble_left = 0;
-+    controller.last_rumble_right = 0;
-+    controller.rumble_active = false;
-+  }
- }
- 
- X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
-@@ -441,9 +475,13 @@ void SDLInputDriver::ProcessEventLocked(const SDL_Event& event) {
- }
- 
- void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
-+  if (GetControllerIndexFromInstanceID(event.gdevice.which)) {
+ void SDL3InputDriver::State::OnGamepadAddedLocked(const SDL_Event& event) {
++  if (FindByInstance(event.gdevice.which)) {
 +    return;
 +  }
-   const auto controller = SDL_OpenGamepad(event.gdevice.which);
+   SDL_Gamepad* gamepad = SDL_OpenGamepad(event.gdevice.which);
+   if (!gamepad) {
+     REXHID_WARN("SDL: cannot open gamepad: {}", SDL_GetError());
+@@ -305,6 +308,7 @@ void SDL3InputDriver::State::OnGamepadRemovedLocked(const SDL_Event& event) {
+     REXHID_WARN("SDL GamepadRemoved: ignored, instance {} not in use.", event.gdevice.which);
+     return;
+   }
++  SDL_RumbleGamepad(controller->sdl, 0, 0, 0);
+   SDL_CloseGamepad(controller->sdl);
+   controllers.erase(controllers.begin() + (controller - controllers.data()));
+ }
+@@ -618,8 +622,9 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
    if (!controller) {
--    assert_always();
-+    REXLOG_WARN("SDL OnControllerDeviceAdded: failed to open gamepad instance {}: {}",
-+                static_cast<uint32_t>(event.gdevice.which), SDL_GetError());
-     return;
+     return std::unexpected(NotConnected());
    }
-   REXLOG_INFO(
-@@ -480,6 +518,9 @@ void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
-     REXLOG_WARN("SDL OnControllerDeviceRemoved: Ignored. Unknown device.");
-     return;
++  const bool want_active = vibration.left_motor != 0 || vibration.right_motor != 0;
+   if (!SDL_RumbleGamepad(controller->sdl, vibration.left_motor, vibration.right_motor,
+-                         kRumbleDurationMs)) {
++                         want_active ? kRumbleDurationMs : 0)) {
+     return Err(ErrorCategory::kPlatform, "the pad refused the vibration");
    }
-+  if (controllers_.at(*idx).rumble_active) {
-+    SDL_RumbleGamepad(controllers_.at(*idx).sdl, 0, 0, 0);
-+  }
-   SDL_CloseGamepad(controllers_.at(*idx).sdl);
-   controllers_.erase(controllers_.begin() + static_cast<ptrdiff_t>(*idx));
- 
+   return {};

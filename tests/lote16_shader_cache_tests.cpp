@@ -100,7 +100,7 @@ void TestPerformanceSummaryIsAutomatic() {
         "it is not a launcher or persisted setting");
 }
 
-void TestProductionIntegrationAndSdkCache() {
+void TestProductionIntegration() {
   const auto repo = std::filesystem::path(CRACKDOWN_REPO_ROOT);
 
   // Verify CrackdownApp applies the worker limit before SetupPresentation/PipelineCache::Initialize.
@@ -111,33 +111,6 @@ void TestProductionIntegrationAndSdkCache() {
   Check(post_log != std::string::npos && worker_apply != std::string::npos &&
             set_flag != std::string::npos && worker_apply > post_log && set_flag > worker_apply,
         "CrackdownApp configures the pipeline worker cap before the drivers start");
-
-  // Verify patch 0114 preserves pending shader/pipeline storage flushes for D3D12 and Vulkan.
-  const auto patch = repo / "patches" / "rexglue-sdk" / "0114-pipeline-storage-pending-flush.patch";
-  Check(std::filesystem::exists(patch), "patch 0114-pipeline-storage-pending-flush.patch exists");
-  const std::string patch_text = ReadAllText(patch);
-  Check(patch_text.find("src/graphics/d3d12/pipeline_cache.cpp") != std::string::npos,
-        "patch 0114 covers D3D12 pipeline_cache.cpp");
-  Check(patch_text.find("src/graphics/vulkan/pipeline_cache.cpp") != std::string::npos,
-        "patch 0114 covers Vulkan pipeline_cache.cpp");
-  Check(patch_text.find("!flush_shaders && !flush_pipelines") != std::string::npos,
-        "patch 0114 drains pending shader and pipeline flushes before waiting");
-
-  // When the patched SDK source tree is present, verify ReXGlue owns cache header & version checks.
-  const auto d3d12_cache = repo / "out" / "rexglue-sdk-src" / "src" / "graphics" / "d3d12" / "pipeline_cache.cpp";
-  const auto vk_cache = repo / "out" / "rexglue-sdk-src" / "src" / "graphics" / "vulkan" / "pipeline_cache.cpp";
-  if (std::filesystem::exists(d3d12_cache) && std::filesystem::exists(vk_cache)) {
-    const std::string d3d_text = ReadAllText(d3d12_cache);
-    const std::string vk_text = ReadAllText(vk_cache);
-    Check(d3d_text.find("d3d12_pipeline_creation_threads") != std::string::npos &&
-              d3d_text.find("DxbcShaderTranslator::Modification::kVersion") != std::string::npos &&
-              d3d_text.find("PipelineDescription::kVersion") != std::string::npos,
-          "ReXGlue D3D12 PipelineCache owns translator/pipeline versioning and worker cvar");
-    Check(vk_text.find("vulkan_pipeline_creation_threads") != std::string::npos &&
-              vk_text.find("SpirvShaderTranslator::Modification::kVersion") != std::string::npos &&
-              vk_text.find("PipelineDescription::kVersion") != std::string::npos,
-          "ReXGlue Vulkan PipelineCache owns translator/pipeline versioning and worker cvar");
-  }
 }
 
 }  // namespace
@@ -146,7 +119,7 @@ int main() {
   TestConcurrencyLimitsAndResolution();
   TestShaderWaitFollowsFrameRate();
   TestPerformanceSummaryIsAutomatic();
-  TestProductionIntegrationAndSdkCache();
+  TestProductionIntegration();
   if (g_failures > 0) {
     std::printf("lote16_shader_cache_tests: FAILED (%d checks, %d failed)\n", g_checks, g_failures);
     return 1;

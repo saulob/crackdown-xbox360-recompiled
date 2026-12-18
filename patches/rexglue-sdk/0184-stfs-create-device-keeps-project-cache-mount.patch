@@ -1,0 +1,105 @@
+StfsCreateDevice uses a host folder the project already mounted under the device name, and keeps its files.
+
+The title mounts its cache volume by calling StfsCreateDevice on \Device\cache0 and links cache: to it. Upstream
+mounts a memory device under that name and refuses the call with OBJECT_NAME_COLLISION when the name is mounted, so a
+project that serves the cache from a persistent host folder lost cache: entirely. A writable host folder mount at the
+device name now serves as the device, and the format that a zero descriptor asks for leaves its files in place; memory
+devices behave as upstream. Shared.
+
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index d8b4d1d..a88f802 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -973,10 +973,20 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, [[maybe_unused]] Mapped
+   return X_STATUS_SUCCESS;
+ }
+ 
++/** True when the project mounted a host folder at path, a cache that outlives the run. */
++static bool IsProjectHostMount(const filesystem::IFileSystem& file_system, std::string_view path) {
++  return std::ranges::any_of(file_system.GetMounts(), [&](const filesystem::MountEntry& mount) {
++    return mount.type == filesystem::ProviderType::kHostDirectory &&
++           rex::string::utf8_equal_case(mount.path, path);
++  });
++}
++
+ /**
+  * Creates an STFS device over a cache partition. The device name is a memory mount flagged kSTFS,
+  * separate from the files of the partition, and no STFS structure is written to the raw bytes. A
+- * later create for the same partition under another name links that name to the device mount.
++ * later create for the same partition under another name links that name to the device mount. A
++ * host folder the project already mounted under the device name serves as the device and keeps its
++ * files when the caller formats.
+  *
+  * @param parameters The parameter block, an X_STFS_CREATE_PARAMETERS.
+  * @param length The size of the parameter block in bytes.
+@@ -1057,9 +1067,12 @@ u32 StfsCreateDevice_entry(MappedVoid parameters, u32 length, [[maybe_unused]] M
+                               {},
+                               {}});
+       if (!mounted) {
+-        return filesystem::CodeOf(mounted.error()) == filesystem::FileSystemError::kMountExists
+-                   ? X_STATUS_OBJECT_NAME_COLLISION
+-                   : ToXStatus(mounted.error());
++        if (filesystem::CodeOf(mounted.error()) != filesystem::FileSystemError::kMountExists) {
++          return ToXStatus(mounted.error());
++        }
++        if (!IsProjectHostMount(*file_system, name)) {
++          return X_STATUS_OBJECT_NAME_COLLISION;
++        }
+       }
+       device_path = name;
+       devices.SetDevicePath(volume_path, device_path);
+@@ -1068,7 +1081,7 @@ u32 StfsCreateDevice_entry(MappedVoid parameters, u32 length, [[maybe_unused]] M
+     }
+   }
+ 
+-  if (zero) {
++  if (zero && !IsProjectHostMount(*file_system, device_path)) {
+     std::vector<std::string> children;
+     {
+       auto listed = file_system->List(device_path, "");
+@@ -1084,6 +1097,8 @@ u32 StfsCreateDevice_entry(MappedVoid parameters, u32 length, [[maybe_unused]] M
+         return ToXStatus(removed.error());
+       }
+     }
++  }
++  if (zero) {
+     devices.RenewSerial(volume_path);
+   }
+ 
+diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
+index 9ccf5ef..5a59e63 100644
+--- a/tests/unit/kernel/files_test.cpp
++++ b/tests/unit/kernel/files_test.cpp
+@@ -1356,6 +1356,32 @@ REX_TEST_CASE("files: a title formats a cache partition and links a name to it",
+   });
+ }
+ 
++REX_TEST_CASE("files: an STFS device keeps a host cache folder the project mounted",
++              "[kernel][files]") {
++  KernelFixture fixture([](const std::filesystem::path& root) {
++    std::filesystem::create_directories(root / "cache0");
++    std::ofstream(root / "cache0" / "kept.bin", std::ios::binary) << "kept";
++  });
++  REQUIRE(StateOf(fixture.GetRuntime()).GetFileSystem()->Mount({"\\Device\\cache0",
++                                         rex::filesystem::ProviderType::kHostDirectory,
++                                         fixture.GetRoot() / "cache0",
++                                         rex::filesystem::MountFlags::kWritable,
++                                         {},
++                                         {},
++                                         {},
++                                         {}}));
++  fixture.RunOnGuestThread([&fixture](Caller& c) {
++    const u32 raw = OpenCachePartition(c);
++    const u32 block = AllocSTFSParameters(c, "\\Device\\cache0", raw);
++    CHECK(c.Kernel("StfsCreateDevice", {block, kSTFSParametersSize, 0}) == 0);
++    const u32 device = c.Load32(block + 0x48);
++    CHECK(device != 0);
++    CHECK(std::filesystem::exists(fixture.GetRoot() / "cache0" / "kept.bin"));
++    CHECK(c.Kernel("ObDereferenceObject", {device}) == 0);
++    CHECK(c.Kernel("NtClose", {raw}) == 0);
++  });
++}
++
+ REX_TEST_CASE("files: a title mounts an STFS device over a cache partition", "[kernel][files]") {
+   KernelFixture fixture;
+   fixture.RunOnGuestThread([](Caller& c) {

@@ -1,6 +1,9 @@
 # Process execution, memory-aware concurrency, group selection and run reporting for tools\test.ps1.
 # Works in PowerShell 5.1 and 7.
 
+# A captured child writes UTF-8, which is how its parent reads it.
+if ($env:CRACKDOWN_VALIDATION_CHILD) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ } }
+
 $script:MaxAutoBuildJobs = 8
 $script:LowMemoryThresholdMB = 4096
 $script:ReserveMemoryMB = 2048
@@ -15,6 +18,39 @@ function Format-ExitCode([long]$Code) {
 }
 
 function Skipped([string]$Reason) { [pscustomobject]@{ Code = 0; Skip = $Reason; Lines = @(); Hidden = @(); Shown = @() } }
+
+# Set when tools\test.ps1 runs as the captured child of a compact run: every group gets its own log there and reports its
+# result as a "@@crackdown-" line that the parent run collects.
+$script:SuiteLogDir = ''
+
+function Enable-ValidationMarkers([string]$Directory) {
+    $script:SuiteLogDir = $Directory
+    if ($Directory) { New-Item -ItemType Directory -Force -Path $Directory | Out-Null }
+}
+
+function Get-SuiteLogPath([string]$Name) {
+    if (-not $script:SuiteLogDir -or -not $Name) { return '' }
+    return Join-Path $script:SuiteLogDir ((($Name -replace '[^A-Za-z0-9._-]+', '_').Trim('_')) + '.log')
+}
+
+function Write-Marker([string]$Line) {
+    if (-not $script:SuiteLogDir) { return }
+    if ((Get-Variable Progress -Scope Script -ErrorAction SilentlyContinue) -and $script:Progress) { Clear-ProgressLine $script:Progress }
+    Write-Host $Line
+}
+
+function Write-ResultMarker([string]$Status, $Seconds, [string]$Name, [string]$Detail = '') {
+    Write-Marker ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '@@crackdown-result|{0}|{1}|{2:0.#}|{3}|{4}|{5}',
+            'windows', $Status, [double]$Seconds, $Name, (Get-SuiteLogPath $Name), ($Detail -replace '[\r\n|]+', ' ')))
+}
+
+# A group may take four times its expected duration, and never less than half an hour, before it is stopped.
+function Get-TestLimit($Test) {
+    $override = 0
+    if ([int]::TryParse("$env:CRACKDOWN_TEST_TIMEOUT_SECONDS", [ref]$override) -and $override -gt 0) { return $override }
+    return [Math]::Max(1800, 4 * [int]$Test.Nominal)
+}
+$script:NativeLimit = 0
 
 function Test-Step(
     [string]$Title,
@@ -96,7 +132,7 @@ function ConvertTo-ArgumentString([string[]]$Arguments) {
 
 $script:LiveNative = New-Object System.Collections.Generic.List[object]
 
-function Start-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = $false, [string]$WorkingDirectory = '', [string]$Group = '', [bool]$Buffered = $false) {
+function Start-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = $false, [string]$WorkingDirectory = '', [string]$Group = '', [bool]$Buffered = $false, [int]$Seconds = 0, [scriptblock]$OnLine = $null) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $File
     if ($WorkingDirectory) { $info.WorkingDirectory = $WorkingDirectory }
@@ -113,6 +149,13 @@ function Start-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = 
         Lines = (New-Object System.Collections.Generic.List[string])
         Hidden = (New-Object System.Collections.Generic.List[string])
         Shown = (New-Object System.Collections.Generic.List[string])
+        Log = $null; Limit = $Seconds; Clock = [Diagnostics.Stopwatch]::StartNew(); TimedOut = $false; StoppedAt = 0.0; OnLine = $OnLine
+    }
+    $logPath = Get-SuiteLogPath $Group
+    if ($logPath) {
+        $stream = New-Object IO.FileStream($logPath, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+        $job.Log = New-Object IO.StreamWriter($stream, (New-Object Text.UTF8Encoding($false)))
+        $job.Log.AutoFlush = $true
     }
     try {
         $job.Process = [System.Diagnostics.Process]::Start($info)
@@ -121,6 +164,7 @@ function Start-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = 
     catch {
         $job.Lines.Add("could not start ${File}: $($_.Exception.Message)")
         $job.Hidden.Add($job.Lines[0])
+        if ($job.Log) { $job.Log.WriteLine($job.Lines[0]); $job.Log.Dispose(); $job.Log = $null }
         return $job
     }
     $job.Readers = @($job.Process.StandardOutput, $job.Process.StandardError)
@@ -130,11 +174,15 @@ function Start-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = 
 }
 
 function Add-NativeLine($Job, [string]$Line) {
+    if ($Job.OnLine) { & $Job.OnLine $Line; return }
     $child = ConvertFrom-ChildProgress $Line
     if ($child) {
         $null = Set-ProgressChecks $script:Progress $script:Clock.Elapsed.TotalSeconds $child.Checks $child.Expected $child.Estimate $child.Detail $Job.Group
         return
     }
+    # A suite's own output is never taken for a result line of this run.
+    if ($script:SuiteLogDir -and $Line.StartsWith('@@crackdown-')) { $Line = " $Line" }
+    if ($Job.Log) { $Job.Log.WriteLine($Line) }
     $Job.Lines.Add($Line)
     if ($Job.Quiet -and $Line -cnotmatch $script:QuietLines) { $Job.Hidden.Add($Line); return }
     if ($Line.Trim() -cmatch '^PASS(\b|:|$)') { $Job.VisiblePass = $true }
@@ -152,7 +200,20 @@ function Read-Native($Job) {
             Add-NativeLine $Job $line
         }
     }
+    if ($Job.TimedOut) { return $Job.Clock.Elapsed.TotalSeconds - $Job.StoppedAt -lt 10 -and [bool]($Job.Pending[0] -or $Job.Pending[1]) }
+    if ($Job.Limit -gt 0 -and $Job.Process -and $Job.Clock.Elapsed.TotalSeconds -ge $Job.Limit -and ($Job.Pending[0] -or $Job.Pending[1])) {
+        $Job.TimedOut = $true
+        $Job.StoppedAt = $Job.Clock.Elapsed.TotalSeconds
+        Add-NativeLine $Job "TIMEOUT: no result within $($Job.Limit) s; the process and what it started were stopped"
+        Stop-NativeTree $Job.Process
+    }
     return [bool]($Job.Pending[0] -or $Job.Pending[1])
+}
+
+# The process and everything it started, so a stopped group never leaves test processes behind.
+function Stop-NativeTree($Process) {
+    try { if (-not $Process.HasExited) { & taskkill.exe /PID $Process.Id /T /F *> $null } } catch { $null = $_ }
+    try { if (-not $Process.HasExited) { $Process.Kill() } } catch { $null = $_ }
 }
 
 function Complete-Native($Job) {
@@ -163,22 +224,21 @@ function Complete-Native($Job) {
         $Job.Process.Dispose()
         $null = $script:LiveNative.Remove($Job)
     }
-    [pscustomobject]@{ Code = $code; Skip = ''; Lines = $Job.Lines.ToArray(); Hidden = $Job.Hidden.ToArray(); Shown = $Job.Shown.ToArray(); Streamed = $true; VisiblePass = [bool]$Job.VisiblePass }
+    if ($Job.Log) { $Job.Log.Dispose(); $Job.Log = $null }
+    if ($Job.TimedOut -and $code -eq 0) { $code = 1 }
+    [pscustomobject]@{ Code = $code; Skip = ''; Lines = $Job.Lines.ToArray(); Hidden = $Job.Hidden.ToArray(); Shown = $Job.Shown.ToArray(); Streamed = $true; VisiblePass = [bool]$Job.VisiblePass; TimedOut = $Job.TimedOut }
 }
 
 function Stop-LiveNative {
     foreach ($job in $script:LiveNative.ToArray()) {
-        try {
-            if ($job.Process -and -not $job.Process.HasExited) {
-                $job.Process.Kill()
-            }
-        } catch { $null = $_ }
+        try { Stop-NativeTree $job.Process } catch { $null = $_ }
+        if ($job.Log) { $job.Log.Dispose(); $job.Log = $null }
     }
     $script:LiveNative.Clear()
 }
 
 function Invoke-Native([string]$File, [string[]]$Arguments = @(), [bool]$Quiet = $false, [string]$WorkingDirectory = '') {
-    $job = Start-Native $File $Arguments $Quiet $WorkingDirectory $script:Progress.Foreground
+    $job = Start-Native $File $Arguments $Quiet $WorkingDirectory $script:Progress.Foreground $false $script:NativeLimit
     while (Read-Native $job) {
         $active = @($job.Pending | Where-Object { $_ })
         $null = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]$active, 500)
@@ -221,6 +281,20 @@ function Complete-Test($Test, $Run) {
     Complete-ProgressGroup $script:Progress $state $script:Clock.Elapsed.TotalSeconds $checks $name
     $seconds = (Get-ProgressGroup $script:Progress $name).Seconds
     $null = Add-TimingSample $script:History (Get-TimingKey $Test.Platform $script:mode $name) $state $seconds $checks
+    if ($script:SuiteLogDir) {
+        $logPath = Get-SuiteLogPath $name
+        if (-not (Test-Path -LiteralPath $logPath)) { [IO.File]::WriteAllLines($logPath, [string[]]@($Run.Lines), (New-Object Text.UTF8Encoding($false))) }
+        $status = 'passed'
+        $detail = ''
+        if ($state -eq 'BLOCKED') { $status = 'blocked'; $detail = $script:blocked[$name] }
+        elseif ($Run.Code -ne 0) {
+            $unsigned = [uint32]($Run.Code -band 0xFFFFFFFFL)
+            $status = if ($Run.PSObject.Properties['TimedOut'] -and $Run.TimedOut) { 'timeout' }
+                      elseif ($unsigned -ge [uint32]3221225472 -or $unsigned -eq [uint32]2147483651) { 'crashed' } else { 'failed' }
+            $detail = Format-ExitCode $Run.Code
+        }
+        Write-ResultMarker $status $seconds $name $detail
+    }
     if ($seconds -ge 30) { $null = Save-TestHistory $script:History }
 }
 
@@ -245,6 +319,7 @@ function Write-TestResult($Test, $Run) {
 function Invoke-Test($Test) {
     $name = Get-TestName $Test
     Start-ProgressGroup $script:Progress $name $script:Clock.Elapsed.TotalSeconds
+    Write-Marker "@@crackdown-running|$name"
     if ($Test.Manual -or $Test.SkipReason) {
         $reason = if ($Test.Manual) {
             if ($Test.ManualReason) { $Test.ManualReason } else { 'manual/graphical test' }
@@ -254,10 +329,12 @@ function Invoke-Test($Test) {
         $run = Skipped $reason
         $script:skipped[$name] = $reason
         Complete-ProgressGroup $script:Progress 'SKIPPED' $script:Clock.Elapsed.TotalSeconds $null $name
+        Write-ResultMarker 'skipped' 0 $name $reason
         Write-TestResult $Test $run
         return
     }
     Write-Step "Running $($Test.Title)"
+    $script:NativeLimit = Get-TestLimit $Test
     try {
         if ($Test.Block) { $run = & $Test.Block }
         else {
@@ -267,11 +344,12 @@ function Invoke-Test($Test) {
     } catch {
         $errMsg = "runner error: $($_.Exception.Message)"
         $run = [pscustomobject]@{ Code = 1; Skip = ''; Lines = @($errMsg); Hidden = @($errMsg); Shown = @(); VisiblePass = $false }
-    }
+    } finally { $script:NativeLimit = 0 }
     if ($run -is [hashtable]) { $run = [pscustomobject]$run }
     if ($run.Skip) {
         $script:skipped[$name] = $run.Skip
         Complete-ProgressGroup $script:Progress 'SKIPPED' $script:Clock.Elapsed.TotalSeconds $null $name
+        Write-ResultMarker 'skipped' 0 $name $run.Skip
     } else {
         Complete-Test $Test $run
     }
@@ -279,7 +357,27 @@ function Invoke-Test($Test) {
 }
 
 function Invoke-TestList($Tests) {
+    Write-Marker "@@crackdown-plan|$(@($Tests).Count)"
     foreach ($test in $Tests) { Invoke-Test $test }
+}
+
+# What the compact run reports besides the group results: warnings, times and the comparison with the last comparable run.
+function Write-RunFacts([double]$Now, [double]$ExecSeconds, $Previous) {
+    if (-not $script:SuiteLogDir) { return }
+    $invariant = [cultureinfo]::InvariantCulture
+    Write-Marker "@@crackdown-fact|warnings|$($script:BuildWarnings)"
+    Write-Marker "@@crackdown-fact|linker_warnings|$($script:BuildLinkerWarnings)"
+    Write-Marker ('@@crackdown-fact|build_seconds|{0}' -f ([double]$script:BuildSeconds).ToString('0.0', $invariant))
+    Write-Marker ('@@crackdown-fact|exec_seconds|{0}' -f ([double]$ExecSeconds).ToString('0.0', $invariant))
+    if ($null -ne $Previous -and $Previous.seconds -ge $script:ProgressMinBase) {
+        Write-Marker ('@@crackdown-fact|previous|{0} on {1} ({2})' -f (Format-Elapsed $Previous.seconds), $Previous.at, (Format-Change $ExecSeconds $Previous.seconds))
+    }
+    $index = 0
+    $regressions = Get-Regressions $script:Progress
+    foreach ($group in @($regressions | Select-Object -First 3)) {
+        $index++
+        Write-Marker ('@@crackdown-fact|regression{0}|{1} took {2}, usually {3}; not a failure' -f $index, $group.Name, (Format-Elapsed $group.Seconds), (Format-Elapsed $group.Estimate))
+    }
 }
 
 function Write-RunReport([bool]$Finished) {
@@ -290,6 +388,7 @@ function Write-RunReport([bool]$Finished) {
     foreach ($line in (Format-TimingReport $script:Progress $now 0 $previous)) {
         if ($line -like 'WARNING:*') { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
     }
+    Write-RunFacts $now $execSeconds $previous
     Write-Host "Configure and build time: $(Format-Elapsed $script:BuildSeconds)"
     Write-Host "Total wall-clock time:    $(Format-Elapsed $now)"
     if (-not $Finished) { Write-Host 'Run interrupted before the last group finished.' -ForegroundColor Yellow }
@@ -298,6 +397,16 @@ function Write-RunReport([bool]$Finished) {
     $null = Save-TestHistory $script:History
     if ($script:History.SaveProblem) { Write-Host "Timing history: not saved ($($script:History.SaveProblem))" -ForegroundColor Yellow }
     if ($script:History.Problem) { Write-Host "Timing history: the file was $($script:History.Problem), so this run started without it ($($script:History.Path))" -ForegroundColor Yellow }
+}
+
+# Runs a tool and passes its lines on as they arrive, merged stdout and stderr; returns the exit code.
+function Invoke-StreamedTool([string]$File, [string[]]$Arguments, [scriptblock]$OnLine, [int]$Seconds = 0) {
+    $job = Start-Native $File $Arguments $false '' '' $false $Seconds $OnLine
+    while (Read-Native $job) {
+        $active = @($job.Pending | Where-Object { $_ })
+        if ($active.Count) { $null = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]$active, 200) }
+    }
+    return (Complete-Native $job).Code
 }
 
 # The Windows tar: a POSIX tar first on PATH (Git Bash) reads "E:" in the archive path as a remote host.
@@ -450,154 +559,26 @@ function Test-PatchSeriesApplication(
     }
 }
 
-function Test-RexgluePatchSeries([string]$RepoRoot, [string]$RuntimeConfig = 'Release') {
-    $lines = New-Object System.Collections.Generic.List[string]
-    $patchDir = Join-Path $RepoRoot 'patches\rexglue-sdk'  # the v0.10.0 rollback stack, whatever the selector says
-    $requiredCommon = @(
-        '0105-self-suspend-guest-wait.patch',
-        '0106-guest-spinlock-title-termination.patch',
-        '0107-recompiled-module-unload-key.patch',
-        '0108-heap-release-failure-address.patch',
-        '0109-xex-load-keeps-heap-regions.patch',
-        '0110-host-fp-exception-mask.patch',
-        '0111-physical-heap-protect-and-watches.patch',
-        '0112-kernel-object-leaks-and-ob-ref.patch',
-        '0113-gpu-device-loss-monitor.patch',
-        '0114-pipeline-storage-pending-flush.patch',
-        '0117-vulkan-vram-fallback-and-device-fault.patch',
-        '0118-vulkan-device-lost-and-crash-guards.patch',
-        '0135-gpu-streamed-dynamic-pages.patch'
-    )
-    $requiredWindows = @(
-        '0115-d3d12-device-lost-and-dred.windows.patch',
-        '0116-d3d12-vertex-fetch-and-3d-wrapper-safety.windows.patch',
-        '0133-d3d12-index-buffer-view-memo.windows.patch',
-        '0134-d3d12-per-draw-vertex-buffer-residency.windows.patch',
-        '0136-d3d12-streamed-dynamic-pages.windows.patch'
-    )
-    $requiredLinux = @(
-        '0124-posix-wait-multiple-event-driven.linux.patch',
-        '0128-posix-private-guest-memory-unlink.linux.patch',
-        '0137-vulkan-per-draw-vertex-buffer-residency.linux.patch',
-        '0138-vulkan-streamed-dynamic-pages.linux.patch',
-        '0139-vulkan-unchanged-constant-writes.linux.patch',
-        '0140-vulkan-float-constant-runs.linux.patch',
-        '0141-vulkan-index-buffer-binding-memo.linux.patch',
-        '0142-gpu-plugin-thinlto.linux.patch',
-        '0153-inline-bit-scan-forward.linux.patch',
-        '0154-texture-cache-resolve-target-index.linux.patch',
-        '0155-vulkan-draw-state-memo.linux.patch'
-    )
-    $checks = 0
-    $failures = 0
-    try {
-        $winPatches = @(Get-PlatformPatches $patchDir 'windows')
-        $linPatches = @(Get-PlatformPatches $patchDir 'linux')
-        $checks += 2
-        $lines.Add("Windows patch series: $($winPatches.Count) patches")
-        $lines.Add("Linux patch series: $($linPatches.Count) patches")
-        $winNames = @($winPatches | ForEach-Object { $_.Name })
-        $linNames = @($linPatches | ForEach-Object { $_.Name })
-        foreach ($name in $requiredCommon) {
-            $checks += 2
-            if ($winNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Windows patch $name") }
-            if ($linNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Linux patch $name") }
-        }
-        foreach ($name in $requiredWindows) {
-            $checks += 2
-            if ($winNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Windows patch $name") }
-            if ($linNames -contains $name) { $failures++; $lines.Add("FAIL: Windows-only patch leaked into Linux series: $name") }
-        }
-        foreach ($name in $requiredLinux) {
-            $checks += 2
-            if ($linNames -notcontains $name) { $failures++; $lines.Add("FAIL: missing Linux patch $name") }
-            if ($winNames -contains $name) { $failures++; $lines.Add("FAIL: Linux-only patch leaked into Windows series: $name") }
-        }
-        $layout = Get-RexglueLayout $RepoRoot $RuntimeConfig 'rexglue-sdk'
-        $checks++
-        if ($layout.Baseline['SDK_VERSION'] -ne '0.10.0' -or $layout.Baseline['SDK_TAG'] -ne 'v0.10.0') {
-            $failures++
-            $lines.Add("FAIL: expected pinned ReXGlue 0.10.0 (tag v0.10.0), found $($layout.Baseline['SDK_VERSION']) ($($layout.Baseline['SDK_TAG']))")
-        }
-        $inputs = Get-RexglueRuntimeInputs $layout 'patched'
-        $fp1 = Get-RexglueInputsSha256 $inputs
-        $mutated = [ordered]@{}
-        foreach ($k in $inputs.Keys) { $mutated[$k] = $inputs[$k] }
-        $mutated['patch.0113-gpu-device-loss-monitor.patch'] = '0' * 64
-        $fp2 = Get-RexglueInputsSha256 $mutated
-        $checks++
-        if ($fp1 -eq $fp2) {
-            $failures++
-            $lines.Add('FAIL: changing an SDK patch hash did not invalidate runtime fingerprint')
-        } else {
-            $lines.Add("Runtime fingerprint ($RuntimeConfig): $($fp1.Substring(0, 12)) (invalidation verified)")
-        }
-
-        $sdkWorkspace = Get-ReadySdkWorkspace $RepoRoot $layout.Baseline
-        $sdkSrc = if ($sdkWorkspace) { $sdkWorkspace.Path } else { Join-Path $RepoRoot ('out\' + (Get-SdkWorkspaceFolderName $layout.Baseline)) }
-        $tempRoot = [IO.Path]::GetTempPath()
-        $blocked = $false
-        foreach ($pair in @(@('windows', $winPatches), @('linux', $linPatches))) {
-            $plat = $pair[0]
-            $plist = $pair[1]
-            $checks++
-            $app = Test-PatchSeriesApplication -SourceRepo $sdkSrc -BaselineCommit $layout.Baseline['SDK_COMMIT'] `
-                -Patches $plist -Platform $plat -TempRoot $tempRoot -RepoRoot $RepoRoot
-            $lines.Add($app.Detail)
-            if ($app.Code -eq 78) { $blocked = $true }
-            elseif ($app.Code -ne 0) { $failures++ }
-        }
-        if ($blocked -and $failures -eq 0) {
-            $lines.Add("rexglue-patch-series: $checks checks, 0 failed (BLOCKED: SDK source missing)")
-            return [pscustomobject]@{ Code = 78; Skip = ''; Lines = $lines.ToArray(); Hidden = @(); Shown = $lines.ToArray() }
-        }
-    } catch {
-        $failures++
-        $lines.Add("FAIL: $($_.Exception.Message)")
-    }
-    $lines.Add("rexglue-patch-series: $checks checks, $failures failed")
-    return [pscustomobject]@{ Code = $(if ($failures -gt 0) { 1 } else { 0 }); Skip = ''; Lines = $lines.ToArray(); Hidden = @(); Shown = $lines.ToArray() }
-}
-
-# The source workspace a stack is pinned to, whatever stack is active: the default folder under out\ named by the stack's
-# own baseline, ready at its commit, or an empty string. Overrides of the active workspace never apply to it.
-function Get-RexglueStackWorkspace([string]$RepoRoot, [string]$Stack) {
-    $pinned = (Get-RexglueLayout $RepoRoot 'Release' $Stack).Baseline
-    $path = Join-Path $RepoRoot (Join-Path 'out' (Get-SdkWorkspaceFolderName $pinned))
-    Assert-SdkWorkspaceSafe $RepoRoot $path
-    if ((Get-SdkWorkspaceState $path $pinned).State -eq 'ready') { return $path }
-    return ''
-}
-
-# The stacks up to v0.13 build the Vulkan backend on Linux only, so their Windows tree has none of its fixes. Every
-# later stack builds it on both platforms and must carry them in both trees.
-function Test-VulkanFixesExpected([string]$Stack, [string]$Platform) {
-    if ($Platform -eq 'linux') { return $true }
-    return $Stack -notin 'rexglue-sdk', 'rexglue-sdk-v0.12', 'rexglue-sdk-v0.13'
-}
-
-# Replays one patch stack on its pinned upstream commit for both platforms and checks the final trees. $SourceRepo must be
-# the workspace pinned by that stack's baseline.env; a workspace at another commit fails instead of being used.
-function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$SourceRepo) {
+# Replays the patch series on its pinned upstream commit for both platforms and checks the final trees. $SourceRepo must be
+# the workspace baseline.env pins; a workspace at another commit fails instead of being used.
+function Test-RexglueCandidate([string]$RepoRoot, [string]$SourceRepo) {
     $lines = [Collections.Generic.List[string]]::new()
     $code = 0
-    if (-not (Get-RexglueLayout $RepoRoot 'Release' $Stack).Modular) {
-        return [pscustomobject]@{ Code = 0; Skip = "$Stack is the two-library rollback stack; Test-RexgluePatchSeries covers it"; Lines = @(); Hidden = @(); Shown = @() }
-    }
     if (-not $SourceRepo) {
         $code = 78
-        $lines.Add("No SDK source workspace for $Stack at its pinned commit was found; tools\build.ps1 fetches the active one.")
+        $lines.Add('No SDK source workspace at the pinned commit was found; tools\build.ps1 fetches it.')
     } else {
-        $patchDir = Join-Path $RepoRoot "patches\$Stack"
-        $pinned = (Get-RexglueLayout $RepoRoot 'Release' $Stack).Baseline
+        $layout = Get-RexglueLayout $RepoRoot 'Release'
+        $patchDir = $layout.PatchDir
+        $pinned = $layout.Baseline
         $baseline = $pinned['SDK_COMMIT']
         $version = $pinned['SDK_VERSION']
-        $ledgerFile = Join-Path $RepoRoot ('docs\rexglue-' + ($Stack -replace '^rexglue-sdk-', '') + '-migration-ledger.md')
-        $lines.Add("$Stack pins ReXGlue $version at $baseline")
+        $ledgerFile = Join-Path $RepoRoot ('docs\rexglue-v' + ($version -replace '^(\d+\.\d+).*$', '$1') + '-migration-ledger.md')
+        $lines.Add("patches\rexglue-sdk pins ReXGlue $version at $baseline")
         $unpinned = $baseline -notmatch '^[0-9a-f]{40}$' -or $pinned['SDK_TAG'] -ne "v$version"
         if ($unpinned) {
             $code = 1
-            $lines.Add("FAIL: $Stack baseline.env does not pin a full commit and the tag v$version")
+            $lines.Add("FAIL: patches\rexglue-sdk\baseline.env does not pin a full commit and the tag v$version")
         }
         foreach ($platform in 'windows', 'linux') {
             if ($unpinned) { break }
@@ -613,7 +594,6 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                 }
                 $overlaps = @($touched.Values | Where-Object { $_ -gt 1 }).Count
                 $lines.Add("$platform series has $overlaps source files touched by multiple patches")
-                $ledger = Read-RexgluePatchLedger $ledgerFile
                 $final = [regex]::Match([IO.File]::ReadAllText($ledgerFile), '\*\*Final inventory\*\*: `(\d+)` patches \(`(\d+)` Windows, `(\d+)` Linux\)')
                 if ($final.Success) {
                     $stated = [int]$final.Groups[$(if ($platform -eq 'windows') { 2 } else { 3 })].Value
@@ -621,7 +601,6 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                         throw "The ledger states $stated $platform patches in the final inventory, the series has $($patches.Count)"
                     }
                 }
-                $vulkanExpected = Test-VulkanFixesExpected $Stack $platform
                 $verify = {
                     param($Tree, $Platform)
                     $cmake = [IO.File]::ReadAllText((Join-Path $Tree 'CMakeLists.txt'))
@@ -699,14 +678,48 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                     }
                     # Behavior the candidate series adds on top of the pinned tree.
                     $sharedMemory = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/shared_memory.cpp'))
-                    if ($sharedMemory -notmatch '(?s)bool SharedMemory::RequestRange\(.+?AreRangesValidLockFree') {
-                        throw 'Shared memory RequestRange lost its lock free validity fast path'
+                    if ($sharedMemory -notmatch '(?s)bool SharedMemory::RequestRange\(.+?AreAllPagesValidUnlocked') {
+                        throw 'Shared memory RequestRange lost its validity fast path (AreAllPagesValidUnlocked)'
                     }
                     if ($sharedMemory -notmatch 'GetInvalidationExpandPages\(\)' -or $sharedMemory -notmatch 'std::bit_floor') {
                         throw 'Shared memory invalidation lost the aligned expansion'
                     }
                     $vmx = [IO.File]::ReadAllText((Join-Path $Tree 'include/rex/ppc/vmx.h'))
                     if (-not $vmx.Contains('0x47FFE000')) { throw 'vpkd3d128 lost the Xenos float16 clamp threshold' }
+                    # TU6 loads its update through xex_patch; a digest of the bare base XEX refuses the TU6 code.
+                    $titleState = [IO.File]::ReadAllText((Join-Path $Tree 'src/kernel/title_state.cpp'))
+                    if ($titleState -notmatch '(?s)ReadImageDigest\(\s*\*file_system_, path,\s*rex::kernel::GetRuntimeSettings\(\)\.xex_patch\.Get\(\)\)') {
+                        throw 'The title section digest check no longer reads the xex_patch title update'
+                    }
+                    # A pipeline store written by the v0.14 runtime (D3D12 0x20261207, Vulkan 0x20260228) holds the
+                    # old description layout: its version must differ so the store is reset, never parsed.
+                    $stores = @()
+                    if ($Platform -eq 'windows') {
+                        $stores += , @('d3d12', 'dxbc_translator.h', 0x20261207,
+                            'bool operator==\(const PipelineDescription&\) const = default;\s*static constexpr u32 kVersion = (0x[0-9A-Fa-f]+);',
+                            '(?s)pipeline_storage_file_header\.version == pipeline_storage_version\).+?\} else \{\s*platform::ResetStorageFile\(storage_\.pipeline_file, storage_\.pipeline_file_path, 0\);')
+                    }
+                    $stores += , @('vulkan', 'spirv_translator.h', 0x20260228,
+                        'static constexpr u32 kVersion = (0x[0-9A-Fa-f]+);\s*PipelineDescription\(\)',
+                        '(?s)pipeline_storage_file_header\.version == pipeline_storage_version\).+?if \(pipeline_stored_descriptions\.empty\(\)\) \{\s*platform::ResetStorageFile\(storage_\.pipeline_file, storage_\.pipeline_file_path, 0\);')
+                    foreach ($store in $stores) {
+                        $cacheHeader = [IO.File]::ReadAllText((Join-Path $Tree "src/gpu/xenos/$($store[0])/pipeline_cache.h"))
+                        $translator = [IO.File]::ReadAllText((Join-Path $Tree "src/gpu/xenos/pipeline/shader/$($store[1])"))
+                        $description = [regex]::Match($cacheHeader, $store[3])
+                        $modification = [regex]::Match($translator, '(?s)union Modification \{.{0,400}?static constexpr u32 kVersion = (0x[0-9A-Fa-f]+|\d+);')
+                        if (-not $description.Success -or -not $modification.Success) {
+                            throw "The $($store[0]) pipeline store version constants are not found"
+                        }
+                        $storeVersion = [Math]::Max([Convert]::ToUInt32($description.Groups[1].Value, 16),
+                            [uint32]$(if ($modification.Groups[1].Value -like '0x*') { [Convert]::ToUInt32($modification.Groups[1].Value, 16) } else { $modification.Groups[1].Value }))
+                        if ($storeVersion -eq [uint32]$store[2]) {
+                            throw "The $($store[0]) pipeline store keeps the v0.14 version and would parse v0.14 descriptions"
+                        }
+                        $cacheSource = [IO.File]::ReadAllText((Join-Path $Tree "src/gpu/xenos/$($store[0])/pipeline_cache.cpp"))
+                        if ($cacheSource -notmatch $store[4]) {
+                            throw "The $($store[0]) pipeline store no longer resets a store of another version"
+                        }
+                    }
                     if ($Platform -eq 'windows') {
                         $d3d12 = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/d3d12/command_processor.cpp'))
                         if ($d3d12 -notmatch '(?s)bool D3D12CommandProcessor::BeginGuestOcclusionQuery\(\).+?pending_occlusion_queries_\.front\(\)\.host_index == host_index.+?CheckSubmissionFence') {
@@ -714,13 +727,11 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                         }
                         if ($d3d12 -match 'vertex_buffers_in_sync_') { throw 'D3D12 draws use the cross draw vertex buffer residency cache again' }
                     }
-                    if ($vulkanExpected) {
-                        $vulkan = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/vulkan/command_processor.cpp'))
-                        if ($vulkan -notmatch '(?s)bool VulkanCommandProcessor::BeginGuestOcclusionQuery\(.+?CompleteOcclusionQueries\(true\).+?AcquireOcclusionQueryIndex') {
-                            throw 'Vulkan occlusion query index reuse no longer awaits results still in flight'
-                        }
-                        if ($vulkan -match 'vertex_buffers_in_sync_') { throw 'Vulkan draws use the cross draw vertex buffer residency cache again' }
+                    $vulkan = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/vulkan/command_processor.cpp'))
+                    if ($vulkan -notmatch '(?s)bool VulkanCommandProcessor::BeginGuestOcclusionQuery\(.+?CompleteOcclusionQueries\(true\).+?AcquireOcclusionQueryIndex') {
+                        throw 'Vulkan occlusion query index reuse no longer awaits results still in flight'
                     }
+                    if ($vulkan -match 'vertex_buffers_in_sync_') { throw 'Vulkan draws use the cross draw vertex buffer residency cache again' }
                 }.GetNewClosure()
                 $replay = Test-PatchSeriesApplication -SourceRepo $SourceRepo -BaselineCommit $baseline `
                     -Patches $patches -Platform $platform -TempRoot ([IO.Path]::GetTempPath()) `
@@ -738,7 +749,7 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
             }
         }
         if (-not $unpinned) {
-            $inputs = Get-RexglueRuntimeInputs (Get-RexglueLayout $RepoRoot 'Release' $Stack) 'patched'
+            $inputs = Get-RexglueRuntimeInputs $layout 'patched'
             $reference = Get-RexglueInputsSha256 $inputs
             $lastPatch = @($inputs.Keys | Where-Object { $_ -like 'patch.0*' })[-1]
             foreach ($changed in @('baseline.SDK_COMMIT', $lastPatch)) {
@@ -747,10 +758,10 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$Stack, [string]$Sourc
                 $mutated[$changed] = '0' * 64
                 if ((Get-RexglueInputsSha256 $mutated) -eq $reference) {
                     $code = 1
-                    $lines.Add("FAIL: changing $changed did not change the $Stack runtime fingerprint")
+                    $lines.Add("FAIL: changing $changed did not change the runtime fingerprint")
                 }
             }
-            $lines.Add("$Stack runtime fingerprint $($reference.Substring(0, 12)) follows the pinned commit and every patch hash")
+            $lines.Add("Runtime fingerprint $($reference.Substring(0, 12)) follows the pinned commit and every patch hash")
         }
     }
     $hidden = if ($code -ne 0) { $lines.ToArray() } else { @() }

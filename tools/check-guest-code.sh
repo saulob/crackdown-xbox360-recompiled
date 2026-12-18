@@ -17,7 +17,7 @@ case "$BUILD" in
   *) echo "Unknown build: $BUILD" >&2; exit 2 ;;
 esac
 . "$ROOT/tools/rexglue-stack.sh"
-PATCH_DIR="$ROOT/patches/$(rexglue_stack_name "$ROOT")" || exit 2
+PATCH_DIR="$(rexglue_patch_dir "$ROOT")" || exit 2
 
 stale() { echo "Guest code: stale ($*)" >&2; echo "Run $SCRIPT on Windows, then build again." >&2; exit 2; }
 sha_upper() { sha256sum "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }

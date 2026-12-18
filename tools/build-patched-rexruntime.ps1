@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Builds the ReXGlue runtime (the modular libraries of v0.12.0, or rexruntime and the Xenos GPU plugin of v0.10.0) from
-  the pinned SDK source with the patches of the active stack (patches\rexglue-sdk-stack.env), and installs the requested
+  the pinned SDK source with the patches in patches\rexglue-sdk, and installs the requested
   configuration into tools\rexglue\win-amd64.
 
 .DESCRIPTION
@@ -83,7 +83,7 @@ function Initialize-RexglueSource($Layout, $Workspace, $Patches) {
     Repair-SymlinkCopies (Join-Path $Src 'thirdparty\libmspack')
     foreach ($patch in $Patches) {
         & git -C $Src apply --check $patch.Path
-        if ($LASTEXITCODE) { throw "patches\$($Layout.StackName)\$($patch.Name) no longer applies to ReXGlue $($baseline['SDK_TAG'])" }
+        if ($LASTEXITCODE) { throw "patches\rexglue-sdk\$($patch.Name) no longer applies to ReXGlue $($baseline['SDK_TAG'])" }
         Invoke-Native "git apply $($patch.Name)" { git -C $Src apply $patch.Path }
     }
     Restore-SdkWorkspaceFileTimes $times
@@ -92,7 +92,7 @@ function Initialize-RexglueSource($Layout, $Workspace, $Patches) {
 
 function Build-RexglueRuntime($Layout, [string]$Src, $Toolchain, [int]$Jobs) {
     $targets = @(Get-RexglueBuildTargets $Layout)
-    $extra = @(if ($Layout.Modular) { '-DREXGLUE_BUILD_TESTS=OFF' })
+    $extra = @('-DREXGLUE_BUILD_TESTS=OFF')
     $flags = "$RexglueRuntimeBuildFlags -ffile-prefix-map=$($Src.Replace('\', '/'))=."
     $pgo = Get-RexglueRuntimePgo $Layout.Root
     $parallel = @(if ($Jobs -gt 0) { '--parallel', $Jobs } else { '--parallel' })
@@ -185,7 +185,7 @@ function Install-RexglueRuntime($Layout, [string]$Src, $Built, $Inputs) {
     }
     Write-RexglueStamp $Layout $Inputs
     $problems = @(Get-RexglueInstallProblems $Layout 'patched')
-    if ($problems.Count) { throw "The installed runtime does not match patches\$($Layout.StackName): $($problems -join '; ')" }
+    if ($problems.Count) { throw "The installed runtime does not match patches\rexglue-sdk: $($problems -join '; ')" }
     Write-Host "Patched ReXGlue runtime installed ($(Get-RexglueSummary $Layout))."
 }
 
@@ -209,7 +209,7 @@ Write-Host "ReXGlue source: $src ($($workspace.Origin), $($workspace.State))"
 
 if ($Codegen) {
     $identity = Get-CodegenToolIdentity $Root
-    if ($identity -eq 'stock') { throw "No patch in patches\$($Layout.StackName) changes the codegen tool" }
+    if ($identity -eq 'stock') { throw "No patch in patches\rexglue-sdk changes the codegen tool" }
     $toolchain = Get-BuildToolchain
     Import-BuildEnvironment $toolchain
     Initialize-RexglueSource $Layout $workspace $patches

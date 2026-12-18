@@ -1,0 +1,413 @@
+vulkan (linux stack): single-sample host render targets over the guest EDRAM layout.
+
+Images, render passes and framebuffers use the host sample count, with the render pass key carrying the guest layout
+and a host_single_sample bit; the EDRAM pitch, tile addressing, rectangles and framebuffer extent keep the guest
+layout. The transfer shader loads a single-sample source without a sample index and reads guest sample 0 for the
+destination pixel; the second dword of a 64bpp destination read from a 4x source is the same pixel. The EDRAM dump
+replicates a single-sample pixel into every guest sample it covers. Transfer formats are chosen by the host sample
+count, pipelines and sample masks by the host count, and host depth copies are off for single-sample targets.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 6d38e49..8158f04 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -6027,7 +6027,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+   if (draw_state::IsPrimitiveLine(regs)) {
+     flags |= SPIRVShaderTranslator::kSysFlagPrimitiveLine;
+   }
+-  flags |= static_cast<u32>(rb_surface_info.msaa_samples)
++  flags |= static_cast<u32>(render_target_cache_->GetHostMsaaSamples(rb_surface_info.msaa_samples))
+            << SPIRVShaderTranslator::kSysFlagMSAASamplesShift;
+   if (rb_depth_info.depth_format == xenos::DepthRenderTargetFormat::kD24FS8) {
+     flags |= SPIRVShaderTranslator::kSysFlagDepthFloat24;
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index de060d4..6a3c951 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -722,7 +722,8 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
+   modification.pixel.interpolator_mask = interpolator_mask;
+   modification.pixel.interpolators_centroid =
+       interpolator_mask & ~xenos::GetInterpolatorSamplingPattern(
+-                              regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples,
++                              render_target_cache_.GetHostMsaaSamples(
++                                  regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples),
+                               regs.Get<xenos::reg::SQ_CONTEXT_MISC>().sc_sample_cntl,
+                               regs.Get<xenos::reg::SQ_INTERPOLATOR_CNTL>().sampling_pattern);
+ 
+@@ -2853,7 +2854,7 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
+       (!edram_fragment_shader_interlock && !subpass_has_attachments)) {
+     // Rasterizer discard and attachmentless draws run at 1 sample.
+     multisample_state.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+-  } else if (description.render_pass_key.msaa_samples == xenos::MSAASamples::k2X &&
++  } else if (description.render_pass_key.GetHostMsaaSamples() == xenos::MSAASamples::k2X &&
+              !render_target_cache_.IsMSAA2xSupported(subpass_has_attachments)) {
+     // 4 samples with samples 0 and 3 stand in for 2x, top left and bottom right.
+     multisample_state.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
+@@ -2864,7 +2865,7 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
+     }
+   } else {
+     multisample_state.rasterizationSamples = static_cast<VkSampleCountFlagBits>(
+-        static_cast<u32>(1) << static_cast<u32>(description.render_pass_key.msaa_samples));
++        static_cast<u32>(1) << static_cast<u32>(description.render_pass_key.GetHostMsaaSamples()));
+   }
+   if (description.sample_rate_shading &&
+       multisample_state.rasterizationSamples != VK_SAMPLE_COUNT_1_BIT) {
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 42c4994..2aa440a 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -899,8 +899,11 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
+   std::ranges::fill(last_update_framebuffer_attachments_, nullptr);
+   last_update_framebuffer_ = VK_NULL_HANDLE;
+ 
++  ConfigureHostSampling();
+   if (path_ == Path::kHostRenderTargets) {
+-    if (msaa_2x_attachments_supported_) {
++    if (IsHostSingleSample()) {
++      REXGPU_INFO("Guest MSAA render targets: host 1 sample, guest EDRAM layout kept");
++    } else if (msaa_2x_attachments_supported_) {
+       REXGPU_INFO("Guest 2x MSAA render targets: host 2x MSAA");
+     } else {
+       REXGPU_WARN(
+@@ -1270,6 +1273,9 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
+   RenderPassKey render_pass_key;
+   // Needed on the interlock path too, to pass the sample count to the pipeline cache.
+   render_pass_key.msaa_samples = rb_surface_info.msaa_samples;
++  // A 1x surface is the same render pass whatever the mode, so its pipelines are shared.
++  render_pass_key.host_single_sample =
++      IsHostSingleSample() && rb_surface_info.msaa_samples != xenos::MSAASamples::k1X;
+ 
+   switch (GetPath()) {
+     case Path::kHostRenderTargets: {
+@@ -1519,7 +1525,7 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
+   }
+ 
+   VkSampleCountFlagBits samples;
+-  switch (key.msaa_samples) {
++  switch (key.GetHostMsaaSamples()) {
+     case xenos::MSAASamples::k1X:
+       samples = VK_SAMPLE_COUNT_1_BIT;
+       break;
+@@ -1567,9 +1573,10 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
+     VkAttachmentDescription& attachment = attachments[attachment_index];
+     attachment.flags = 0;
+     xenos::ColorRenderTargetFormat color_format = color_formats[i];
+-    attachment.format = key.color_rts_use_transfer_formats
+-                            ? GetColorOwnershipTransferVulkanFormat(color_format, key.msaa_samples)
+-                            : GetColorVulkanFormat(color_format);
++    attachment.format =
++        key.color_rts_use_transfer_formats
++            ? GetColorOwnershipTransferVulkanFormat(color_format, key.GetHostMsaaSamples())
++            : GetColorVulkanFormat(color_format);
+     attachment.samples = samples;
+     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+@@ -1821,12 +1828,10 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+   image_create_info.extent.depth = 1;
+   image_create_info.mipLevels = 1;
+   image_create_info.arrayLayers = 1;
+-  if (key.msaa_samples == xenos::MSAASamples::k2X && !msaa_2x_attachments_supported_) {
+-    image_create_info.samples = VK_SAMPLE_COUNT_4_BIT;
+-  } else {
+-    image_create_info.samples = static_cast<VkSampleCountFlagBits>(
+-        static_cast<u32>(1) << static_cast<u32>(key.msaa_samples));
+-  }
++  xenos::MSAASamples host_msaa_samples = key.GetHostMsaaSamples();
++  image_create_info.samples =
++      static_cast<VkSampleCountFlagBits>(render_target_sampling::GetBackendSampleCount(
++          host_msaa_samples, msaa_2x_attachments_supported_));
+   image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+   image_create_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+   image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+@@ -1842,7 +1847,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+   } else {
+     xenos::ColorRenderTargetFormat color_format = key.GetColorFormat();
+     image_create_info.format = GetColorVulkanFormat(color_format);
+-    transfer_format = GetColorOwnershipTransferVulkanFormat(color_format, key.msaa_samples);
++    transfer_format = GetColorOwnershipTransferVulkanFormat(color_format, host_msaa_samples);
+     is_srgb_view_needed = false;
+     if (image_create_info.format != transfer_format || is_srgb_view_needed) {
+       image_create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+@@ -1870,7 +1875,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+                 "VulkanRenderTarget: Failed to create a {}x{} {}xMSAA {} render target "
+                 "image",
+                 image_create_info.extent.width, image_create_info.extent.height,
+-                static_cast<u32>(1) << static_cast<u32>(key.msaa_samples), key.GetFormatName());
++                static_cast<u32>(1) << static_cast<u32>(host_msaa_samples), key.GetFormatName());
+   }
+ 
+   VkImageViewCreateInfo view_create_info;
+@@ -1892,7 +1897,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+         "VulkanRenderTarget: Failed to create a {} view for a {}x{} {}xMSAA {} "
+         "render target",
+         key.is_depth ? "depth" : "color", image_create_info.extent.width,
+-        image_create_info.extent.height, static_cast<u32>(1) << static_cast<u32>(key.msaa_samples),
++        image_create_info.extent.height, static_cast<u32>(1) << static_cast<u32>(host_msaa_samples),
+         key.GetFormatName());
+     dfn.vkDestroyImage(device, image, nullptr);
+     dfn.vkFreeMemory(device, memory, nullptr);
+@@ -1911,7 +1916,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+           "VulkanRenderTarget: Failed to create a depth/stencil view for a "
+           "{}x{} {}xMSAA {} render target",
+           image_create_info.extent.width, image_create_info.extent.height,
+-          static_cast<u32>(1) << static_cast<u32>(key.msaa_samples),
++          static_cast<u32>(1) << static_cast<u32>(host_msaa_samples),
+           xenos::GetDepthRenderTargetFormatName(key.GetDepthFormat()));
+       dfn.vkDestroyImageView(device, view_depth_color, nullptr);
+       dfn.vkDestroyImage(device, image, nullptr);
+@@ -1924,7 +1929,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+           "VulkanRenderTarget: Failed to create a stencil view for a {}x{} "
+           "{}xMSAA render target",
+           image_create_info.extent.width, image_create_info.extent.height,
+-          static_cast<u32>(1) << static_cast<u32>(key.msaa_samples),
++          static_cast<u32>(1) << static_cast<u32>(host_msaa_samples),
+           xenos::GetDepthRenderTargetFormatName(key.GetDepthFormat()));
+       dfn.vkDestroyImageView(device, view_depth_stencil, nullptr);
+       dfn.vkDestroyImageView(device, view_depth_color, nullptr);
+@@ -1940,7 +1945,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+             "VulkanRenderTarget: Failed to create an sRGB view for a {}x{} "
+             "{}xMSAA render target",
+             image_create_info.extent.width, image_create_info.extent.height,
+-            static_cast<u32>(1) << static_cast<u32>(key.msaa_samples),
++            static_cast<u32>(1) << static_cast<u32>(host_msaa_samples),
+             xenos::GetColorRenderTargetFormatName(key.GetColorFormat()));
+         dfn.vkDestroyImageView(device, view_depth_color, nullptr);
+         dfn.vkDestroyImage(device, image, nullptr);
+@@ -1956,7 +1961,7 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+             "VulkanRenderTarget: Failed to create a transfer view for a {}x{} "
+             "{}xMSAA {} render target",
+             image_create_info.extent.width, image_create_info.extent.height,
+-            static_cast<u32>(1) << static_cast<u32>(key.msaa_samples), key.GetFormatName());
++            static_cast<u32>(1) << static_cast<u32>(host_msaa_samples), key.GetFormatName());
+         if (view_srgb != VK_NULL_HANDLE) {
+           dfn.vkDestroyImageView(device, view_srgb, nullptr);
+         }
+@@ -2055,7 +2060,7 @@ void VulkanRenderTargetCache::RenderTargetReused(RenderTarget& render_target,
+ bool VulkanRenderTargetCache::IsHostDepthEncodingDifferent(
+     xenos::DepthRenderTargetFormat format) const {
+   // The host depth is stored in the EDRAM buffer at the draw resolution scale.
+-  if (AreHostRenderTargetsReduced()) {
++  if (IsHostSingleSample() || AreHostRenderTargetsReduced()) {
+     return false;
+   }
+   switch (format) {
+@@ -2337,8 +2342,10 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+       source_color_texture_component_mask =
+           (static_cast<u32>(1) << source_color_format_component_count) - 1;
+     }
+-    GetColorOwnershipTransferVulkanFormat(source_color_format, key.source_msaa_samples,
+-                                          &source_color_is_uint);
++    GetColorOwnershipTransferVulkanFormat(
++        source_color_format,
++        key.host_single_sample ? xenos::MSAASamples::k1X : key.source_msaa_samples,
++        &source_color_is_uint);
+     source_color_component_type = source_color_is_uint ? type_uint : type_float;
+   } else {
+     source_is_64bpp = false;
+@@ -2362,8 +2369,10 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   spv::Id output_fragment_stencil_ref = spv::NoResult;
+   switch (mode.output) {
+     case TransferOutput::kColor:
+-      GetColorOwnershipTransferVulkanFormat(dest_color_format, key.dest_msaa_samples,
+-                                            &dest_color_is_uint);
++      GetColorOwnershipTransferVulkanFormat(
++          dest_color_format,
++          key.host_single_sample ? xenos::MSAASamples::k1X : key.dest_msaa_samples,
++          &dest_color_is_uint);
+       dest_color_component_count =
+           xenos::GetColorRenderTargetFormatComponentCount(dest_color_format);
+       type_fragment_data_component = dest_color_is_uint ? type_uint : type_float;
+@@ -2398,7 +2407,10 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   }
+ 
+   // SPIR-V 1.0 needs no bindings in the entry point interface until SPIR-V 1.4.
+-  bool source_is_multisampled = key.source_msaa_samples != xenos::MSAASamples::k1X;
++  bool source_is_multisampled =
++      render_target_sampling::IsHostMultisampled(key.source_msaa_samples, key.host_single_sample);
++  bool dest_is_multisampled =
++      render_target_sampling::IsHostMultisampled(key.dest_msaa_samples, key.host_single_sample);
+   spv::Id source_color_texture = spv::NoResult;
+   if (pipeline_layout_info.used_descriptor_sets & kTransferUsedDescriptorSetColorTextureBit) {
+     source_color_texture = builder.createVariable(
+@@ -2545,7 +2557,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   main_interface.push_back(input_fragment_coord);
+   spv::Id input_sample_id = spv::NoResult;
+   spv::Id spec_const_sample_id = spv::NoResult;
+-  if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
++  if (dest_is_multisampled) {
+     if (device_properties.sampleRateShading) {
+       // One draw for all samples.
+       builder.addCapability(spv::CapabilitySampleRateShading);
+@@ -2616,7 +2628,11 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+       dest_tile_index_x);
+ 
+   spv::Id dest_sample_id = spv::NoResult;
+-  if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
++  if (key.dest_msaa_samples != xenos::MSAASamples::k1X && key.host_single_sample) {
++    // A single sample host render target stands for guest sample 0 of each pixel.
++    dest_sample_id = builder.makeUintConstant(
++        GetSingleSampleRepresentativeSample(key.dest_msaa_samples, msaa_2x_attachments_supported_));
++  } else if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
+     if (device_properties.sampleRateShading) {
+       REX_ASSERT(input_sample_id != spv::NoResult);
+       dest_sample_id = builder.createUnaryOp(spv::OpBitcast, type_uint,
+@@ -2873,7 +2889,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+       builder.createCompositeConstruct(type_int2, id_vector_temp),
+   };
+   spv::Id source_sample_ids_int[2] = {};
+-  if (key.source_msaa_samples != xenos::MSAASamples::k1X) {
++  if (source_is_multisampled) {
+     source_sample_ids_int[0] = builder.createUnaryOp(spv::OpBitcast, type_int, source_sample_id);
+   } else {
+     source_texture_parameters.lod = builder.makeIntConstant(0);
+@@ -2881,9 +2897,12 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   bool source_load_is_two_32bpp_samples = !source_is_64bpp && dest_is_64bpp;
+   if (source_load_is_two_32bpp_samples) {
+     if (key.source_msaa_samples >= xenos::MSAASamples::k4X) {
++      // The second dword is the next horizontal sample of the same pixel.
+       source_coordinates[1] = source_coordinates[0];
+-      source_sample_ids_int[1] = builder.createBinOp(
+-          spv::OpBitwiseOr, type_int, source_sample_ids_int[0], builder.makeIntConstant(1));
++      if (source_is_multisampled) {
++        source_sample_ids_int[1] = builder.createBinOp(
++            spv::OpBitwiseOr, type_int, source_sample_ids_int[0], builder.makeIntConstant(1));
++      }
+     } else {
+       id_vector_temp.clear();
+       id_vector_temp.push_back(builder.createBinOp(spv::OpBitwiseOr, type_int, source_pixel_x_int,
+@@ -4024,7 +4043,8 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
+     return nullptr;
+   }
+ 
+-  u32 dest_sample_count = static_cast<u32>(1) << static_cast<u32>(key.shader_key.dest_msaa_samples);
++  u32 dest_sample_count = static_cast<u32>(1)
++                          << static_cast<u32>(key.render_pass_key.GetHostMsaaSamples());
+   bool dest_is_masked_sample = dest_sample_count > 1 && !device_properties.sampleRateShading;
+ 
+   VkPipelineShaderStageCreateInfo shader_stages[2];
+@@ -4608,6 +4628,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+ 
+     RenderPassKey transfer_render_pass_key;
+     transfer_render_pass_key.msaa_samples = dest_rt_key.msaa_samples;
++    transfer_render_pass_key.host_single_sample = dest_rt_key.host_single_sample;
+     if (dest_rt_key.is_depth) {
+       transfer_render_pass_key.depth_and_color_used = 0b1;
+       transfer_render_pass_key.depth_format = dest_rt_key.GetDepthFormat();
+@@ -4644,6 +4665,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+       u32 rt_sort_index = 0;
+       TransferShaderKey new_transfer_shader_key;
+       new_transfer_shader_key.dest_msaa_samples = dest_rt_key.msaa_samples;
++      new_transfer_shader_key.host_single_sample = dest_rt_key.host_single_sample;
+       new_transfer_shader_key.dest_resource_format = dest_rt_key.resource_format;
+       // The stencil only needs clearing where it may hold something (all bits until written: the
+       // image starts uninitialized), and only the bits set in the source need to be copied.
+@@ -4876,7 +4898,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+         u32 transfer_sample_pipeline_count =
+             vulkan_device->GetProperties().sampleRateShading
+                 ? 1
+-                : static_cast<u32>(1) << static_cast<u32>(dest_rt_key.msaa_samples);
++                : static_cast<u32>(1) << static_cast<u32>(dest_rt_key.GetHostMsaaSamples());
+         bool transfer_is_stencil_bit = (transfer_pipeline_layout_info.used_push_constant_dwords &
+                                         kTransferUsedPushConstantDwordStencilMaskBit) != 0;
+ 
+@@ -5264,12 +5286,16 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+       builder.createVariable(spv::NoPrecision, spv::StorageClassUniform, type_edram, "xe_edram");
+   builder.addDecoration(edram_buffer, spv::DecorationDescriptorSet, kDumpDescriptorSetEDRAM);
+   builder.addDecoration(edram_buffer, spv::DecorationBinding, 0);
+-  bool source_is_multisampled = key.msaa_samples != xenos::MSAASamples::k1X;
++  bool source_is_guest_multisampled = key.msaa_samples != xenos::MSAASamples::k1X;
++  bool source_is_multisampled =
++      render_target_sampling::IsHostMultisampled(key.msaa_samples, key.host_single_sample);
+   bool source_is_uint;
+   if (key.is_depth) {
+     source_is_uint = false;
+   } else {
+-    GetColorOwnershipTransferVulkanFormat(key.GetColorFormat(), key.msaa_samples, &source_is_uint);
++    GetColorOwnershipTransferVulkanFormat(
++        key.GetColorFormat(), key.host_single_sample ? xenos::MSAASamples::k1X : key.msaa_samples,
++        &source_is_uint);
+   }
+   spv::Id source_component_type = source_is_uint ? type_uint : type_float;
+   spv::Id source_texture = builder.createVariable(
+@@ -5456,7 +5482,7 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+       source_tile_sample_y);
+   spv::Id source_pixel_x = source_sample_x, source_pixel_y = source_sample_y;
+   spv::Id source_sample_id = spv::NoResult;
+-  if (source_is_multisampled) {
++  if (source_is_guest_multisampled) {
+     spv::Id const_uint_1 = builder.makeUintConstant(1);
+     source_pixel_y =
+         builder.createBinOp(spv::OpShiftRightLogical, type_uint, source_sample_y, const_uint_1);
+@@ -5464,11 +5490,13 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+       source_pixel_x =
+           builder.createBinOp(spv::OpShiftRightLogical, type_uint, source_sample_x, const_uint_1);
+       // The 4x sample index has the horizontal sample in bit 0 and the vertical one in bit 1.
+-      source_sample_id = builder.CreateQuadOp(
+-          spv::OpBitFieldInsert, type_uint,
+-          builder.createBinOp(spv::OpBitwiseAnd, type_uint, source_sample_x, const_uint_1),
+-          source_sample_y, const_uint_1, const_uint_1);
+-    } else {
++      if (source_is_multisampled) {
++        source_sample_id = builder.CreateQuadOp(
++            spv::OpBitFieldInsert, type_uint,
++            builder.createBinOp(spv::OpBitwiseAnd, type_uint, source_sample_x, const_uint_1),
++            source_sample_y, const_uint_1, const_uint_1);
++      }
++    } else if (source_is_multisampled) {
+       // The 2x sample index is converted from the guest to Vulkan standard sample locations.
+       source_sample_id = builder.createTriOp(
+           spv::OpSelect, type_uint,
+@@ -5818,6 +5846,7 @@ bool VulkanRenderTargetCache::TryDirectResolve(const draw_state::ResolveRequest&
+     }
+     DumpPipelineKey dump_pipeline_key;
+     dump_pipeline_key.msaa_samples = render_target->GetKey().msaa_samples;
++    dump_pipeline_key.host_single_sample = render_target->GetKey().host_single_sample;
+     dump_pipeline_key.resource_format = render_target->GetKey().resource_format;
+     dump_pipeline_key.is_depth = render_target->GetKey().is_depth;
+     if (GetDumpPipeline(dump_pipeline_key) == VK_NULL_HANDLE) {
+@@ -6089,6 +6118,7 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
+     RenderTargetKey rt_key = rectangle.render_target->GetKey();
+     DumpPipelineKey pipeline_key;
+     pipeline_key.msaa_samples = rt_key.msaa_samples;
++    pipeline_key.host_single_sample = rt_key.host_single_sample;
+     pipeline_key.resource_format = rt_key.resource_format;
+     pipeline_key.is_depth = rt_key.is_depth;
+     DumpInvocation invocation(rectangle, pipeline_key);
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.h b/src/gpu/xenos/vulkan/render_target_cache.h
+index c6121aa..14a0867 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.h
++++ b/src/gpu/xenos/vulkan/render_target_cache.h
+@@ -58,9 +58,14 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+       xenos::ColorRenderTargetFormat color_2_view_format : xenos::kColorRenderTargetFormatBits;
+       xenos::ColorRenderTargetFormat color_3_view_format : xenos::kColorRenderTargetFormatBits;
+       u32 color_rts_use_transfer_formats : 1;
+-      u32 padding : 7;
++      /** The host attachments have one sample whatever msaa_samples says. */
++      u32 host_single_sample : 1;
++      u32 padding : 6;
+     };
+     u32 key = 0;
++    xenos::MSAASamples GetHostMsaaSamples() const {
++      return render_target_sampling::GetHostSamples(msaa_samples, host_single_sample);
++    }
+     using Hasher = rex::KeyHasher<RenderPassKey>;
+     bool operator==(const RenderPassKey& other_key) const { return key == other_key.key; }
+     bool operator!=(const RenderPassKey& other_key) const { return !(*this == other_key); }
+@@ -567,6 +572,8 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+        */
+       xenos::MSAASamples host_depth_source_msaa_samples : xenos::kMSAASamplesBits;
+       u32 source_resource_format : xenos::kRenderTargetFormatBits;
++      /** Host render targets have one sample, the msaa_samples fields are the guest layout. */
++      u32 host_single_sample : 1;
+ 
+       static_assert(static_cast<size_t>(TransferMode::kCount) <= (static_cast<size_t>(1) << 4));
+       /**
+@@ -671,6 +678,8 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+     struct {
+       xenos::MSAASamples msaa_samples : 2;
+       u32 resource_format : 4;
++      /** The source has one sample, msaa_samples is the guest layout. */
++      u32 host_single_sample : 1;
+       /**
+        * Last bit because this affects the pipeline, so after sorting it changes at most once.
+        * Depth buffers have an additional stencil SRV.

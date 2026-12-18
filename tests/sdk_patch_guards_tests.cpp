@@ -554,8 +554,18 @@ void TestXmaStallGuards() {
   CHECK(patch.find("diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp") != std::string::npos);
   CHECK(HasLine(patch, "+        current_frame_remaining_subframes_ == 0) {"));
   CHECK(HasLine(patch, "+    data.output_buffer_write_offset = data.output_buffer_read_offset;"));
-  CHECK(HasLine(patch, "+  if (remaining_subframe_blocks_in_output_buffer_ == 0 && output_rb.IsEmpty()) {"));
-  CHECK(HasLine(patch, "-  if (output_rb.IsEmpty()) {"));
+  if (HasLine(patch, "+  if (remaining_subframe_blocks_in_output_buffer_ == 0 && output_rb.IsEmpty()) {")) {
+    CHECK(HasLine(patch, "-  if (output_rb.IsEmpty()) {"));
+    return;
+  }
+  // v0.15 clears output_buffer_valid upstream only when the work wrote and the ring is full, so the patch keeps the
+  // no-progress stall guard and not the older rule.
+  CHECK(HasLine(patch, "+    if (pre_remaining_subframes == 0 && data.input_buffer_read_offset == pre_decode_offset &&"));
+  CHECK(!ChangedLinesContain(patch, "remaining_subframe_blocks_in_output_buffer_ == 0 && output_rb.IsEmpty()"));
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  CHECK(ReadSdkSource(sdk, "src/kernel/xma/context.cpp").find("if (wrote_any && output_rb.IsEmpty()) {") !=
+        std::string::npos);
 }
 
 // Painting waits on the frame-latency object, and every way the swap chain changes keeps or releases it.

@@ -1,8 +1,9 @@
 # ReXGlue SDK Migration Guide (`v0.10.0` -> `v0.12.0`)
 
 Reusable pilot migration procedure for Xbox 360 recompilation projects migrating from ReXGlue SDK `v0.10.0` to `v0.12.0`.
-The active baseline is now `v0.14.0`; see `docs/rexglue-v0.14-migration-ledger.md` for that migration and its rollback to
-`v0.13.0`, and `docs/rexglue-v0.13-migration-ledger.md` for the one before it.
+The active baseline is now `v0.15.0`, the only supported SDK; see `docs/rexglue-v0.15-migration-ledger.md` for that
+migration. `docs/rexglue-v0.14-migration-ledger.md` and `docs/rexglue-v0.13-migration-ledger.md` are kept as history.
+The patch series is `patches/rexglue-sdk`; the stack folder names in the ledgers are historical.
 
 ## 1. Selected Upstream Baseline
 
@@ -51,11 +52,11 @@ The active baseline is now `v0.14.0`; see `docs/rexglue-v0.14-migration-ledger.m
    - Capture exact current function counts, binary sizes, and patch counts.
    - Audit every local patch against `v0.12.0` (`A`–`H`). Treat classifications as hypotheses until the source comparison and applicable verification are recorded.
 2. **Stage 2 — Patch Stack Rebase & Sequential Verification** (see section 4 for the per-patch method):
-   - Keep the active series in `patches/rexglue-sdk` and the candidate in `patches/rexglue-sdk-v0.12`. Keep the original numbering and the shared, `.windows.patch` and `.linux.patch` filters where practical.
+   - Keep the active series in `patches/rexglue-sdk` and build the candidate in a scratch tree (section 4.2); it replaces the series in one change once accepted. Keep the original numbering and the shared, `.windows.patch` and `.linux.patch` filters where practical.
    - Decide every original patch on evidence from the pinned tree. A patch is removed only when the behavior, the failure paths, the platform differences, the interactions with other patches and the memory ordering have been compared and recorded; a textual match, a commit message or a line count is never enough.
    - Record every decision in the ledger with one of the evidence classes of section 4.3. Correct the Stage 1 classification when the comparison proves it wrong.
    - Replay both series, in order, against clean copies of the pinned tree with `git apply --check --whitespace=error` before each `git apply --whitespace=error` (no fuzz, no rejects). Inspect the files touched by more than one patch, the final tree and the platform filters.
-   - The SDK source workspace is resolved from the active baseline by `tools\sdk-workspace.ps1` (`rexglue_sdk_workspace` in `tools/rexglue-stack.sh`): `out\rexglue-sdk-<version>-<commit>` unless the optional `-WorkDir` or `CRACKDOWN_SDK_SOURCE` override is given. `tools\build.ps1` fetches the pinned tag there, applies the patches and rebuilds when the fingerprint is stale, so no setup is needed; a folder of that name that holds something else is skipped for a numbered sibling. A legacy `out\rexglue-sdk-src` is reused only when it is already at the pinned commit. A folder at another commit is refused and never modified, so earlier SDK checkouts stay intact. Point `TEMP` and `TMP` at a verified test workspace outside the repository. Run `.\tools\test.ps1 -Lote17_5 -Jobs 1` with `-BuildDir` targeting a new directory in that workspace. The candidate replay reads Git objects and extracts each tree without a Git worktree or SDK staging.
+   - The SDK source workspace is resolved from the active baseline by `tools\sdk-workspace.ps1` (`rexglue_sdk_workspace` in `tools/rexglue-stack.sh`): `out\rexglue-sdk-<version>-<commit>` unless the optional `-WorkDir` or `CRACKDOWN_SDK_SOURCE` override is given. `tools\build.ps1` fetches the pinned tag there, applies the patches and rebuilds when the fingerprint is stale, so no setup is needed; a folder of that name that holds something else is skipped for a numbered sibling. A folder at another commit is refused and never modified, so earlier SDK checkouts stay intact. Point `TEMP` and `TMP` at a verified test workspace outside the repository. Run `.\tools\test.ps1 -Lote17_5 -Jobs 1` with `-BuildDir` targeting a new directory in that workspace. The candidate replay reads Git objects and extracts each tree without a Git worktree or SDK staging.
    - Compile every changed unit and the units that include a changed header, with warnings, and require zero new warnings in changed code. A successful replay verifies the current files and their order only; it does not verify behavior. The Stage 2 completion gate also requires that no decision is pending.
 3. **Stage 3 — Build Scripts, Runtime Staging & Native C++ API Port**:
    - Update `patches/rexglue-sdk/baseline.env` to `v0.12.0` (`80d48f47...`) and new stock SHA-256s.
@@ -68,7 +69,7 @@ The active baseline is now `v0.14.0`; see `docs/rexglue-v0.14-migration-ledger.m
    - Update `cmake/crackdown_guests.cmake` symbol-renaming list for `kPPCImageConfig`, `kPPCFuncMappings`, `kPPCCallUsage`.
    - Compare before/after function counts, imports, and hook symbols.
 5. **Stage 5 — Focused SDK Build, Linux glibc 2.31 & CPU Baseline Audit**:
-   - Build Windows (`-march=x86-64-v2`) and Linux (`CrackdownFocalBuild`, Ubuntu 20.04, glibc 2.31, `clang++-20`) runtimes.
+   - Build Windows (`-march=x86-64-v2`) and Linux (`UbuntuBuild`, Ubuntu 20.04, glibc 2.31, `clang++-20`) runtimes.
    - Verify ELF `GLIBC_<=2.31`, `GLIBCXX`/`CXXABI` providers, `$ORIGIN` RPATH, and `x86-64-v2` instruction baseline.
    - Compile and run all headless tests (`-Lote17_5` and affected regression groups) with zero new warnings.
 
@@ -149,52 +150,18 @@ runtime-linked tests to the same public interfaces and use the upstream runtime
 staging functions in both build and packaging paths. Generated guest changes
 belong to Stage 4.
 
-## 6. Rollback Procedure to `v0.10.0`
+## 6. Earlier SDKs
 
-`patches/rexglue-sdk-stack.env` selects the patch stack, the baseline pins and the runtime layout for the scripts only.
-It does not restore the application: the sources, the CMake files and the generated guest code of the v0.12 migration call
-v0.12 APIs and do not compile against the v0.10 runtime. A rollback therefore moves every item below together. It is a
-procedure for the owner to run; nothing here is run automatically.
+ReXGlue 0.15.0 is the only SDK the tree supports. The scripts read only `patches/rexglue-sdk`; there is no stack selector,
+no rollback switch and no earlier patch series. Building an earlier SDK means checking out a commit that pinned it, in a
+separate worktree. `user_data/` (settings, saves, profiles, achievements) is never part of that. The migration ledgers in
+`docs/` stay as history.
 
-Rollback point: the commit before the Lote 17.5 branch work (`3c8dbb8`, the tip of `main` the branch started from) holds
-a complete, consistent v0.10 state: application source, CMake, `patches/rexglue-sdk`, generated Base/TU6 code and stamps.
-
-1. Player data. `user_data/` (settings, saves, profiles, achievements, logs), the launcher settings and the shader caches are
-   never part of a rollback. Do not delete or reset them. The v0.12 build reads and writes the same files and names; the
-   stored v0.10 setting names stay valid because of the alias table (`src/setting_access.cpp`). Settings the v0.12 build
-   wrote under new names are ignored by v0.10 as unknown keys.
-2. Application source and CMake. Check out the rollback point into a separate worktree or branch (never over uncommitted
-   work), or revert the migration commits: `src/`, `tests/`, `tools/`, `cmake/`, `CMakeLists.txt`, `CMakePresets.json`,
-   `docs/`. Reverting only the patch stack leaves sources that call `rex::app::TitleApp`, `rex::Setting` and the modular
-   `rex::sdk` target, which a v0.10 runtime does not provide.
-3. Patch stack and baseline. `patches/rexglue-sdk` (146 patches, `v0.10.0`, `f5337cdc947ff6d4c4196737e2c807a48f2a1fc2`) is
-   untouched in the tree. Set `ACTIVE_SDK_STACK=rexglue-sdk` in `patches/rexglue-sdk-stack.env`, or restore the file from
-   the rollback point (where the file does not exist and the v0.10 stack is the only one). `patches/rexglue-sdk-v0.12`
-   may stay, it is not read while the other stack is active.
-4. SDK binaries and headers. `tools/rexglue/win-amd64` (and `linux-amd64` in the Linux build tree) hold either runtime, never
-   both. Restore the v0.10.0 files with `.	oolsuild-patched-rexruntime.ps1 -Restore` or by rebuilding with the v0.10
-   stack, which replaces the v0.12 libraries, import libraries and headers. The v0.12 install has modular `bin` and `lib`
-   files the v0.10 manifest does not list; the v0.10 install check reports them as unknown, so remove the `tools/rexglue/win-amd64`
-   folder (a generated, git-ignored folder) and let the build reinstall it. Previous compiled v0.10 artifacts under
-   `out\` and `build*\` stay valid; keep them.
-5. Codegen tool and stamps. The v0.10 codegen identity is `patched-8cb689bb06cc`; the v0.12 one is derived from the codegen
-   patches of the active stack (`Get-CodegenToolIdentity`), so each stack has its own tool under `outexglue-codegen\<identity>`.
-   The stamps (`codegen*.stamp`, `rexruntime-patch*.txt`) record the identity and SDK version. A stamp is never edited by hand:
-   a stamp that does not match the selected stack is stale and the tools regenerate or rebuild.
-6. Generated guest code. The Base and TU6 generated C++ differs between the SDKs (`kPPCImageConfig`, `kPPCFuncMappings`,
-   `kPPCCallUsage` against `PPCImageConfig`, `PPCFuncMappings`). The rollback point holds the v0.10 generated code; with
-   the v0.12 generated code in the tree, run `.	ools\codegen.ps1` and `.	ools\codegen-tu6.ps1` under the v0.10 stack to
-   regenerate it. Do not mix generated code of one SDK with the runtime of the other.
-7. Verify: `.	oolsuild-patched-rexruntime.ps1 -Check` reports the v0.10 install as current, the fingerprints are
-   `1A913E83236B` (Windows) and `8904eb0b2505` (Linux), the codegen identity is `patched-8cb689bb06cc`, and
-   `.	ools	est.ps1` passes on the rollback point.
-
-## 7. Manual SDK Build Commands (`v0.12.0`, modular runtime)
+## 7. Manual SDK Build Commands (modular runtime)
 
 These are the steps the build scripts run. The migration tooling has not executed them. The patched runtime is
 "not built yet" until they are run; patched hashes are never written to `baseline.env` ahead of a real build.
-Source: the pinned zip from `patches/rexglue-sdk-v0.12/baseline.env` (SDK_COMMIT `80d48f47ea2e68a5edcc8aec8ba758d8de07fefe`)
-with `patches/rexglue-sdk-v0.12` applied. Always `-march=x86-64-v2` (SSE4.1 is the only baseline raise; never `-mavx` or
+Source: the commit `patches/rexglue-sdk/baseline.env` pins (SDK_COMMIT) with `patches/rexglue-sdk` applied. Always `-march=x86-64-v2` (SSE4.1 is the only baseline raise; never `-mavx` or
 `-march=native`) and `-DREXGLUE_BUILD_TESTS=OFF`. `SDL3-shared` is SDL's own shared target (alias `SDL3::SDL3-shared`, file `SDL3.dll` / `libSDL3.so.0`), confirmed in the pinned `thirdparty/sdl3/CMakeLists.txt`.
 
 Windows (clang, lld-link, ninja; from the patched source root):

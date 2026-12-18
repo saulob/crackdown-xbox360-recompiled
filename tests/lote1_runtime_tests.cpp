@@ -24,6 +24,7 @@
 #include <rex/kernel/heap.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/types/thread.h>
 #include <rex/kernel/title_runtime.h>
@@ -33,6 +34,7 @@
 
 #include "setting_access.h"
 #include "object_app.h"
+#include "title_runtime_support.h"
 #include "xam/socket_object.h"
 
 #if defined(_WIN32)
@@ -75,6 +77,7 @@ using rex::kernel::KernelThread;
 using rex::kernel::TitleRuntime;
 using rex::kernel::X_HANDLE;
 
+constexpr auto kTitleExit = rex::kernel::TitleUnloadReason::kTitleExit;
 constexpr uint32_t kReserveCommit = rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit;
 constexpr uint32_t kReadWrite = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
 
@@ -206,24 +209,33 @@ void TestHostFpExceptionMasksAndKernelObjects() {
 
   // An unloaded runtime must tolerate repeated Unload and destruction.
   {
-    TitleRuntime unloaded(MakeImage(kEmptyMappings));
-    unloaded.Unload();
-    unloaded.Unload();
+    rex::kernel::RecompiledModule code("crackdown_test_code", MakeImage(kEmptyMappings));
+    TitleRuntime unloaded;
+    EXPECT(crackdown::test::UseImage(unloaded, code));
+    unloaded.Unload(kTitleExit);
+    unloaded.Unload(kTitleExit);
   }
 
   // A failed Load reports an error, leaves nothing loaded or mapped, and a later runtime loads cleanly.
   {
     EXPECT(crackdown::SetSettingText("title.entry", "missing_default.xex"));
-    TitleRuntime failing(MakeImage(kEmptyMappings));
+    rex::kernel::RecompiledModule code("crackdown_test_code", MakeImage(kEmptyMappings));
+    TitleRuntime failing;
+    EXPECT(crackdown::test::UseImage(failing, code));
     const auto failed = failing.Load();
     EXPECT(!failed);
     EXPECT(!failing.IsLoaded());
-    failing.Unload();
-    failing.Unload();
+    failing.Unload(kTitleExit);
+    failing.Unload(kTitleExit);
     EXPECT(crackdown::SetSettingText("title.entry", ""));
   }
 
-  auto runtime = std::make_unique<TitleRuntime>(MakeImage(kEmptyMappings));
+  rex::kernel::RecompiledModule code("crackdown_test_code", MakeImage(kEmptyMappings));
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  EXPECT(runtime);
+  if (!runtime) {
+    return;
+  }
   EXPECT(runtime->Load());
   if (!runtime->IsLoaded()) {
     return;
@@ -364,8 +376,8 @@ void TestHostFpExceptionMasksAndKernelObjects() {
   }
 
   // Repeated Unload must be idempotent.
-  runtime->Unload();
-  runtime->Unload();
+  runtime->Unload(kTitleExit);
+  runtime->Unload(kTitleExit);
   runtime.reset();
 }
 
@@ -426,7 +438,11 @@ int RunShutdownChild(bool test_spinlock) {
   if (!StartApp(app, user_data)) {
     return 2;
   }
-  auto runtime = std::make_unique<TitleRuntime>(MakeImage(kChildMappings));
+  rex::kernel::RecompiledModule code("crackdown_test_code", MakeImage(kChildMappings));
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  if (!runtime) {
+    return 2;
+  }
   g_child.runtime = runtime.get();
   if (!runtime->Load()) {
     return 2;

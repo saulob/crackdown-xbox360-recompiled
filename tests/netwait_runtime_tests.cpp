@@ -15,6 +15,7 @@
 #include <rex/kernel/heap.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/ppc/context.h>
@@ -24,6 +25,7 @@
 #include "be_bytes.h"
 #include "setting_access.h"
 #include "socket_select.h"
+#include "title_runtime_support.h"
 
 extern "C" {
 REX_FUNC(__imp__NetDll_WSACreateEvent);
@@ -192,7 +194,12 @@ int main() {
   image.image_base = 0x82000000;
   image.image_size = 0x10000;
   image.func_mappings = kEmptyMappings;
-  auto runtime = std::make_unique<TitleRuntime>(image);
+  rex::kernel::RecompiledModule code("crackdown_test_code", image);
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  EXPECT(runtime);
+  if (!runtime) {
+    return 1;
+  }
   EXPECT(runtime->Load());
   if (runtime->IsLoaded()) {
     auto body = [&runtime] {
@@ -211,7 +218,7 @@ int main() {
       runtime->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(*launched, 0, 0, 0, nullptr);
       rex::kernel::CloseOwned(runtime->GetObjectTable(), *launched);
     }
-    runtime->Unload();
+    runtime->Unload(rex::kernel::TitleUnloadReason::kTitleExit);
   }
 
   std::printf("netwait_runtime_tests: %s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);

@@ -2,7 +2,7 @@
 
 [project]
 name = "crackdown"
-sdk_version = "0.14.0"
+sdk_version = "0.15.0"
 game_root = "out/tu6/game"
 
 [entrypoint]

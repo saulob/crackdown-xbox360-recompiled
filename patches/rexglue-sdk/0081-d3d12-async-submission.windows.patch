@@ -1,107 +1,26 @@
 Adapted from patches/sdk/0021-d3d12-async-submission.patch in Unowa001/crackdown-recomp.
 Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
 
-diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
---- a/include/rex/graphics/d3d12/command_processor.h
-+++ b/include/rex/graphics/d3d12/command_processor.h
-@@ -14,8 +14,10 @@
- #include <algorithm>
- #include <array>
- #include <atomic>
-+#include <condition_variable>
- #include <deque>
- #include <memory>
-+#include <mutex>
- #include <optional>
- #include <string>
- #include <unordered_map>
-@@ -463,6 +465,32 @@ class D3D12CommandProcessor : public CommandProcessor {
-   ID3D12GraphicsCommandList1* command_list_1_ = nullptr;
-   DeferredCommandList deferred_command_list_;
- 
-+  // d3d12_async_submission: EndSubmission hands the recorded commands to a thread that replays them
-+  // into command_list_, executes them and signals submission_fence_, so the driver's command
-+  // recording runs off the command processor thread. Only that thread uses command_list_ while it
-+  // runs.
-+  struct AsyncSubmission {
-+    std::unique_ptr<DeferredCommandList> commands;
-+    ID3D12CommandAllocator* command_allocator;
-+    uint64_t submission;
-+  };
-+  void StartAsyncSubmission();
-+  void StopAsyncSubmission();
-+  void AsyncSubmissionThread();
-+  void EnqueueAsyncSubmission(ID3D12CommandAllocator* command_allocator, uint64_t submission);
-+  // Blocks until every queued submission is on the direct queue.
-+  void AwaitAsyncSubmissions();
-+  bool async_submission_enabled_ = false;
-+  std::unique_ptr<rex::thread::Thread> async_submission_thread_;
-+  std::mutex async_submission_mutex_;
-+  std::condition_variable async_submission_work_cv_;
-+  std::condition_variable async_submission_idle_cv_;
-+  std::deque<AsyncSubmission> async_submission_queue_;
-+  std::vector<std::unique_ptr<DeferredCommandList>> async_submission_free_lists_;
-+  bool async_submission_busy_ = false;
-+  bool async_submission_stop_ = false;
-+  uint32_t draws_since_submission_ = 0;
-+
-   bool debug_markers_enabled_ = false;
- 
-   // Viewport info caching - avoids redundant GetHostViewportInfo recalculation
-diff --git a/include/rex/graphics/d3d12/deferred_command_list.h b/include/rex/graphics/d3d12/deferred_command_list.h
---- a/include/rex/graphics/d3d12/deferred_command_list.h
-+++ b/include/rex/graphics/d3d12/deferred_command_list.h
-@@ -33,6 +33,9 @@ class DeferredCommandList {
-                       size_t initial_size_bytes = 1_MiB);
- 
-   void Reset();
-+  // Exchanges the recorded commands with another list's (async submission hands the recorded
-+  // stream to its thread and keeps an empty one with its capacity).
-+  void SwapStream(DeferredCommandList& other) { command_stream_.swap(other.command_stream_); }
-   void Execute(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList1* command_list_1);
- 
-   D3D12_RECT* ClearDepthStencilViewAllocatedRects(D3D12_CPU_DESCRIPTOR_HANDLE depth_stencil_view,
-diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
---- a/src/graphics/d3d12/command_processor.cpp
-+++ b/src/graphics/d3d12/command_processor.cpp
-@@ -47,6 +47,17 @@ REXCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
-                     "Submit command list when PM4 primary buffer ends")
-     .lifecycle(rex::cvar::Lifecycle::kHotReload);
- 
-+REXCVAR_DEFINE_BOOL(d3d12_async_submission, true, "GPU/D3D12",
-+                    "Record and execute command lists on a separate thread instead of the GPU "
-+                    "command processor thread")
-+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-+
-+REXCVAR_DEFINE_UINT32(d3d12_async_submission_draws, 2000, "GPU/D3D12",
-+                      "With d3d12_async_submission, also end the submission every this many draws "
-+                      "outside occlusion queries, so less of the frame is left for the swap "
-+                      "(0 = only where it already ends)")
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+
- namespace rex::graphics::d3d12 {
- 
- // Generated with `xb buildshaders`.
-@@ -99,8 +99,12 @@ D3D12CommandProcessor::D3D12CommandProcessor(D3D12GraphicsSystem* graphics_system,
- D3D12CommandProcessor::D3D12CommandProcessor(D3D12GraphicsSystem* graphics_system,
-                                              system::KernelState* kernel_state)
-     : CommandProcessor(graphics_system, kernel_state), deferred_command_list_(*this) {
-   legacy_readback_memexport_cvar_name_ = "d3d12_readback_memexport";
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index de36e83..004b414 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -59,7 +59,9 @@ D3D12CommandProcessor::D3D12CommandProcessor(D3D12XenosGraphicsDriver* graphics_
+       deferred_command_list_(*this) {
+   driver_readback_memexport_ = &GetD3D12Settings().readback_memexport;
  }
 -D3D12CommandProcessor::~D3D12CommandProcessor() = default;
--
 +D3D12CommandProcessor::~D3D12CommandProcessor() {
-+  // The submission thread waits on condition variables of this object, so it must be joined
-+  // before they are destroyed.
 +  StopAsyncSubmission();
 +}
-+
- void D3D12CommandProcessor::UpdateDebugMarkersEnabled() {
-@@ -1623,11 +1638,16 @@ bool D3D12CommandProcessor::SetupContext() {
-   // Just not to expose uninitialized memory.
+ 
+ const D3D12Settings& D3D12CommandProcessor::GetD3D12Settings() const {
+   return static_cast<const D3D12XenosGraphicsDriver*>(graphics_system_)->GetD3D12Settings();
+@@ -1526,12 +1528,17 @@ bool D3D12CommandProcessor::SetupContext() {
+ 
    std::memset(&system_constants_, 0, sizeof(system_constants_));
  
-+  if (REXCVAR_GET(d3d12_async_submission)) {
++  if (GetD3D12Settings().async_submission.Get()) {
 +    StartAsyncSubmission();
 +  }
 +
@@ -109,58 +28,89 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
  }
  
  void D3D12CommandProcessor::ShutdownContext() {
+   window_title_state_.store(0, std::memory_order_release);
    AwaitAllQueueOperationsCompletion();
 +  StopAsyncSubmission();
    InvalidateAllVertexBufferResidency();
    ShutdownOcclusionQueryResources();
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+@@ -2187,6 +2194,14 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+                                       [[maybe_unused]] bool major_mode_explicit) {
+   REX_PROFILE_SCOPE("gpu");
  
-@@ -2307,6 +2327,16 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
-   SCOPE_profile_cpu_f("gpu");
- #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
- 
-+  // Between draws is a packet boundary like the primary buffer end. Ending inside an occlusion
-+  // query would lose its result.
 +  if (async_submission_enabled_ && submission_open_) {
-+    uint32_t draws_per_submission = REXCVAR_GET(d3d12_async_submission_draws);
++    u32 draws_per_submission = GetD3D12Settings().async_submission_draws.Get();
 +    if (draws_per_submission && ++draws_since_submission_ >= draws_per_submission &&
 +        !active_occlusion_query_.valid && CanEndSubmissionImmediately()) {
 +      EndSubmission(false);
 +    }
 +  }
 +
-   ID3D12Device* device = GetD3D12Provider().GetDevice();
-   const RegisterFile& regs = *register_file_;
+   const xenos::RegisterFile& regs = *register_file_;
  
-@@ -3460,12 +3490,16 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
-     // happens between Xenia submissions.
+   xenos::EDRAMMode edram_mode = regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode;
+@@ -3266,30 +3281,35 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+     // ExecuteCommandLists boundaries are full UAV and aliasing barriers, so use one list per call.
      ID3D12CommandAllocator* command_allocator =
          command_allocator_writable_first_->command_allocator;
 -    command_allocator->Reset();
 -    command_list_->Reset(command_allocator, nullptr);
--    deferred_command_list_.Execute(command_list_, command_list_1_);
--    command_list_->Close();
--    ID3D12CommandList* execute_command_lists[] = {command_list_};
--    direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +    if (async_submission_enabled_) {
++      // GPU timing (perf builds) records only the submissions this thread executes.
 +      EnqueueAsyncSubmission(command_allocator, submission_current_);
 +    } else {
 +      command_allocator->Reset();
 +      command_list_->Reset(command_allocator, nullptr);
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+-    const u32 timestamp_slot = gpu_timing_
+-                                   ? gpu_timestamp_ring_.BeginSubmission(submission_current_)
+-                                   : GPUTimestampRing::kNoSlot;
+-    if (timestamp_slot != GPUTimestampRing::kNoSlot) {
+-      command_list_->EndQuery(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+-                              2 * timestamp_slot);
+-    }
++      const u32 timestamp_slot = gpu_timing_
++                                     ? gpu_timestamp_ring_.BeginSubmission(submission_current_)
++                                     : GPUTimestampRing::kNoSlot;
++      if (timestamp_slot != GPUTimestampRing::kNoSlot) {
++        command_list_->EndQuery(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
++                                2 * timestamp_slot);
++      }
+ #endif
+-    deferred_command_list_.Execute(command_list_, command_list_1_);
 +      deferred_command_list_.Execute(command_list_, command_list_1_);
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+-    if (timestamp_slot != GPUTimestampRing::kNoSlot) {
+-      command_list_->EndQuery(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+-                              2 * timestamp_slot + 1);
+-      command_list_->ResolveQueryData(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+-                                      2 * timestamp_slot, 2, gpu_timestamp_readback_.Get(),
+-                                      2 * sizeof(u64) * timestamp_slot);
+-    }
++      if (timestamp_slot != GPUTimestampRing::kNoSlot) {
++        command_list_->EndQuery(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
++                                2 * timestamp_slot + 1);
++        command_list_->ResolveQueryData(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
++                                        2 * timestamp_slot, 2, gpu_timestamp_readback_.Get(),
++                                        2 * sizeof(u64) * timestamp_slot);
++      }
+ #endif
+-    command_list_->Close();
+-    ID3D12CommandList* execute_command_lists[] = {command_list_};
+-    direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +      command_list_->Close();
 +      ID3D12CommandList* execute_command_lists[] = {command_list_};
 +      direct_queue->ExecuteCommandLists(1, execute_command_lists);
 +    }
+     REX_PERF_INC("gpu_submissions");
      command_allocator_writable_first_->last_usage_submission = submission_current_;
      if (command_allocator_submitted_last_) {
-       command_allocator_submitted_last_->next = command_allocator_writable_first_;
-@@ -3479,7 +3513,13 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+@@ -3304,13 +3324,22 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
        command_allocator_writable_last_ = nullptr;
      }
  
 -    direct_queue->Signal(submission_fence_, submission_current_++);
 +    if (async_submission_enabled_) {
-+      // The submission thread signals this value once the list has been executed.
 +      ++submission_current_;
 +    } else {
 +      direct_queue->Signal(submission_fence_, submission_current_++);
@@ -169,20 +119,17 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
  
      submission_open_ = false;
  
-@@ -3488,6 +3528,12 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
      queue_operations_done_since_submission_signal_ = false;
    }
  
 +  if (is_swap && async_submission_enabled_) {
-+    // The presenter submits its own work reading the guest output to the queue once this returns,
-+    // so the frame's commands must be on the queue first.
 +    AwaitAsyncSubmissions();
 +  }
 +
    if (is_closing_frame) {
-     if (REXCVAR_GET(clear_memory_page_state) && shared_memory_) {
-       shared_memory_->SetSystemPageBlocksValidWithGpuDataWritten();
-@@ -3533,6 +3579,100 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+     if (GetXenosSettings().clear_memory_page_state.Get() && shared_memory_) {
+       shared_memory_->SetSystemPageFlagsValidWithGPUDataWritten();
+@@ -3354,6 +3383,98 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
    return true;
  }
  
@@ -192,12 +139,12 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +  }
 +  async_submission_stop_ = false;
 +  async_submission_busy_ = false;
-+  async_submission_thread_ = rex::thread::Thread::Create({}, [this]() { AsyncSubmissionThread(); });
++  async_submission_thread_ = rex::platform::Thread::Create({}, [this]() { AsyncSubmissionThread(); });
 +  if (!async_submission_thread_) {
 +    REXGPU_WARN("D3D12: Failed to create the submission thread, submitting synchronously");
 +    return;
 +  }
-+  async_submission_thread_->set_name("D3D12 Submission");
++  async_submission_thread_->SetName("D3D12 Submission");
 +  async_submission_enabled_ = true;
 +}
 +
@@ -210,14 +157,14 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +    async_submission_stop_ = true;
 +  }
 +  async_submission_work_cv_.notify_one();
-+  rex::thread::Wait(async_submission_thread_.get(), false);
++  rex::platform::Wait(async_submission_thread_.get(), false);
 +  async_submission_thread_.reset();
 +  async_submission_enabled_ = false;
 +  async_submission_free_lists_.clear();
 +}
 +
 +void D3D12CommandProcessor::EnqueueAsyncSubmission(ID3D12CommandAllocator* command_allocator,
-+                                                   uint64_t submission) {
++                                                   u64 submission) {
 +  std::unique_ptr<DeferredCommandList> commands;
 +  {
 +    std::lock_guard<std::mutex> lock(async_submission_mutex_);
@@ -253,7 +200,6 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +    async_submission_work_cv_.wait(
 +        lock, [this]() { return async_submission_stop_ || !async_submission_queue_.empty(); });
 +    if (async_submission_queue_.empty()) {
-+      // Stopping, and everything queued has been submitted.
 +      break;
 +    }
 +    AsyncSubmission job = std::move(async_submission_queue_.front());
@@ -261,7 +207,6 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +    async_submission_busy_ = true;
 +    lock.unlock();
 +
-+    // Jobs run in queue order, so the fence values stay increasing.
 +    job.command_allocator->Reset();
 +    command_list_->Reset(job.command_allocator, nullptr);
 +    job.commands->Execute(command_list_, command_list_1_);
@@ -281,5 +226,78 @@ diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/comma
 +}
 +
  bool D3D12CommandProcessor::CanEndSubmissionImmediately() const {
-   return !submission_open_ || !pipeline_cache_->IsCreatingPipelines();
- }
+   return !submission_open_ || GetXenosSettings().async_shader_compilation.Get() ||
+          !pipeline_cache_->IsCreatingPipelines();
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index b2be78a..8148a1b 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -14,8 +14,10 @@
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
++#include <condition_variable>
+ #include <deque>
+ #include <memory>
++#include <mutex>
+ #include <optional>
+ #include <string>
+ #include <unordered_map>
+@@ -461,6 +463,27 @@ class D3D12CommandProcessor : public CommandProcessor {
+   ID3D12GraphicsCommandList1* command_list_1_ = nullptr;
+   DeferredCommandList deferred_command_list_;
+ 
++  struct AsyncSubmission {
++    std::unique_ptr<DeferredCommandList> commands;
++    ID3D12CommandAllocator* command_allocator;
++    u64 submission;
++  };
++  void StartAsyncSubmission();
++  void StopAsyncSubmission();
++  void AsyncSubmissionThread();
++  void EnqueueAsyncSubmission(ID3D12CommandAllocator* command_allocator, u64 submission);
++  void AwaitAsyncSubmissions();
++  bool async_submission_enabled_ = false;
++  std::unique_ptr<rex::platform::Thread> async_submission_thread_;
++  std::mutex async_submission_mutex_;
++  std::condition_variable async_submission_work_cv_;
++  std::condition_variable async_submission_idle_cv_;
++  std::deque<AsyncSubmission> async_submission_queue_;
++  std::vector<std::unique_ptr<DeferredCommandList>> async_submission_free_lists_;
++  bool async_submission_busy_ = false;
++  bool async_submission_stop_ = false;
++  u32 draws_since_submission_ = 0;
++
+   bool debug_markers_enabled_ = false;
+ 
+   draw_state::HostViewportCache host_viewport_cache_;
+diff --git a/src/gpu/xenos/d3d12/deferred_command_list.h b/src/gpu/xenos/d3d12/deferred_command_list.h
+index 8c8f87c..349da1f 100644
+--- a/src/gpu/xenos/d3d12/deferred_command_list.h
++++ b/src/gpu/xenos/d3d12/deferred_command_list.h
+@@ -32,6 +32,7 @@ class DeferredCommandList {
+                       size_t initial_size_bytes = 1_MiB);
+ 
+   void Reset();
++  void SwapStream(DeferredCommandList& other) { std::swap(command_stream_, other.command_stream_); }
+   void Execute(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList1* command_list_1);
+ 
+   D3D12_RECT* ClearDepthStencilViewAllocatedRects(D3D12_CPU_DESCRIPTOR_HANDLE depth_stencil_view,
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_settings.h b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+index 2a5c419..5f7a9e2 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_settings.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+@@ -34,6 +34,13 @@ class D3D12Settings : public SettingOwner {
+   REX_SETTING(bool, readback_resolve, false, "Read render to texture results on the CPU");
+   REX_SETTING(bool, submit_on_primary_buffer_end, true,
+               "Submit command list when PM4 primary buffer ends");
++  REX_SETTING(bool, async_submission, true,
++              "Record and execute command lists on a separate thread instead of the GPU "
++              "command processor thread",
++              kRequiresRestart);
++  REX_SETTING(u32, async_submission_draws, 2000,
++              "With async_submission, also end the submission every this many draws "
++              "outside occlusion queries (0 = only where it already ends)");
+   REX_SETTING(bool, dxbc_disasm, false, "Dump DXBC disassembly");
+   REX_SETTING(bool, dxbc_disasm_dxilconv, false, "Dump DXIL conversion disassembly");
+   REX_SETTING(i32, pipeline_creation_threads, -1,

@@ -7,16 +7,16 @@ reads them, so clang reported them with -Wunused-private-field. This removes the
 GPU plugin (owned through a pointer by D3D12CommandProcessor); neither the generated game code nor src/ includes its
 header, so the layout change stays inside rexgpu-xenos, which is rebuilt as a whole.
 
-diff --git a/include/rex/graphics/d3d12/render_target_cache.h b/include/rex/graphics/d3d12/render_target_cache.h
-index c84bce2..e5170a2 100644
---- a/include/rex/graphics/d3d12/render_target_cache.h
-+++ b/include/rex/graphics/d3d12/render_target_cache.h
-@@ -855,8 +855,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index 8734c52..ed0439a 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -803,8 +803,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
                       DirectResolvePipelineKey::Hasher>
        direct_resolve_pipelines_;
-   uint64_t direct_resolve_attempt_count_ = 0;
--  uint64_t direct_resolve_success_count_ = 0;
--  uint64_t direct_resolve_fallback_count_ = 0;
+   u64 direct_resolve_attempt_count_ = 0;
+-  u64 direct_resolve_success_count_ = 0;
+-  u64 direct_resolve_fallback_count_ = 0;
  
-   // Parameter 0 - 2 root constants (red, green).
+   /** Parameter 0 is 2 root constants (red, green). */
    ID3D12RootSignature* uint32_rtv_clear_root_signature_ = nullptr;

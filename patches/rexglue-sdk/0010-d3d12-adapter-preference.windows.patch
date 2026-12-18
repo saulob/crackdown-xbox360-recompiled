@@ -1,30 +1,33 @@
-diff --git a/src/ui/d3d12/d3d12_provider.cpp b/src/ui/d3d12/d3d12_provider.cpp
-index bf8252b..7f30a54 100644
---- a/src/ui/d3d12/d3d12_provider.cpp
-+++ b/src/ui/d3d12/d3d12_provider.cpp
-@@ -18,8 +18,11 @@
- #include <rex/ui/d3d12/d3d12_presenter.h>
- #include <rex/ui/d3d12/d3d12_provider.h>
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+index ef89c7c..a96b3a8 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+@@ -18,6 +18,7 @@
+ #include "gpu/xenos/host/d3d12/d3d12_presenter.h"
+ #include "gpu/xenos/host/d3d12/d3d12_provider.h"
  
 +#include <dxgi1_6.h>
  #include <malloc.h>
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+ #include <format>
+@@ -27,6 +28,8 @@
+ #include <rex/string/text.h>
+ #endif
  
 +#pragma comment(lib, "advapi32.lib")
 +
- REXCVAR_DEFINE_BOOL(d3d12_debug, false, "UI/D3D12", "Enable Direct3D 12 and DXGI debug layer")
-     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ namespace rex::gpu::d3d12 {
  
-@@ -39,6 +42,28 @@ REXCVAR_DEFINE_INT32(d3d12_queue_priority, 1, "UI/D3D12",
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+@@ -49,6 +52,25 @@ void PublishAdapterRunInfo(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC& desc)
  
- namespace rex::ui::d3d12 {
- 
+ }  // namespace
+ #endif
 +namespace {
 +
-+// The player's choice for this program in the Windows graphics settings: 1 power saving, 2 high
-+// performance, 0 if none.
-+uint32_t GetUserGpuPreference() {
++u32 GetUserGpuPreference() {
 +  wchar_t path[1024];
-+  DWORD path_length = GetModuleFileNameW(nullptr, path, DWORD(std::size(path)));
++  DWORD path_length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
 +  if (!path_length || path_length >= std::size(path)) {
 +    return 0;
 +  }
@@ -35,33 +38,29 @@ index bf8252b..7f30a54 100644
 +    return 0;
 +  }
 +  const wchar_t* preference = wcsstr(value, L"GpuPreference=");
-+  return preference ? uint32_t(wcstoul(preference + 14, nullptr, 10)) : 0;
++  return preference ? static_cast<u32>(wcstoul(preference + 14, nullptr, 10)) : 0;
 +}
 +
 +}  // namespace
-+
+ 
  bool D3D12Provider::IsD3D12APIAvailable() {
    HMODULE library_d3d12 = LoadLibraryW(L"D3D12.dll");
-   if (!library_d3d12) {
-@@ -250,10 +275,22 @@ bool D3D12Provider::Initialize() {
-     return false;
+@@ -248,9 +270,20 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
+     REXUI_FAIL(false, "Failed to create a DXGI factory");
    }
  
--  // Choose the adapter.
-+  // Choose the adapter: by default the highest-performance one, unless the player asked Windows for
-+  // power saving.
 +  Microsoft::WRL::ComPtr<IDXGIFactory6> dxgi_factory_6;
-+  bool enum_by_preference = REXCVAR_GET(d3d12_adapter) == -1 &&
-+                            SUCCEEDED(dxgi_factory->QueryInterface(IID_PPV_ARGS(&dxgi_factory_6)));
++  bool enum_by_preference =
++      adapter_index_wanted == -1 && SUCCEEDED(dxgi_factory->QueryInterface(IID_PPV_ARGS(&dxgi_factory_6)));
 +  DXGI_GPU_PREFERENCE gpu_preference = GetUserGpuPreference() == 1
 +                                           ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
 +                                           : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
-+  auto enum_adapter = [&](uint32_t index, IDXGIAdapter1** adapter_out) {
++  auto enum_adapter = [&](u32 index, IDXGIAdapter1** adapter_out) {
 +    return enum_by_preference ? dxgi_factory_6->EnumAdapterByGpuPreference(
 +                                    index, gpu_preference, IID_PPV_ARGS(adapter_out))
 +                              : dxgi_factory->EnumAdapters1(index, adapter_out);
 +  };
-   uint32_t adapter_index = 0;
+   u32 adapter_index = 0;
    IDXGIAdapter1* adapter = nullptr;
 -  while (dxgi_factory->EnumAdapters1(adapter_index, &adapter) == S_OK) {
 +  while (enum_adapter(adapter_index, &adapter) == S_OK) {

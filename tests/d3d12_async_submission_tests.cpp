@@ -59,19 +59,44 @@ int Count(const std::string& text, const char* needle) {
   return count;
 }
 
-// Lines the patch deletes, ignoring the --- headers.
-int CountRemovedLines(const std::string& patch) {
-  int count = 0;
-  for (size_t at = 0; at < patch.size(); ++at) {
-    if (patch[at] != '\n' || at + 1 >= patch.size() || patch[at + 1] != '-') {
-      continue;
-    }
-    if (at + 2 < patch.size() && patch[at + 2] == '-') {
-      continue;
-    }
-    ++count;
+std::string Trim(const std::string& line) {
+  const size_t first = line.find_first_not_of(" \t\r");
+  if (first == std::string::npos) {
+    return {};
   }
-  return count;
+  return line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+}
+
+// The deleted lines of a patch, without their indentation, minus those a later added line restores (a move
+// into a deeper block, as the synchronous branch does) and minus blank lines.
+std::vector<std::string> DroppedLines(const std::string& patch) {
+  std::multiset<std::string> added;
+  std::vector<std::string> removed;
+  std::istringstream lines(patch);
+  for (std::string line; std::getline(lines, line);) {
+    if (line.size() < 2 || (line[0] != '+' && line[0] != '-') || line[1] == line[0]) {
+      continue;
+    }
+    const std::string text = Trim(line.substr(1));
+    if (text.empty()) {
+      continue;
+    }
+    if (line[0] == '+') {
+      added.insert(text);
+    } else {
+      removed.push_back(text);
+    }
+  }
+  std::vector<std::string> dropped;
+  for (const std::string& text : removed) {
+    const auto restored = added.find(text);
+    if (restored == added.end()) {
+      dropped.push_back(text);
+    } else {
+      added.erase(restored);
+    }
+  }
+  return dropped;
 }
 
 using Clock = std::chrono::steady_clock;
@@ -905,6 +930,17 @@ void TestCommandListReuse() {
   CHECK(target.errors() == 0);
 }
 
+void TestDroppedLinesDetectsLoss() {
+  std::printf("dropped line detection\n");
+  const std::string moved = "-    a();\n-    b();\n+    if (x) {\n+      a();\n+      b();\n+    }\n";
+  CHECK(DroppedLines(moved).empty());
+  const std::string lost = "-    a();\n-    b();\n+    if (x) {\n+      a();\n+    }\n";
+  CHECK(DroppedLines(lost) == std::vector<std::string>{"b();"});
+  const std::string twice = "-    a();\n+    a();\n-    a();\n";
+  CHECK(DroppedLines(twice) == std::vector<std::string>{"a();"});
+  CHECK(DroppedLines("--- a/f\n+++ b/f\n context\n").empty());
+}
+
 void TestPatchWiring() {
   std::printf("patch wiring\n");
   const std::string patch =
@@ -912,10 +948,10 @@ void TestPatchWiring() {
                "/../patches/rexglue-sdk/0081-d3d12-async-submission.windows.patch");
   CHECK(!patch.empty());
 
-  // The cvars and their defaults.
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(d3d12_async_submission, true, \"GPU/D3D12\","));
-  CHECK(Has(patch, "REXCVAR_DEFINE_UINT32(d3d12_async_submission_draws, 2000, \"GPU/D3D12\","));
-  CHECK(Has(patch, "kRequiresRestart"));
+  // The settings and their defaults.
+  CHECK(Has(patch, "+  REX_SETTING(bool, async_submission, true,"));
+  CHECK(Has(patch, "+  REX_SETTING(u32, async_submission_draws, 2000,"));
+  CHECK(Has(patch, "+              kRequiresRestart);"));
 
   // The state machine itself.
   CHECK(Has(patch, "struct AsyncSubmission {"));
@@ -929,11 +965,11 @@ void TestPatchWiring() {
       Has(patch, "std::vector<std::unique_ptr<DeferredCommandList>> async_submission_free_lists_;"));
   CHECK(Has(patch, "bool async_submission_busy_ = false;"));
   CHECK(Has(patch, "bool async_submission_stop_ = false;"));
-  CHECK(Has(patch, "uint32_t draws_since_submission_ = 0;"));
-  CHECK(Has(patch, "void SwapStream(DeferredCommandList& other) { command_stream_.swap("
+  CHECK(Has(patch, "u32 draws_since_submission_ = 0;"));
+  CHECK(Has(patch, "void SwapStream(DeferredCommandList& other) { std::swap(command_stream_, "
                    "other.command_stream_); }"));
   CHECK(Has(patch, "+  async_submission_work_cv_.notify_one();"));
-  CHECK(Has(patch, "+  rex::thread::Wait(async_submission_thread_.get(), false);"));
+  CHECK(Has(patch, "+  rex::platform::Wait(async_submission_thread_.get(), false);"));
 
   // The worker is joined before the object's members are destroyed, and a second start cannot create
   // a second worker.
@@ -945,7 +981,7 @@ void TestPatchWiring() {
   CHECK(Has(patch, "+    return;\n+  }\n+  async_submission_stop_ = false;"));
 
   // Started on setup and stopped on shutdown, after everything queue-side has been awaited.
-  CHECK(Has(patch, "if (REXCVAR_GET(d3d12_async_submission)) {"));
+  CHECK(Has(patch, "if (GetD3D12Settings().async_submission.Get()) {"));
   CHECK(Has(patch, "+    StartAsyncSubmission();"));
   const size_t shutdown = Find(patch, "void D3D12CommandProcessor::ShutdownContext() {");
   const size_t await_all = Find(patch, "  AwaitAllQueueOperationsCompletion();");
@@ -974,12 +1010,12 @@ void TestPatchWiring() {
   CHECK(execute < close && close < execute_lists && execute_lists < signal && signal < recycle);
 
   // The fence value only increases on the recording thread; the worker signals it after execution.
-  CHECK(Has(patch, "      // The submission thread signals this value once the list has been "
-                   "executed."));
-  CHECK(Has(patch, "+      ++submission_current_;"));
+  CHECK(Has(patch, "+    if (async_submission_enabled_) {\n+      ++submission_current_;\n+    } else {\n"
+                   "+      direct_queue->Signal(submission_fence_, submission_current_++);"));
+  CHECK(Has(patch, "+    direct_queue->Signal(submission_fence_, job.submission);"));
 
   // The synchronous path is kept for the cvar being off and for a failed thread creation.
-  CHECK(Has(patch, "thread_ = rex::thread::Thread::Create({}, [this]() { AsyncSubmissionThread(); "
+  CHECK(Has(patch, "thread_ = rex::platform::Thread::Create({}, [this]() { AsyncSubmissionThread(); "
                    "});"));
   CHECK(Has(patch, "submitting synchronously"));
   const size_t branch = Find(patch, "+    if (async_submission_enabled_) {");
@@ -1002,11 +1038,19 @@ void TestPatchWiring() {
   CHECK(Has(patch, "        !active_occlusion_query_.valid && CanEndSubmissionImmediately()) {"));
   CHECK(Has(patch, "+    draws_since_submission_ = 0;"));
 
-  // Windows only, and nothing removed besides the seven submission lines moved into the else
-  // branch, the defaulted destructor that now joins the worker, and its blank line.
+  // Windows only. Nothing is removed for good except the defaulted destructor that now joins the worker:
+  // the synchronous submission is only re-indented into the else branch.
   CHECK(!Has(patch, "vulkan"));
   CHECK(!Has(patch, "VK_"));
-  CHECK(CountRemovedLines(patch) == 9);
+  const std::vector<std::string> dropped = DroppedLines(patch);
+  CHECK(dropped.size() == 1 && dropped[0] == "D3D12CommandProcessor::~D3D12CommandProcessor() = default;");
+  CHECK(Has(patch, "+D3D12CommandProcessor::~D3D12CommandProcessor() {"));
+  for (const char* kept : {"command_allocator->Reset();", "command_list_->Reset(command_allocator, nullptr);",
+                           "deferred_command_list_.Execute(command_list_, command_list_1_);", "command_list_->Close();",
+                           "direct_queue->ExecuteCommandLists(1, execute_command_lists);"}) {
+    CHECK(Has(patch, (std::string("-") + std::string(4, ' ') + kept).c_str()));
+    CHECK(Has(patch, (std::string("+") + std::string(6, ' ') + kept).c_str()));
+  }
 
   // No CPU affinity, no telemetry and no progress logs of this optimization.
   CHECK(!Has(patch, "set_affinity_mask"));
@@ -1038,6 +1082,7 @@ int main() {
   TestSwapDrainSemantics();
   TestAllocatorLifetime();
   TestCommandListReuse();
+  TestDroppedLinesDetectsLoss();
   TestPatchWiring();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

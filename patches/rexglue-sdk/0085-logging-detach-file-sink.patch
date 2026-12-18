@@ -1,43 +1,61 @@
-diff --git a/include/rex/logging/api.h b/include/rex/logging/api.h
-index be0497b..de40e1c 100644
---- a/include/rex/logging/api.h
-+++ b/include/rex/logging/api.h
-@@ -80,6 +80,14 @@ void ShutdownLogging();
-  */
- void FlushLogging();
+diff --git a/include/rex/logging/logger.h b/include/rex/logging/logger.h
+index 6a2464b..efc5a1e 100644
+--- a/include/rex/logging/logger.h
++++ b/include/rex/logging/logger.h
+@@ -247,6 +247,12 @@ class REX_API Logger final : public SettingOwner, public ILogger {
  
-+/**
-+ * Detach and close the file sink without destroying loggers.
-+ *
-+ * Use before a controlled hard exit when the session log must be removed:
-+ * loggers keep working on the remaining sinks and cannot recreate the file.
-+ */
-+void DetachFileSink();
+   void Emit(const log::Message& message) override;
+ 
++  /**
++   * Flushes and closes the session log file. The other sinks keep working and the file is not
++   * opened again. Must not be called from inside a sink.
++   */
++  void DetachFile();
 +
- /**
-  * Register a new log category at runtime.
-  *
-diff --git a/src/core/logging.cpp b/src/core/logging.cpp
-index 1645848..b5eebf7 100644
---- a/src/core/logging.cpp
-+++ b/src/core/logging.cpp
-@@ -295,6 +295,19 @@ void FlushLogging() {
-       entry.logger->flush();
+   struct State;
+ 
+  private:
+diff --git a/src/base/logger.cpp b/src/base/logger.cpp
+index e976175..ead99bb 100644
+--- a/src/base/logger.cpp
++++ b/src/base/logger.cpp
+@@ -721,6 +721,16 @@ void Logger::State::StartFlusher(std::chrono::seconds interval) const {
+   spdlog::flush_every(interval);
  }
  
-+void DetachFileSink() {
-+  std::lock_guard lock(g_mutex);
-+  if (!g_file_sink)
-+    return;
-+  std::erase(g_extra_sinks, g_file_sink);
-+  for (auto& entry : g_registry) {
-+    if (entry.logger)
-+      std::erase(entry.logger->sinks(), g_file_sink);
++void Logger::State::DetachFile() {
++  std::lock_guard lock(sinks_mutex);
++  if (file) {
++    log::SafeFlush(*file);
++    file.reset();
 +  }
-+  g_file_sink->flush();
-+  g_file_sink.reset();
++  SetCrashFile({});
++  RebuildSinksLocked();
 +}
 +
- LogCategoryId RegisterLogCategory(const char* name) {
-   std::lock_guard lock(g_mutex);
+ void Logger::State::EndSession() {
+   StopFlusher();
+   {
+@@ -832,6 +842,10 @@ void Logger::Emit(const log::Message& message) {
+   state_->Write(message);
+ }
  
++void Logger::DetachFile() {
++  state_->DetachFile();
++}
++
+ void Logger::ApplySettled() {
+   state_->ApplySettled();
+ }
+diff --git a/src/base/logger.h b/src/base/logger.h
+index f388457..5f2d688 100644
+--- a/src/base/logger.h
++++ b/src/base/logger.h
+@@ -95,6 +95,7 @@ struct Logger::State {
+   bool AddSink(log::ILogSink& sink);
+   void RemoveSink(log::ILogSink& sink);
+   void Flush() const;
++  void DetachFile();
+   void ApplySettled();
+   [[nodiscard]] Result<void> OpenFile(const std::filesystem::path& log_root,
+                                       std::string_view app_name);

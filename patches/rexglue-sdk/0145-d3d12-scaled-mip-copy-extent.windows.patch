@@ -1,75 +1,77 @@
 Sizes D3D12 resolution-scaled texture load footprints to cover both mip-first and scale-first
 extents and clamps non-packed CopyTextureRegion source boxes to the destination mip dimensions.
 
-diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
---- a/src/graphics/d3d12/texture_cache.cpp
-+++ b/src/graphics/d3d12/texture_cache.cpp
-@@ -1726,25 +1726,39 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
-         is_base ? host_slice_layout_base : host_slice_layouts_mips[level];
-     level_host_slice_layout.Offset = copy_buffer_size;
-     level_host_slice_layout.Footprint.Format = host_copy_format;
-+    auto ScaledExtent = [](uint32_t base, uint32_t scale, uint32_t at_level) {
-+      const uint32_t mip_first = std::max(base >> at_level, uint32_t(1)) * scale;
-+      const uint32_t scale_first = std::max((base * scale) >> at_level, uint32_t(1));
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index 6bf4909..b98ee71 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -1616,24 +1616,40 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+         is_base ? host_layer_layout_base : host_layer_layouts_mips[level];
+     level_host_layer_layout.Offset = copy_buffer_size;
+     level_host_layer_layout.Footprint.Format = host_copy_format;
++    auto ScaledExtent = [](u32 base, u32 scale, u32 at_level) {
++      const u32 mip_first = std::max(base >> at_level, static_cast<u32>(1)) * scale;
++      const u32 scale_first = std::max((base * scale) >> at_level, static_cast<u32>(1));
 +      return std::max(mip_first, scale_first);
 +    };
      if (level == level_packed) {
--      // Loading the packed tail for the base or the mips - load the whole tail
--      // to copy regions out of it.
--      const texture_util::TextureGuestLayout::Level& guest_layout_packed =
+-      // Load the whole packed tail to copy regions out of it.
+-      const xenos::GuestTextureLayout::Level& guest_layout_packed =
 -          is_base ? guest_layout.base : guest_layout.mips[level];
--      level_host_slice_layout.Footprint.Width = guest_layout_packed.x_extent_blocks * block_width;
--      level_host_slice_layout.Footprint.Height = guest_layout_packed.y_extent_blocks * block_height;
--      level_host_slice_layout.Footprint.Depth = guest_layout_packed.z_extent;
-+      uint32_t packed_right = 0, packed_bottom = 0, packed_back = 0;
-+      for (uint32_t packed_level = level; packed_level <= level_last; ++packed_level) {
-+        uint32_t offset_x, offset_y, offset_z;
-+        texture_util::GetPackedMipOffset(width, height, depth, guest_format, packed_level, offset_x,
-+                                         offset_y, offset_z);
-+        packed_right = std::max(packed_right,
-+                                offset_x * block_width * texture_resolution_scale_x +
-+                                    rex::align(ScaledExtent(width, texture_resolution_scale_x, packed_level),
-+                                               host_block_width));
-+        packed_bottom =
-+            std::max(packed_bottom,
-+                     offset_y * block_height * texture_resolution_scale_y +
-+                         rex::align(ScaledExtent(height, texture_resolution_scale_y, packed_level),
-+                                    host_block_height));
+-      level_host_layer_layout.Footprint.Width = guest_layout_packed.x_extent_blocks * block_width;
+-      level_host_layer_layout.Footprint.Height = guest_layout_packed.y_extent_blocks * block_height;
+-      level_host_layer_layout.Footprint.Depth = guest_layout_packed.z_extent;
++      u32 packed_right = 0, packed_bottom = 0, packed_back = 0;
++      for (u32 packed_level = level; packed_level <= level_last; ++packed_level) {
++        u32 offset_x, offset_y, offset_z;
++        xenos::GetPackedMipOffset(width, height, depth, guest_format, packed_level, offset_x,
++                                  offset_y, offset_z);
++        packed_right = std::max(
++            packed_right,
++            offset_x * block_width * texture_resolution_scale_x +
++                rex::RoundUpPow2(ScaledExtent(width, texture_resolution_scale_x, packed_level),
++                                 host_block_width));
++        packed_bottom = std::max(
++            packed_bottom,
++            offset_y * block_height * texture_resolution_scale_y +
++                rex::RoundUpPow2(ScaledExtent(height, texture_resolution_scale_y, packed_level),
++                                 host_block_height));
 +        packed_back =
-+            std::max(packed_back, offset_z + std::max(depth >> packed_level, uint32_t(1)));
++            std::max(packed_back, offset_z + std::max(depth >> packed_level, static_cast<u32>(1)));
 +      }
-+      level_host_slice_layout.Footprint.Width = packed_right;
-+      level_host_slice_layout.Footprint.Height = packed_bottom;
-+      level_host_slice_layout.Footprint.Depth = packed_back;
++      level_host_layer_layout.Footprint.Width = packed_right;
++      level_host_layer_layout.Footprint.Height = packed_bottom;
++      level_host_layer_layout.Footprint.Depth = packed_back;
      } else {
--      level_host_slice_layout.Footprint.Width = std::max(width >> level, uint32_t(1));
--      level_host_slice_layout.Footprint.Height = std::max(height >> level, uint32_t(1));
-+      level_host_slice_layout.Footprint.Width =
-+          rex::align(ScaledExtent(width, texture_resolution_scale_x, level), host_block_width);
-+      level_host_slice_layout.Footprint.Height =
-+          rex::align(ScaledExtent(height, texture_resolution_scale_y, level), host_block_height);
-       level_host_slice_layout.Footprint.Depth = std::max(depth >> level, uint32_t(1));
+-      level_host_layer_layout.Footprint.Width = std::max(width >> level, static_cast<u32>(1));
+-      level_host_layer_layout.Footprint.Height = std::max(height >> level, static_cast<u32>(1));
++      level_host_layer_layout.Footprint.Width =
++          rex::RoundUpPow2(ScaledExtent(width, texture_resolution_scale_x, level), host_block_width);
++      level_host_layer_layout.Footprint.Height =
++          rex::RoundUpPow2(ScaledExtent(height, texture_resolution_scale_y, level), host_block_height);
+       level_host_layer_layout.Footprint.Depth = std::max(depth >> level, static_cast<u32>(1));
      }
--    level_host_slice_layout.Footprint.Width =
--        rex::round_up(level_host_slice_layout.Footprint.Width * texture_resolution_scale_x,
--                      UINT(host_block_width));
--    level_host_slice_layout.Footprint.Height =
--        rex::round_up(level_host_slice_layout.Footprint.Height * texture_resolution_scale_y,
--                      UINT(host_block_height));
-     level_host_slice_layout.Footprint.RowPitch =
-         rex::align(rex::round_up(level_host_slice_layout.Footprint.Width / host_block_width,
-                                  host_x_blocks_per_thread) *
-@@ -2002,6 +2016,23 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+-    level_host_layer_layout.Footprint.Width =
+-        rex::RoundUpNonZero(level_host_layer_layout.Footprint.Width * texture_resolution_scale_x,
+-                            static_cast<UINT>(host_block_width));
+-    level_host_layer_layout.Footprint.Height =
+-        rex::RoundUpNonZero(level_host_layer_layout.Footprint.Height * texture_resolution_scale_y,
+-                            static_cast<UINT>(host_block_height));
+     level_host_layer_layout.Footprint.RowPitch = rex::RoundUpPow2(
+         rex::RoundUpNonZero(level_host_layer_layout.Footprint.Width / host_block_width,
+                             host_x_blocks_per_thread) *
+@@ -1873,6 +1889,24 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
        source_box_ptr = &source_box;
      } else {
        source_box_ptr = nullptr;
 +      if (texture_resolution_scaled) {
 +        const D3D12_SUBRESOURCE_FOOTPRINT& footprint = location_source.PlacedFootprint.Footprint;
-+        uint32_t dest_width = rex::align(
-+            std::max((width * texture_resolution_scale_x) >> level, uint32_t(1)), host_block_width);
-+        uint32_t dest_height =
-+            rex::align(std::max((height * texture_resolution_scale_y) >> level, uint32_t(1)),
-+                       host_block_height);
++        u32 dest_width = rex::RoundUpPow2(
++            std::max((width * texture_resolution_scale_x) >> level, static_cast<u32>(1)),
++            host_block_width);
++        u32 dest_height = rex::RoundUpPow2(
++            std::max((height * texture_resolution_scale_y) >> level, static_cast<u32>(1)),
++            host_block_height);
 +        if (footprint.Width > dest_width || footprint.Height > dest_height) {
 +          source_box.left = 0;
 +          source_box.top = 0;
@@ -81,5 +83,5 @@ diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_c
 +        }
 +      }
      }
-     for (uint32_t slice = 0; slice < array_size; ++slice) {
+     for (u32 layer = 0; layer < array_size; ++layer) {
        command_list.D3DCopyTextureRegion(&location_dest, 0, 0, 0, &location_source, source_box_ptr);

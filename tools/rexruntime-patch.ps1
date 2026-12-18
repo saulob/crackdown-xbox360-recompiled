@@ -1,14 +1,10 @@
 # ReXGlue runtime freshness. Without patches the installed files are the stock release; with patches they are the files
-# built from the baseline, the build settings and the active patch stack (patches\rexglue-sdk-stack.env).
-#
-# v0.12.0 and later stacks declare a modular runtime in their baseline.env (SDK_RUNTIME_LAYOUT=modular): the provider
-# modules, the SDK libraries and SDL3. The v0.10.0 stack has no such key and keeps the two-library layout (rexruntime,
-# rexgpu-xenos), which is what the rollback path needs.
+# built from the baseline, the build settings and the patch series in patches\rexglue-sdk. baseline.env is the one source
+# of the SDK version, commit and module layout (the provider modules, the SDK libraries and SDL3).
 
 $RexglueRuntimePlatform = 'windows'
 $RexglueRuntimePreset = 'win-amd64'
 $RexglueRuntimeBuildFlags = '-march=x86-64-v2'
-$RexglueLegacyTargets = @('rexruntime', 'rexgpu-xenos')
 $RexglueRuntimeStampName = 'rexruntime-patch.txt'
 
 # Profile-guided optimization of the GPU plugin in Release (patch 0102): the profile in patches\rexglue-sdk-pgo is used
@@ -25,19 +21,16 @@ function Get-RexglueConfigSuffix([string]$Config) {
     return @{ Debug = 'd'; RelWithDebInfo = 'rd'; Release = '' }[$Config]
 }
 
-function Get-RexglueLayout([string]$Root, [string]$Config = 'RelWithDebInfo', [string]$Stack = '') {
-    if (-not $Stack) { $Stack = Get-RexglueStackName $Root }
+function Get-RexglueLayout([string]$Root, [string]$Config = 'RelWithDebInfo') {
     $sdkDir = Join-Path $Root 'tools\rexglue\win-amd64'
-    $patchDir = Join-Path $Root "patches\$Stack"
+    $patchDir = Join-Path $Root 'patches\rexglue-sdk'
     $baseline = Read-KeyValueFile (Join-Path $patchDir 'baseline.env')
     $stampName = if ($Config -eq 'RelWithDebInfo') { $RexglueRuntimeStampName } else { "rexruntime-patch-$Config.txt" }
     return @{
         Root         = $Root
         Config       = $Config
-        StackName    = $Stack
         PatchDir     = $patchDir
         Baseline     = $baseline
-        Modular      = ($baseline['SDK_RUNTIME_LAYOUT'] -eq 'modular')
         SdkDir       = $sdkDir
         SdkConfigDir = Join-Path $sdkDir 'lib\cmake\rexglue'
         SdkZip       = Join-Path $Root "tools\rexglue\rexglue-sdk-$($baseline['SDK_VERSION'])-win-amd64.zip"
@@ -60,14 +53,12 @@ function Get-RexglueBaselineList($Layout, [string]$Key) {
 
 # The CMake targets that produce the managed files. SDL3 is built as SDL3-shared.
 function Get-RexglueBuildTargets($Layout) {
-    if (-not $Layout.Modular) { return $RexglueLegacyTargets }
     $targets = @(Get-RexglueBaselineList $Layout 'SDK_WINDOWS_MODULES' | ForEach-Object { if ($_ -eq 'SDL3') { 'SDL3-shared' } else { $_ } })
     return $targets + @(Get-RexglueBaselineList $Layout 'SDK_WINDOWS_STATIC_LIBS')
 }
 
 # The files a patched codegen tool is installed with, rexglue.exe last (it marks the install): the libraries it loads.
 function Get-RexglueCodegenFiles($Layout) {
-    if (-not $Layout.Modular) { return @('rexruntime.dll', 'rexglue.exe') }
     return @(Get-RexglueBaselineList $Layout 'SDK_WINDOWS_CODEGEN_MODULES' | ForEach-Object { "$_.dll" }) + @('rexglue.exe')
 }
 
@@ -76,12 +67,6 @@ function Get-RexglueCodegenFiles($Layout) {
 function Get-RexglueManagedFiles($Layout, [switch]$Stock) {
     $config = $Layout.Config
     $suffix = Get-RexglueConfigSuffix $config
-    if (-not $Layout.Modular) {
-        [pscustomobject]@{ Config = $config; Leaf = "bin/rexruntime$suffix.dll"; IsRuntime = $true; StockAbsent = $false }
-        [pscustomobject]@{ Config = $config; Leaf = "lib/rexruntime$suffix.lib"; IsRuntime = $true; StockAbsent = $false }
-        [pscustomobject]@{ Config = $config; Leaf = "bin/rexgpu-xenos$suffix.dll"; IsRuntime = $false; StockAbsent = $false }
-        return
-    }
     $omits = @(if ($config -eq 'Release') { Get-RexglueBaselineList $Layout 'SDK_RELEASE_OMITS' })
     $patched = @(Get-RexglueBaselineList $Layout 'SDK_WINDOWS_PATCHED_MODULES')
     foreach ($module in @(Get-RexglueBaselineList $Layout 'SDK_WINDOWS_MODULES')) {
@@ -105,7 +90,6 @@ function Get-RexglueManagedFiles($Layout, [switch]$Stock) {
 # The SDK headers the patches add or change (patched installs copy them over the stock ones, so the project compiles
 # against the headers the runtime was built with).
 function Get-RexglueHeaderLeaves($Layout) {
-    if (-not $Layout.Modular) { return @() }
     $leaves = @{}
     foreach ($patch in @(Get-RexglueRuntimePatches $Layout.PatchDir)) {
         foreach ($match in (Select-String -LiteralPath $patch.Path -Pattern '^diff --git a/(include/rex/\S+) b/')) {
@@ -132,10 +116,8 @@ function Get-RexglueRuntimeInputs($Layout, [string]$Mode) {
     foreach ($key in $baselineKeys) { $inputs["baseline.$key"] = $Layout.Baseline[$key] }
     $inputs['mode'] = $Mode
     $inputs['platform'] = $RexglueRuntimePlatform
-    if ($Layout.Modular) {
-        $inputs['layout'] = 'modular'
-        $inputs['layout.files'] = (@(Get-RexglueManagedFiles $Layout -Stock:($Mode -eq 'stock') | ForEach-Object { $_.Leaf }) -join ',')
-    }
+    $inputs['layout'] = 'modular'
+    $inputs['layout.files'] = (@(Get-RexglueManagedFiles $Layout -Stock:($Mode -eq 'stock') | ForEach-Object { $_.Leaf }) -join ',')
     if ($Mode -eq 'stock') { return $inputs }
     $inputs['build.preset'] = $RexglueRuntimePreset
     $inputs['build.flags'] = $RexglueRuntimeBuildFlags
@@ -145,10 +127,8 @@ function Get-RexglueRuntimeInputs($Layout, [string]$Mode) {
     $inputs['toolchain'] = (Get-BuildToolchain).Id
     $patches = @(Get-RexglueRuntimePatches $Layout.PatchDir)
     foreach ($patch in $patches) { $inputs["patch.$($patch.Name)"] = Get-FileSha256 $patch.Path }
-    if ($Layout.Modular) {
-        $inputs['patch.manifest'] = Get-TextSha256 ((@($patches | ForEach-Object { "$($_.Name) $(Get-FileSha256 $_.Path)" })) -join "`n")
-        $inputs['layout.headers'] = (@(Get-RexglueHeaderLeaves $Layout) -join ',')
-    }
+    $inputs['patch.manifest'] = Get-TextSha256 ((@($patches | ForEach-Object { "$($_.Name) $(Get-FileSha256 $_.Path)" })) -join "`n")
+    $inputs['layout.headers'] = (@(Get-RexglueHeaderLeaves $Layout) -join ',')
     return $inputs
 }
 
@@ -218,7 +198,7 @@ function Get-RexglueSdkIdentityProblems($Layout) {
     if ($versions.Count -gt 1) {
         $problems.Add("mixed ReXGlue versions in $($Layout.SdkDir): $(($found.Keys | ForEach-Object { "$_=$($found[$_])" }) -join ', ')")
     } elseif ($versions.Count -eq 1 -and $versions[0] -ne $expected) {
-        $problems.Add("wrong ReXGlue baseline: $($Layout.SdkDir) holds ReXGlue $($versions[0]); patches\$($Layout.StackName) selects $expected")
+        $problems.Add("wrong ReXGlue baseline: $($Layout.SdkDir) holds ReXGlue $($versions[0]); patches\rexglue-sdk pins $expected")
     }
     return $problems.ToArray()
 }
@@ -229,15 +209,13 @@ function Get-RexglueInstallProblems($Layout, [string]$Mode) {
     $problems = New-Object System.Collections.Generic.List[string]
     $managed = @(Get-RexglueManagedFiles $Layout -Stock:($Mode -eq 'stock'))
     foreach ($file in $managed | Where-Object { -not $_.StockAbsent }) {
-        if (-not $Layout.Baseline.Contains("SHA256_$($file.Leaf)")) { throw "patches\$($Layout.StackName)\baseline.env has no SHA256_$($file.Leaf)" }
+        if (-not $Layout.Baseline.Contains("SHA256_$($file.Leaf)")) { throw "patches\rexglue-sdk\baseline.env has no SHA256_$($file.Leaf)" }
     }
-    if ($Layout.Modular) {
-        $identity = @(Get-RexglueSdkIdentityProblems $Layout)
-        if ($identity.Count) { return $identity }
-    }
+    $identity = @(Get-RexglueSdkIdentityProblems $Layout)
+    if ($identity.Count) { return $identity }
     $stamp = Read-RexglueStamp $Layout.StampFile
     if (-not $stamp) {
-        if ($Layout.Modular -and $Mode -eq 'patched') {
+        if ($Mode -eq 'patched') {
             $problems.Add("ReXGlue $($Layout.Baseline['SDK_VERSION']) patched runtime is not built yet: $RexglueRuntimeStampName is missing in $($Layout.SdkDir) (build it with tools\build-patched-rexruntime.ps1 -Config $($Layout.Config))")
         } else {
             $problems.Add("$RexglueRuntimeStampName is missing in $($Layout.SdkDir)")
@@ -269,23 +247,21 @@ function Get-RexglueInstallProblems($Layout, [string]$Mode) {
         if ($hash -ne $stamp.Files[$file.Leaf]) { $problems.Add("$name was replaced or modified after it was installed") }
         $isStock = $hash -eq $Layout.Baseline["SHA256_$($file.Leaf)"]
         if ($stock -and -not $isStock) { $problems.Add("$name is not the stock release file") }
-        if (-not $stock -and $isStock -and ($file.IsRuntime -or -not $Layout.Modular)) { $problems.Add("$name is the stock release file") }
+        if (-not $stock -and $isStock -and $file.IsRuntime) { $problems.Add("$name is the stock release file") }
     }
-    if ($Layout.Modular) {
-        $managedLeaves = @($managed | ForEach-Object { $_.Leaf })
-        foreach ($leaf in @($stamp.Files.Keys | Sort-Object)) {
-            if ($managedLeaves -notcontains $leaf) { $problems.Add("$RexglueRuntimeStampName lists $leaf, which is not part of this runtime") }
-        }
-        $headers = @(if ($stock) { @() } else { Get-RexglueHeaderLeaves $Layout })
-        foreach ($leaf in $headers) {
-            $path = Join-Path $Layout.SdkDir $leaf
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $problems.Add("missing header: $($leaf.Replace('/', '\'))"); continue }
-            if (-not $stamp.Headers.ContainsKey($leaf)) { $problems.Add("header $($leaf.Replace('/', '\')) is not in $RexglueRuntimeStampName"); continue }
-            if ((Get-FileSha256 $path) -ne $stamp.Headers[$leaf]) { $problems.Add("header $($leaf.Replace('/', '\')) does not match the patched build") }
-        }
-        foreach ($leaf in @($stamp.Headers.Keys | Sort-Object)) {
-            if ($headers -notcontains $leaf) { $problems.Add("$RexglueRuntimeStampName lists header $leaf, which the patches do not change") }
-        }
+    $managedLeaves = @($managed | ForEach-Object { $_.Leaf })
+    foreach ($leaf in @($stamp.Files.Keys | Sort-Object)) {
+        if ($managedLeaves -notcontains $leaf) { $problems.Add("$RexglueRuntimeStampName lists $leaf, which is not part of this runtime") }
+    }
+    $headers = @(if ($stock) { @() } else { Get-RexglueHeaderLeaves $Layout })
+    foreach ($leaf in $headers) {
+        $path = Join-Path $Layout.SdkDir $leaf
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $problems.Add("missing header: $($leaf.Replace('/', '\'))"); continue }
+        if (-not $stamp.Headers.ContainsKey($leaf)) { $problems.Add("header $($leaf.Replace('/', '\')) is not in $RexglueRuntimeStampName"); continue }
+        if ((Get-FileSha256 $path) -ne $stamp.Headers[$leaf]) { $problems.Add("header $($leaf.Replace('/', '\')) does not match the patched build") }
+    }
+    foreach ($leaf in @($stamp.Headers.Keys | Sort-Object)) {
+        if ($headers -notcontains $leaf) { $problems.Add("$RexglueRuntimeStampName lists header $leaf, which the patches do not change") }
     }
     return $problems.ToArray()
 }
@@ -350,7 +326,7 @@ function Update-RexglueRuntime($Layout, [int]$Jobs = 0) {
         Write-Host 'ReXGlue patches: stale'
         foreach ($problem in $problems) { Write-Host "  $problem" }
         if ($mode -eq 'patched') {
-            Write-Host "Rebuilding the ReXGlue runtime from patches\$($Layout.StackName)..."
+            Write-Host "Rebuilding the ReXGlue runtime from patches\rexglue-sdk..."
             $builder = Join-Path $Layout.Root 'tools\build-patched-rexruntime.ps1'
             $builderArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder, '-Config', $Layout.Config)
             if ($Jobs -gt 0) { $builderArgs += @('-Jobs', $Jobs) }
@@ -363,23 +339,17 @@ function Update-RexglueRuntime($Layout, [int]$Jobs = 0) {
         $problems = @(Get-RexglueInstallProblems $Layout $mode)
         if ($problems.Count) {
             foreach ($problem in $problems) { Write-Host "  $problem" -ForegroundColor Red }
-            throw "The ReXGlue runtime still does not match patches\$($Layout.StackName)"
+            throw "The ReXGlue runtime still does not match patches\rexglue-sdk"
         }
     }
     Write-Host "ReXGlue patches: current ($(Get-RexglueSummary $Layout))"
 }
 
 # The DLLs crackdown.exe needs next to it for a configuration.
-function Get-RexglueStagedNames([string]$Config, $Layout = $null) {
-    $suffix = Get-RexglueConfigSuffix $Config
-    if ($Layout -and $Layout.Modular) {
-        $shadow = @{} + $Layout
-        $shadow.Config = $Config
-        return @(Get-RexglueManagedFiles $shadow | Where-Object { $_.Leaf -like 'bin/*.dll' } | ForEach-Object { Split-Path $_.Leaf -Leaf })
-    }
-    $names = @("rexruntime$suffix.dll", "rexgpu-xenos$suffix.dll")
-    if ($Config -ne 'Release') { $names += "TracyClient$suffix.dll" }
-    return $names
+function Get-RexglueStagedNames([string]$Config, $Layout) {
+    $shadow = @{} + $Layout
+    $shadow.Config = $Config
+    return @(Get-RexglueManagedFiles $shadow | Where-Object { $_.Leaf -like 'bin/*.dll' } | ForEach-Object { Split-Path $_.Leaf -Leaf })
 }
 
 # The DLLs of the other configurations that must not sit next to crackdown.exe of $Config, with their configuration.

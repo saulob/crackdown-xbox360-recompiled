@@ -1,0 +1,134 @@
+The section digest check of TitleState::Load reads the title update the loader applies.
+
+v0.15 compares the digest of game:\<entry> with the digest the recompiled code was built from and refuses to load on a
+difference. ReadImageDigest applied only an update beside the executable (the entry path with p appended), while the
+loader applies the xex_patch setting in its place when it is set. A title whose update lives elsewhere (Crackdown TU6
+sets xex_patch to update:\Default.xexp) was compared with the digest of the base executable and refused. The mount table
+overload takes the update path, empty for the sibling as before, and TitleState::Load passes xex_patch. A unit test
+covers the base digest, the applied update and a missing update. IFileSystemFactory stays at the version 0161 gives it.
+
+diff --git a/include/rex/filesystem/file_system_factory.h b/include/rex/filesystem/file_system_factory.h
+index 0942e15..32413a5 100644
+--- a/include/rex/filesystem/file_system_factory.h
++++ b/include/rex/filesystem/file_system_factory.h
+@@ -132,10 +132,12 @@ REX_DECLARE_INTERFACE(IFileSystemFactory, 5)
+    *
+    * @param files The mount table.
+    * @param path The guest path of the executable, such as game:\default.xex.
++   * @param patch_path The guest path of the title update to apply, as the loader's xex_patch
++   *   setting gives it; empty uses the update beside the executable, if there is one.
+    * @return The digest, or the error of the read or of the header.
+    */
+-  [[nodiscard]] virtual Result<std::array<u8, 0x14>> ReadImageDigest(IFileSystem& files,
+-                                                                     std::string_view path) = 0;
++  [[nodiscard]] virtual Result<std::array<u8, 0x14>> ReadImageDigest(
++      IFileSystem& files, std::string_view path, std::string_view patch_path = {}) = 0;
+ };
+ 
+ }  // namespace rex::filesystem
+diff --git a/src/filesystem/filesystem_module.h b/src/filesystem/filesystem_module.h
+index 785accf..8393514 100644
+--- a/src/filesystem/filesystem_module.h
++++ b/src/filesystem/filesystem_module.h
+@@ -159,7 +159,8 @@ class FileSystemModule final : public Module, public IFileSystemFactory {
+                       source.Stat(patch_path) ? std::string_view(patch_path) : std::string_view());
+   }
+ 
+-  Result<std::array<u8, 0x14>> ReadImageDigest(IFileSystem& files, std::string_view path) override {
++  Result<std::array<u8, 0x14>> ReadImageDigest(IFileSystem& files, std::string_view path,
++                                               std::string_view patch_override) override {
+     auto open = [&files](std::string_view file_path) -> Result<HeaderSource> {
+       auto opened = files.Open(file_path, OpenOptions{});
+       if (!opened) {
+@@ -170,6 +171,9 @@ class FileSystemModule final : public Module, public IFileSystemFactory {
+                             return file->Read(buffer, offset);
+                           }};
+     };
++    if (!patch_override.empty()) {
++      return ReadDigest(open, path, patch_override);
++    }
+     const std::string patch_path = std::string(path) + "p";
+     return ReadDigest(open, path,
+                       files.Stat(patch_path) ? std::string_view(patch_path) : std::string_view());
+diff --git a/src/kernel/title_state.cpp b/src/kernel/title_state.cpp
+index 8067a8f..4d10a07 100644
+--- a/src/kernel/title_state.cpp
++++ b/src/kernel/title_state.cpp
+@@ -752,7 +752,9 @@ Result<void> TitleState::Load() {
+       const std::string path = std::format("game:\\{}", entry);
+       if (GetFileSystem()->Stat(path)) {
+         digest_path = path;
+-        auto found = GetKernelServices()->file_system->ReadImageDigest(*file_system_, path);
++        // The loader applies xex_patch in place of the sibling update, so the digest must too.
++        auto found = GetKernelServices()->file_system->ReadImageDigest(
++            *file_system_, path, rex::kernel::GetRuntimeSettings().xex_patch.Get());
+         if (found) {
+           query.section_digest = *found;
+         } else {
+diff --git a/tests/unit/filesystem/filesystem_module_test.cpp b/tests/unit/filesystem/filesystem_module_test.cpp
+index ac08299..9fcbc47 100644
+--- a/tests/unit/filesystem/filesystem_module_test.cpp
++++ b/tests/unit/filesystem/filesystem_module_test.cpp
+@@ -133,3 +133,62 @@ REX_TEST_CASE("ReadImageDigest reads through a mount table", "[filesystem]") {
+   REQUIRE(digest);
+   CHECK(*digest == DigestOf(0x01));
+ }
++
++REX_TEST_CASE("ReadImageDigest applies the title update the loader is given", "[filesystem]") {
++  rex::ModuleGroup group;
++  REQUIRE(group.Load("rexfilesystem").has_value());
++  REQUIRE(group.Connect().has_value());
++  auto* files = group.Get<rex::filesystem::IFileSystemFactory>();
++  REQUIRE(files != nullptr);
++
++  rex::test::XEXSpec base_spec;
++  base_spec.image = rex::test::TestImage(0x1000);
++  base_spec.section_digest = DigestOf(0x01);
++  const auto base_file = rex::test::BuildXEX(base_spec);
++  auto base = files->ParseXEX(base_file);
++  REQUIRE(base);
++  const rex::u32 digest_offset =
++      (static_cast<rex::u32>(base_file[0x10]) << 24 | static_cast<rex::u32>(base_file[0x11]) << 16 |
++       static_cast<rex::u32>(base_file[0x12]) << 8 | static_cast<rex::u32>(base_file[0x13])) +
++      0x114;
++  const auto updated = DigestOf(0x40);
++  const auto stream = rex::test::LZXStoredStream(updated);
++  auto descriptor = rex::test::BuildPatchDescriptor(**base);
++  descriptor.resize(0x4C + 12, 0);
++  rex::test::PutBE32(descriptor, 0x4C, 0);
++  rex::test::PutBE32(descriptor, 0x4C + 4, digest_offset);
++  rex::test::PutBE16(descriptor, 0x4C + 8, static_cast<rex::u16>(updated.size()));
++  rex::test::PutBE16(descriptor, 0x4C + 10, static_cast<rex::u16>(stream.size()));
++  descriptor.insert(descriptor.end(), stream.begin(), stream.end());
++  descriptor.resize(descriptor.size() + 12, 0);
++  rex::test::PutBE32(descriptor, 0x0, static_cast<rex::u32>(descriptor.size()));
++  rex::test::XEXSpec patch_spec;
++  patch_spec.module_flags = rex::kernel::kXEXModulePatchDelta;
++  patch_spec.compression = rex::kernel::kXEXCompressionDelta;
++  patch_spec.patch_descriptor = descriptor;
++  patch_spec.patch_body = rex::test::BuildPatchBody();
++  const auto patch_file = rex::test::BuildXEX(patch_spec);
++
++  auto tree = std::make_shared<rex::filesystem::test::MemoryProvider>();
++  tree->AddFile("default.xex", std::string(base_file.begin(), base_file.end()));
++  tree->AddFile("update.xexp", std::string(patch_file.begin(), patch_file.end()));
++  auto mounts = files->Create();
++  REQUIRE(mounts->ConfigureStandardMounts({.game_root = {},
++                                           .provider = tree,
++                                           .vfs_overlays = {},
++                                           .vfs_write_overlay = {},
++                                           .scratch_root = {},
++                                           .update_root = {},
++                                           .game_flags = rex::filesystem::MountFlags::kNone}));
++
++  // No update beside the executable: the base digest, as before.
++  auto plain = files->ReadImageDigest(*mounts, "game:\\default.xex");
++  REQUIRE(plain);
++  CHECK(*plain == DigestOf(0x01));
++
++  auto patched = files->ReadImageDigest(*mounts, "game:\\default.xex", "game:\\update.xexp");
++  REQUIRE(patched);
++  CHECK(*patched == updated);
++
++  CHECK_FALSE(files->ReadImageDigest(*mounts, "game:\\default.xex", "game:\\missing.xexp"));
++}

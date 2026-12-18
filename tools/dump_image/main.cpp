@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
   }
   int result = 1;
   {
-    rex::kernel::TitleRuntime runtime{rex::ppc::PPCImage{}};
+    rex::kernel::TitleRuntime runtime;
     rex::kernel::TitlePaths& title = runtime.GetTitlePaths();
     bool configured = title.game_root.Set(argv[1]).has_value() && title.entry.Set(argv[2]).has_value();
     if (configured && argc == 5) {
@@ -86,7 +86,7 @@ int main(int argc, char** argv) {
         }
       }
     }
-    runtime.Unload();
+    runtime.Unload(rex::kernel::TitleUnloadReason::kTitleExit);
   }
   app.Shutdown();
   return result;

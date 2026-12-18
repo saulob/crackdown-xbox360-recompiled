@@ -1,0 +1,90 @@
+Lets the application release the pointer that hid.mnk_mouse locks.
+
+hid.mnk_mouse locks the pointer whenever the window is focused and not captured by an overlay, with no way for the
+application to give the cursor back, so click to capture, a menu key that frees the cursor and a launcher that shows it
+had no effect. IInputSystem::SetMouseLockSuspended(true) makes the pointer follow SetPointerMode again until it is
+called with false. The interface version moves to 10.
+
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 985aa06..4fc4acd 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -75,7 +75,7 @@ REX_HID_API void SetInputActivityCallback(InputActivityCallback callback);
+  * reads neutral. Without focus the pads read neutral unless background_input is on.
+  * AcquireUIBlock makes every user neutral. Any thread.
+  */
+-REX_DECLARE_INTERFACE(IInputSystem, 9)
++REX_DECLARE_INTERFACE(IInputSystem, 10)
+   static constexpr u32 kMaxUsers = 4;
+ 
+   /** The user value for GetKeystroke that takes a keystroke from any user. */
+@@ -200,6 +200,12 @@ REX_DECLARE_INTERFACE(IInputSystem, 9)
+    */
+   virtual void SetPointerMode(PointerMode mode) = 0;
+ 
++  /**
++   * Suspends the pointer lock that hid.mnk_mouse asks for, so the pointer follows SetPointerMode,
++   * until the call is repeated with false. Any thread.
++   */
++  virtual void SetMouseLockSuspended(bool suspended) = 0;
++
+   /**
+    * Receives a window event from the UI system.
+    *
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 479250d..71ccfcd 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -101,6 +101,7 @@ struct InputSystem::State {
+   std::atomic<f32> wheel_remainder{0.0f};
+   std::atomic<i32> wheel_taken{0};
+   std::atomic<PointerMode> requested_mode{PointerMode::kFree};
++  std::atomic<bool> lock_suspended{false};
+   std::mutex pointer_mutex;
+   MoveOnlyFunction<void()> pointer_listener;
+   u64 pointer_serial = 0;
+@@ -714,7 +715,8 @@ void InputSystem::OnInputEvent(InputEvent& event) {
+       const bool locked =
+           state.focused.load(std::memory_order_relaxed) &&
+           state.captured.load(std::memory_order_relaxed) &&
+-          (state.keyboard_mouse->IsPointerLockWanted() ||
++          ((state.keyboard_mouse->IsPointerLockWanted() &&
++            !state.lock_suspended.load(std::memory_order_relaxed)) ||
+            state.requested_mode.load(std::memory_order_relaxed) == PointerMode::kLocked);
+       if (locked) {
+         state.motion_dx.fetch_add(event.dx, std::memory_order_relaxed);
+@@ -854,12 +856,21 @@ void InputSystem::SetPointerMode(PointerMode mode) {
+   state_->NotifyPointerListener();
+ }
+ 
++void InputSystem::SetMouseLockSuspended(bool suspended) {
++  state_->lock_suspended.store(suspended, std::memory_order_relaxed);
++  std::lock_guard lock(state_->pointer_mutex);
++  if (state_->pointer_listener) {
++    state_->pointer_listener();
++  }
++}
++
+ PointerMode InputSystem::GetPointerModeToApply() const {
+   const State& state = *state_;
+   if (state.ui_blocks.load() > 0 || !state.IsActive()) {
+     return PointerMode::kFree;
+   }
+-  if (state.keyboard_mouse->IsPointerLockWanted()) {
++  if (state.keyboard_mouse->IsPointerLockWanted() &&
++      !state.lock_suspended.load(std::memory_order_relaxed)) {
+     return PointerMode::kLocked;
+   }
+   return state.requested_mode.load(std::memory_order_relaxed);
+diff --git a/src/hid/input_system.h b/src/hid/input_system.h
+index 0ea2320..fa0177c 100644
+--- a/src/hid/input_system.h
++++ b/src/hid/input_system.h
+@@ -55,6 +55,7 @@ class InputSystem final : public rex::hid::IInputSystem {
+   i32 TakeWheel() override;
+   i32 GetWheel() const override;
+   void SetPointerMode(PointerMode mode) override;
++  void SetMouseLockSuspended(bool suspended) override;
+   hid::IBindingSet& GetKeyBindings() override;
+   [[nodiscard]] std::unique_ptr<hid::IBindingSet> CreateBindingSet(
+       std::span<const hid::BindingConfig> configs, std::string_view scope) override;

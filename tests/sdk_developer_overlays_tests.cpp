@@ -8,7 +8,7 @@ namespace {
 const std::filesystem::path kRepo = std::filesystem::path(CRACKDOWN_SRC_DIR) / "..";
 
 std::string Patch() {
-  return check::ReadText(kRepo / "patches" / "rexglue-sdk-v0.12" / "0178-ui-no-sdk-developer-overlays.patch");
+  return check::ReadText(kRepo / "patches" / "rexglue-sdk" / "0178-ui-no-sdk-developer-overlays.patch");
 }
 
 bool Has(const std::string& text, const char* needle) { return text.find(needle) != std::string::npos; }

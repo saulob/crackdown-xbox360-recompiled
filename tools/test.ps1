@@ -16,6 +16,20 @@
   .\tools\test.ps1 -Group runner            # test infrastructure self-tests
   .\tools\test.ps1 -Filter user_data        # only tests whose name matches the regex
   .\tools\test.ps1 -ListGroups              # list available test groups and member tests without building
+  .\tools\test.ps1 -Benchmark               # the SDK's headless CPU benchmarks (tools\run-sdk-benchmarks.ps1), outside every group
+  .\tools\test.ps1 -Benchmark -BenchmarkBaseline before.csv   # run, then compare with an earlier CSV
+  .\tools\test.ps1 -Benchmark -BenchmarkCompare a.csv,b.csv   # compare two benchmark CSV files
+  .\tools\test.ps1 -Benchmark -BenchmarkRepeat 3 -BenchmarkAffinity PCores   # three runs, pinned to the performance cores
+  .\tools\test.ps1 -Group all -Verbose     # every build and test line in the terminal, as before the compact run
+
+.DESCRIPTION
+  By default the terminal shows one progress area (phase, bar, percent, groups done, running group, PASS/FAIL/SKIPPED/BLOCKED,
+  elapsed, ETA and predicted finish) and, at the end, a compact report. Failures are printed above the area as they happen. The
+  whole output is kept under out\logs\validation\run_NNN (tests.log for the script, suites\<group>.log for each group,
+  validation.log, summary.txt, summary.json; latest\ holds a copy of the last run). Every run gets its own folder and old
+  folders are never touched. -Verbose, CI=1 and -ListGroups print everything as plain lines instead.
+  CRACKDOWN_PROGRESS=0 forces plain lines and CRACKDOWN_PROGRESS=1 the animated area; NO_COLOR=1 removes colors;
+  CRACKDOWN_TEST_TIMEOUT_SECONDS stops a group that runs longer (default: four times its expected time, at least 30 minutes).
 #>
 [CmdletBinding()]
 param(
@@ -48,7 +62,15 @@ param(
     [switch]$ListGroups,
     [int]$Jobs = 0,
     [switch]$Sequential,
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$Benchmark,
+    [string]$BenchmarkFilter = '',
+    [string[]]$BenchmarkCompare = @(),
+    [string]$BenchmarkBaseline = '',
+    [ValidateRange(1, 20)]
+    [int]$BenchmarkRepeat = 1,
+    [ValidateSet('Auto', 'PCores', 'None')]
+    [string]$BenchmarkAffinity = 'Auto'
 )
 
 Set-StrictMode -Version Latest
@@ -58,13 +80,36 @@ $script:Clock = [Diagnostics.Stopwatch]::StartNew()
 $script:StartClock = [datetime]::Now
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
+if ($Benchmark) {
+    $benchVerbose = [bool]($PSBoundParameters.ContainsKey('Verbose') -and $PSBoundParameters['Verbose'])
+    & (Join-Path $PSScriptRoot 'run-sdk-benchmarks.ps1') -Filter $BenchmarkFilter -Compare $BenchmarkCompare -Baseline $BenchmarkBaseline -Jobs $Jobs `
+        -Repeat $BenchmarkRepeat -Affinity $BenchmarkAffinity -Verbose:$benchVerbose
+    exit $LASTEXITCODE
+}
+
+$showVerbose = [bool]($PSBoundParameters.ContainsKey('Verbose') -and $PSBoundParameters['Verbose'])
+$VerbosePreference = 'SilentlyContinue'
+# Every run that is not itself a step of a compact run is one, so each leaves its logs and its share file in a run folder;
+# -Verbose and CI only add the lines to the terminal.
+if (-not ($ListGroups -or $env:CRACKDOWN_VALIDATION_CHILD)) {
+    . (Join-Path $PSScriptRoot '_validation.ps1')
+    exit (Invoke-CompactScript $PSCommandPath $PSBoundParameters 'Crackdown tests' 'Tests' 'WINDOWS' 'tests.log' ($showVerbose -or [bool]$env:CI))
+}
+
 . (Join-Path $PSScriptRoot 'build-common.ps1')
+. (Join-Path $PSScriptRoot '_diagnostics.ps1')
 $script:BuildToolchain = $null
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot '_test_history.ps1')
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
-. (Join-Path $PSScriptRoot 'rexglue-migration-ledger.ps1')
+
+# Only this run reports to the compact run that started it: a test that starts its own test runner does not.
+if ($env:CRACKDOWN_VALIDATION_SUITES) {
+    Enable-ValidationMarkers $env:CRACKDOWN_VALIDATION_SUITES
+    Remove-Item Env:\CRACKDOWN_VALIDATION_SUITES
+    $env:CRACKDOWN_TEST_ANIMATE = '0'
+}
 
 $script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual')
 
@@ -347,15 +392,22 @@ function Build-TestCatalog {
             -ManualReason "$updateHelperManual with $releaseUpdater" -Nominal 0))
     }
 
-    $catalog.Add((Test-Step 'ReXGlue patch series and runtime fingerprint validation (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15', 'lote16') -Key 'rexglue-patch-series' -Capture -Block {
-            Test-RexgluePatchSeries $script:RepoRoot $RuntimeConfig
-        } -Nominal 2))
-
     $catalog.Add((Test-Step 'progress and timing history tests (tools\_progress.ps1, tools\_test_history.ps1)' `
         -Script 'tests\progress_script_tests.ps1' -Kind 'script' -Groups @('runner', 'lote16') -Key 'progress_script_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'test runner infrastructure tests (tools\_test_runner.ps1, memory, filtering, isolation)' `
         -Script 'tests\test_runner_tests.ps1' -Kind 'script' -Groups @('runner', 'lote16') -Key 'test_runner_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'compact run tests (tools\_validation.ps1: run folders, logs, progress area, markers, summary, interruption, timeouts)' `
+        -Script 'tests\validation_tests.ps1' -Kind 'script' -Groups @('runner', 'lote16') -Key 'validation_tests' -Quiet -Nominal 25))
+    $catalog.Add((Test-Step 'SDK benchmark CSV comparison on synthetic runs (tools\sdk-benchmark-compare.ps1)' `
+        -Script 'tests\sdk_benchmark_compare_tests.ps1' -Kind 'script' -Groups @('runner', 'patches') -Key 'sdk_benchmark_compare_tests' -Quiet -Nominal 2))
+    $catalog.Add((Test-Step 'SDK benchmark runner tests (tools\_benchmark.ps1: monolithic object copies, CSV validation, -Baseline, logs, exit codes)' `
+        -Script 'tests\sdk_benchmark_runner_tests.ps1' -Kind 'script' -Groups @('runner', 'patches') -Key 'sdk_benchmark_runner_tests' -Quiet -Nominal 25))
+    $catalog.Add((Test-Step 'SDK benchmark environment tests (tools\_benchmark_env.ps1: topology, affinity, build identity, record)' `
+        -Script 'tests\sdk_benchmark_environment_tests.ps1' -Kind 'script' -Groups @('runner', 'patches') -Key 'sdk_benchmark_environment_tests' -Quiet -Nominal 4))
+    $catalog.Add((Test-Step 'SDK-internal test runner tests (tools\_sdk_internal.ps1: compact output, warnings, exit codes, share file)' `
+        -Script 'tests\sdk_internal_runner_tests.ps1' -Kind 'script' -Groups @('runner', 'patches') -Key 'sdk_internal_runner_tests' -Quiet -Nominal 20))
+    $catalog.Add((Test-Step 'diagnostic classification tests (tools\_diagnostics.ps1: compiler, linker, benchmark and runtime diagnostics)' `
+        -Script 'tests\diagnostics_tests.ps1' -Kind 'script' -Groups @('runner', 'patches') -Key 'diagnostics_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'build prerequisite and generated guest reuse tests (tools\codegen-inputs.ps1, build.ps1)' `
         -Script 'tests\build_prereq_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote2', 'lote6', 'lote7', 'lote8', 'lote16') -Key 'build_prereq_tests' -Quiet -Nominal 2))
     $catalog.Add((Test-Step 'Lote 16 incremental CMake/Ninja, PCH, runtime stamp and codegen isolation tests' `
@@ -366,15 +418,11 @@ function Build-TestCatalog {
         -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'SDK source workspace resolution and automatic runtime rebuild selection tests' `
         -Script 'tests\sdk_workspace_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote17_5') -Key 'sdk_workspace_tests' -Quiet -Nominal 6))
-    $catalog.Add((Test-Step 'Lote 17.5 ReXGlue v0.12.0 migration ledger and baseline readiness tests' `
-        -Script 'tests\lote17_5_migration_ledger_tests.ps1' -Kind 'script' -Groups @('patches', 'lote17_5') -Key 'lote17_5_migration_ledger_tests' -Quiet -Nominal 2))
-    $catalog.Add((Test-Step 'active ReXGlue patch stack replay on its pinned commit and final tree checks (Windows + Linux)' -Kind 'script' `
-        -Groups @('patches', 'lote17_5') -Key 'rexglue-active-candidate' -Capture -Block {
-            Test-RexglueCandidate $script:RepoRoot (Get-RexglueStackName $script:RepoRoot) $script:SdkSourceDir
-        } -Nominal 15))
-    $catalog.Add((Test-Step 'historical ReXGlue v0.12.0 stack replay in its own pinned workspace (Windows + Linux)' -Kind 'script' `
-        -Groups @('lote17_5') -Key 'rexglue-v012-candidate' -Capture -Block {
-            Test-RexglueCandidate $script:RepoRoot 'rexglue-sdk-v0.12' (Get-RexglueStackWorkspace $script:RepoRoot 'rexglue-sdk-v0.12')
+    $catalog.Add((Test-Step 'ReXGlue SDK patch folder, baseline pins, ledger inventory, fingerprint and codegen identity tests' `
+        -Script 'tests\rexglue_sdk_stack_tests.ps1' -Kind 'script' -Groups @('patches', 'lote17_5') -Key 'rexglue_sdk_stack_tests' -Quiet -Nominal 3))
+    $catalog.Add((Test-Step 'ReXGlue patch series replay on its pinned commit and final tree checks (Windows + Linux)' -Kind 'script' `
+        -Groups @('patches', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15', 'lote16', 'lote17_5') -Key 'rexglue-active-candidate' -Capture -Block {
+            Test-RexglueCandidate $script:RepoRoot $script:SdkSourceDir
         } -Nominal 15))
     $catalog.Add((Test-Step 'crackdown Worker tests and tools\worker.ps1 dry run against a stand-in Wrangler (server\crackdown, node --test)' `
         -Script 'tests\worker_tests.ps1' -Kind 'script' -Groups @('worker', 'lote14', 'online') -Key 'worker_tests' -Quiet -Nominal 90))
@@ -523,8 +571,11 @@ $availMemMB = Get-AvailableMemoryMB
 $jobPlan = Get-BuildJobLimit -RequestedJobs $Jobs -AvailableMemoryMB $availMemMB -EnvOverride "$($env:CRACKDOWN_TEST_JOBS)" -Sequential:$Sequential
 $memLabel = if ($null -ne $jobPlan.AvailableMemoryMB) { "$($jobPlan.AvailableMemoryMB) MiB free" } else { 'memory unavailable' }
 Write-Host "Concurrency: $($jobPlan.Jobs) compile job(s) ($($jobPlan.Source); $memLabel, $($jobPlan.CpuCount) logical CPUs), sequential test execution" -ForegroundColor DarkGray
+Write-Marker "@@crackdown-meta|Selection: group $requestedGroup$(if ($Filter) { ", filter '$Filter'" }), $($selected.Count) groups, runtime config $RuntimeConfig$(if ($NoBuild) { ', no build' })"
+Write-Marker "@@crackdown-meta|Build jobs: $($jobPlan.Jobs) ($($jobPlan.Source); $memLabel, $($jobPlan.CpuCount) logical CPUs)"
 
 $script:BuildWarnings = 0
+$script:BuildLinkerWarnings = 0
 
 function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$EnableRuntime, $Toolchain) {
     $cache = Read-CMakeCache $Dir
@@ -557,24 +608,19 @@ function Invoke-CMakeConfigureIfNeeded([string]$Dir, [string]$BuildType, [bool]$
 function Invoke-CMakeBuildTargets([string]$Dir, [string[]]$Targets, [int]$ParallelJobs, $Toolchain) {
     if ($Targets.Count -eq 0) { return }
     Write-Step "Building $($Targets.Count) test target(s) in $Dir (-j $ParallelJobs)"
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $buildArgs = @('--build', $Dir, '--target') + $Targets + @('--parallel', "$ParallelJobs")
-        $lines = & $Toolchain.CMake @buildArgs 2>&1
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prevPref
-    }
-    foreach ($entry in $lines) {
-        $text = "$entry"
-        if ($text -match '(?i)\bwarning:') {
-            $script:BuildWarnings++
-            Write-Host $text -ForegroundColor Yellow
-        } elseif ($code -ne 0 -or $text -match '(?i)\berror:|ninja: build stopped') {
-            Write-Host $text -ForegroundColor Red
-        } elseif ($text -notmatch '^ninja: no work to do\.$') {
-            Write-Host $text
+    $buildArgs = @('--build', $Dir, '--target') + $Targets + @('--parallel', "$ParallelJobs")
+    # Lines are passed on as they arrive, so a compact run can follow the compile; ninja's own noise stays out of the way.
+    $code = Invoke-StreamedTool $Toolchain.CMake $buildArgs {
+        param([string]$Line)
+        if ($script:SuiteLogDir -and $Line.StartsWith('@@crackdown-')) { $Line = " $Line" }
+        $kind = Get-DiagnosticKind $Line 'Compile'
+        if ($kind) {
+            if ($kind -eq 'linker') { $script:BuildLinkerWarnings++ } else { $script:BuildWarnings++ }
+            Write-Host $Line -ForegroundColor Yellow
+        } elseif ($Line -match '(?i)\berror:|ninja: build stopped|FAILED:') {
+            Write-Host $Line -ForegroundColor Red
+        } elseif ($Line -notmatch '^ninja: no work to do\.$') {
+            Write-Host $Line
         }
     }
     if ($code -ne 0) { throw "Test build failed ($code)" }
@@ -587,9 +633,10 @@ try {
         $runtimeLayout = Get-RexglueLayout $script:RepoRoot $RuntimeConfig
         $runtimeProblems = @(Get-RexglueInstallProblems $runtimeLayout)
         if ($runtimeProblems.Count -gt 0) {
-            throw "Installed ReXGlue runtime ($RuntimeConfig) is not current with patches\$($runtimeLayout.StackName): $($runtimeProblems -join '; '). Rebuild it with .\tools\build-patched-rexruntime.ps1 -Config $RuntimeConfig"
+            throw "Installed ReXGlue runtime ($RuntimeConfig) is not current with patches\rexglue-sdk: $($runtimeProblems -join '; '). Rebuild it with .\tools\build-patched-rexruntime.ps1 -Config $RuntimeConfig"
         }
         Write-Host "ReXGlue runtime ($RuntimeConfig): current ($(Get-RexglueSummary $runtimeLayout))" -ForegroundColor DarkGray
+        Write-Marker "@@crackdown-meta|ReXGlue $($runtimeLayout.Baseline['SDK_VERSION']) at $($runtimeLayout.Baseline['SDK_COMMIT'].Substring(0, 12)), runtime ${RuntimeConfig}: $(Get-RexglueSummary $runtimeLayout)"
     }
 
     if (-not $NoBuild -and ($pureTargets.Count -gt 0 -or $runtimeTargets.Count -gt 0)) {
@@ -646,6 +693,7 @@ $script:Progress = New-ProgressReporter $groups $script:Clock.Elapsed.TotalSecon
     if ($NoNewline) { Write-Host $Text -NoNewline } else { Write-Host $Text }
 } 0 $script:StartClock
 
+if ($script:SuiteLogDir) { $script:Progress.EtaSink = { param([string]$Line) Write-Marker $Line } }
 Write-Host $(if ($interactive) {
     'Progress: animated line (set CRACKDOWN_TEST_ANIMATE=0 for plain lines)'
 } else {
@@ -667,7 +715,7 @@ $ranCount = $selected.Count - $script:skipped.Count
 $passCount = $ranCount - $script:failed.Count - $script:blocked.Count
 $manualSkipped = @($selected | Where-Object { $_.Manual } | ForEach-Object { Get-TestName $_ })
 Write-Host ''
-Write-Host ('Result: {0} PASS, {1} FAIL, {2} SKIPPED, {3} BLOCKED | Compiler warnings: {4}' -f $passCount, $script:failed.Count, $script:skipped.Count, $script:blocked.Count, $script:BuildWarnings) -ForegroundColor Cyan
+Write-Host ('Result: {0} PASS, {1} FAIL, {2} SKIPPED, {3} BLOCKED | Compiler warnings: {4} | Linker warnings: {5}' -f $passCount, $script:failed.Count, $script:skipped.Count, $script:blocked.Count, $script:BuildWarnings, $script:BuildLinkerWarnings) -ForegroundColor Cyan
 foreach ($name in $script:skipped.Keys) {
     $tag = if ($manualSkipped -contains $name) { 'MANUAL/SKIPPED' } else { 'SKIPPED' }
     Write-Host "  ${tag}: $name ($($script:skipped[$name]))" -ForegroundColor Yellow

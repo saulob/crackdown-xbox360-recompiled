@@ -12,106 +12,24 @@ what the page was last uploaded with skips the upload. The backends' halves (015
 call OnGuestFrameEnd and stream the vertex fetches. Unlike the original, gpu_stream_dynamic_pages is off unless the
 title turns it on, and the frame end only visits the blocks that faulted and the pages that were uploaded.
 
-diff --git a/include/rex/graphics/shared_memory.h b/include/rex/graphics/shared_memory.h
---- a/include/rex/graphics/shared_memory.h
-+++ b/include/rex/graphics/shared_memory.h
-@@ -11,7 +11,9 @@
-  */
+diff --git a/src/gpu/xenos/primitive_processor.cpp b/src/gpu/xenos/primitive_processor.cpp
+index 7c64a2d..ae6748f 100644
+--- a/src/gpu/xenos/primitive_processor.cpp
++++ b/src/gpu/xenos/primitive_processor.cpp
+@@ -759,7 +759,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
  
- #include <cstdint>
-+#include <memory>
- #include <mutex>
-+#include <unordered_map>
- #include <utility>
- #include <vector>
- 
-@@ -75,9 +77,15 @@
- 
-   // Checks if the range has been updated, uploads new data if needed and
-   // ensures the host GPU memory backing the range are resident. Returns true if
--  // the range has been fully updated and is usable.
--  bool RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count);
--  bool RequestRange(uint32_t start, uint32_t length);
-+  // the range has been fully updated and is usable. allow_streamed is for vertex and index data
-+  // only the current draw reads: with gpu_stream_dynamic_pages, pages the game rewrites every frame
-+  // are then uploaded without being made valid or write-protected.
-+  bool RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count,
-+                     bool allow_streamed = false);
-+  bool RequestRange(uint32_t start, uint32_t length, bool allow_streamed = false);
-+
-+  // Once per guest frame on the command processor thread: updates which pages are streamed.
-+  void OnGuestFrameEnd();
- 
-   // Marks the range and, if not exact_range, potentially its surroundings
-   // (to up to the first GPU-written page, as an access violation exception
-@@ -139,6 +147,9 @@
-   // overall bounds of pages to be uploaded.
-   virtual bool UploadRanges(
-       const std::vector<std::pair<uint32_t, uint32_t>>& upload_page_ranges) = 0;
-+  // For UploadRanges, after MakeRangeValid: copies guest pages to the upload buffer, keeping the
-+  // bytes streamed pages were uploaded with.
-+  void CopyPagesForUpload(uint32_t page_first, uint32_t page_count, uint8_t* dest);
- 
-  private:
-   memory::Memory& memory_;
-@@ -183,6 +194,34 @@
-   std::vector<uint64_t> system_page_flags_valid_and_gpu_written_;
-   uint32_t num_system_page_flags_ = 0;
- 
-+  // gpu_stream_dynamic_pages: a page whose writes fault in two frames in a row is streamed, which
-+  // saves a protection change and a guest write fault per page per frame. The set is learned again
-+  // every kStreamedPagesResetFrames frames, and a page uploaded more than
-+  // kStreamedPageMaxUploadsPerFrame times in a frame is watched again until then. Guest threads set
-+  // the faulted bits; the rest is changed only by the command processor thread.
-+  static constexpr uint32_t kStreamedPagesResetFrames = 600;
-+  static constexpr uint8_t kStreamedPageMaxUploadsPerFrame = 64;
-+  std::vector<uint64_t> system_page_flags_streamed_;
-+  std::vector<uint64_t> system_page_flags_streamed_blocked_;
-+  std::vector<uint64_t> system_page_flags_faulted_;
-+  std::vector<uint64_t> system_page_flags_faulted_previous_;
-+  // Blocks with faulted bits, reserved for every block so guest threads never reallocate them.
-+  std::vector<uint32_t> faulted_blocks_;
-+  std::vector<uint32_t> faulted_blocks_previous_;
-+  std::vector<uint8_t> streamed_page_uploads_;
-+  std::vector<uint32_t> streamed_pages_uploaded_;
-+  uint32_t streamed_pages_frames_ = 0;
-+  bool streamed_pages_active_ = false;
-+  // Set while an allow_streamed request uploads, read by MakeRangeValid.
-+  bool upload_allow_streamed_ = false;
-+  // gpu_stream_skip_unchanged: the bytes each streamed page was last uploaded with, what the buffer
-+  // holds until another upload or a GPU write replaces them.
-+  std::unordered_map<uint32_t, std::unique_ptr<uint8_t[]>> streamed_page_shadows_;
-+  std::vector<std::pair<uint32_t, uint32_t>> kept_upload_ranges_;
-+  void MarkPageFaulted(uint32_t page);
-+  void DropUnchangedStreamedPages(const std::pair<uint32_t, uint32_t>* ranges, size_t count);
-+  void EraseStreamedPageShadows(uint32_t page_first, uint32_t page_last);
-+
-   static std::pair<uint32_t, uint32_t> MemoryInvalidationCallbackThunk(
-       void* context_ptr, uint32_t physical_address_start, uint32_t length, bool exact_range);
- 
-diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
---- a/src/graphics/shared_memory.cpp
-+++ b/src/graphics/shared_memory.cpp
-@@ -29,6 +29,18 @@
-                       "whole block): fewer pages re-uploaded, more write faults")
-     .lifecycle(rex::cvar::Lifecycle::kHotReload);
- 
-+REXCVAR_DEFINE_BOOL(gpu_stream_dynamic_pages, false, "GPU",
-+                    "Upload vertex and index data in pages the game rewrites every frame on "
-+                    "every use instead of write-protecting them after each upload (saves a "
-+                    "protection change and a write fault per page per frame)")
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+
-+REXCVAR_DEFINE_BOOL(gpu_stream_skip_unchanged, true, "GPU",
-+                    "With gpu_stream_dynamic_pages, skip uploading a streamed page for a draw "
-+                    "when the bytes the draw reads from it are the same as when it was last "
-+                    "uploaded")
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+
- namespace rex::graphics {
- 
- SharedMemory::SharedMemory(memory::Memory& memory) : memory_(memory) {
-@@ -43,6 +55,13 @@
+   if (cacheable.index_buffer_type == ProcessedIndexBufferType::kGuestDMA ||
+       cacheable.index_buffer_type == ProcessedIndexBufferType::kHostBuiltinForDMA) {
+-    if (!shared_memory_.RequestRange(guest_index_base, guest_index_buffer_needed_bytes)) {
++    if (!shared_memory_.RequestRange(guest_index_base, guest_index_buffer_needed_bytes, true)) {
+       REXGPU_FAIL(false,
+                   "PrimitiveProcessor: Failed to request index buffer 0x{:08X}, 0x{:X} "
+                   "bytes needed, in the shared memory",
+diff --git a/src/gpu/xenos/shared_memory.cpp b/src/gpu/xenos/shared_memory.cpp
+index 696e278..307299f 100644
+--- a/src/gpu/xenos/shared_memory.cpp
++++ b/src/gpu/xenos/shared_memory.cpp
+@@ -51,6 +51,13 @@ void SharedMemory::InitializeCommon() {
    num_system_page_flags_ = ((kBufferSize >> page_size_log2_) + 63) / 64;
    system_page_flags_valid_.assign(num_system_page_flags_, 0);
    system_page_flags_valid_and_gpu_written_.assign(num_system_page_flags_, 0);
@@ -121,11 +39,11 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +  system_page_flags_faulted_previous_.assign(num_system_page_flags_, 0);
 +  faulted_blocks_.reserve(num_system_page_flags_);
 +  faulted_blocks_previous_.reserve(num_system_page_flags_);
-+  streamed_page_uploads_.assign(size_t(num_system_page_flags_) * 64, 0);
++  streamed_page_uploads_.assign(static_cast<size_t>(num_system_page_flags_) * 64, 0);
  
-   memory_invalidation_callback_handle_ =
-       memory_.RegisterPhysicalMemoryInvalidationCallback(MemoryInvalidationCallbackThunk, this);
-@@ -95,9 +114,76 @@
+   write_listener_ = write_watch_.AddWriteListener(*this);
+   write_listener_registered_ = true;
+@@ -97,9 +104,75 @@ void SharedMemory::ShutdownCommon() {
    system_page_flags_valid_.shrink_to_fit();
    system_page_flags_valid_and_gpu_written_.clear();
    system_page_flags_valid_and_gpu_written_.shrink_to_fit();
@@ -142,105 +60,102 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
    num_system_page_flags_ = 0;
  }
  
-+void SharedMemory::OnGuestFrameEnd() {
-+  bool enabled = REXCVAR_GET(gpu_stream_dynamic_pages);
++void SharedMemory::OnGuestFrameEnd(bool enabled, bool skip_unchanged) {
++  stream_skip_unchanged_ = skip_unchanged;
 +  if (!enabled && !streamed_pages_active_) {
 +    return;
 +  }
-+  auto global_lock = global_critical_region_.Acquire();
++  auto lock = AcquireLock();
 +  if (!num_system_page_flags_) {
 +    return;
 +  }
-+  for (uint32_t page : streamed_pages_uploaded_) {
++  for (u32 page : streamed_pages_uploaded_) {
 +    streamed_page_uploads_[page] = 0;
 +  }
 +  streamed_pages_uploaded_.clear();
-+  // Streamed pages stop faulting, so forget them now and then: pages the game stopped rewriting
-+  // every frame go back to being watched.
 +  if (!enabled || ++streamed_pages_frames_ >= kStreamedPagesResetFrames) {
 +    streamed_pages_frames_ = 0;
-+    std::fill(system_page_flags_streamed_.begin(), system_page_flags_streamed_.end(), uint64_t(0));
++    std::fill(system_page_flags_streamed_.begin(), system_page_flags_streamed_.end(),
++              static_cast<u64>(0));
 +    std::fill(system_page_flags_streamed_blocked_.begin(),
-+              system_page_flags_streamed_blocked_.end(), uint64_t(0));
++              system_page_flags_streamed_blocked_.end(), static_cast<u64>(0));
 +    streamed_page_shadows_.clear();
 +  }
 +  if (enabled) {
-+    for (uint32_t block : faulted_blocks_) {
++    for (u32 block : faulted_blocks_) {
 +      system_page_flags_streamed_[block] |= system_page_flags_faulted_[block] &
 +                                            system_page_flags_faulted_previous_[block] &
 +                                            ~system_page_flags_streamed_blocked_[block];
 +    }
 +  }
-+  for (uint32_t block : faulted_blocks_previous_) {
++  for (u32 block : faulted_blocks_previous_) {
 +    system_page_flags_faulted_previous_[block] = 0;
 +  }
 +  faulted_blocks_previous_.clear();
 +  if (enabled) {
-+    for (uint32_t block : faulted_blocks_) {
++    for (u32 block : faulted_blocks_) {
 +      system_page_flags_faulted_previous_[block] = system_page_flags_faulted_[block];
 +    }
 +    faulted_blocks_previous_.swap(faulted_blocks_);
 +  }
-+  for (uint32_t block : faulted_blocks_previous_) {
++  for (u32 block : faulted_blocks_previous_) {
 +    system_page_flags_faulted_[block] = 0;
 +  }
-+  for (uint32_t block : faulted_blocks_) {
++  for (u32 block : faulted_blocks_) {
 +    system_page_flags_faulted_[block] = 0;
 +  }
 +  faulted_blocks_.clear();
 +  streamed_pages_active_ = enabled;
 +}
 +
-+void SharedMemory::MarkPageFaulted(uint32_t page) {
-+  uint64_t& faulted = system_page_flags_faulted_[page >> 6];
++void SharedMemory::MarkPageFaulted(u32 page) {
++  u64& faulted = system_page_flags_faulted_[page >> 6];
 +  if (!faulted) {
 +    faulted_blocks_.push_back(page >> 6);
 +  }
-+  faulted |= uint64_t(1) << (page & 63);
++  faulted |= static_cast<u64>(1) << (page & 63);
 +}
 +
  void SharedMemory::InvalidateAllPages() {
-   auto global_lock = global_critical_region_.Acquire();
+   auto lock = AcquireLock();
  
-@@ -300,27 +386,76 @@
-   uint32_t valid_block_first = valid_page_first >> 6;
-   uint32_t valid_block_last = valid_page_last >> 6;
+@@ -343,26 +416,72 @@ void SharedMemory::MarkRangeValid(u32 start, u32 length, bool written_by_gpu) {
+   u32 valid_block_first = valid_page_first >> 6;
+   u32 valid_block_last = valid_page_last >> 6;
  
 +  if (written_by_gpu) {
 +    EraseStreamedPageShadows(valid_page_first, valid_page_last);
 +  }
 +
-+  // Streamed pages of an allow_streamed upload are neither made valid nor protected, so their next
-+  // request uploads them again.
 +  const bool skip_streamed = upload_allow_streamed_ && !written_by_gpu;
 +  bool any_streamed = false;
    {
-     auto global_lock = global_critical_region_.Acquire();
+     auto lock = AcquireLock();
  
-     for (uint32_t i = valid_block_first; i <= valid_block_last; ++i) {
--      uint64_t valid_bits = UINT64_MAX;
-+      uint64_t range_bits = UINT64_MAX;
+     for (u32 i = valid_block_first; i <= valid_block_last; ++i) {
+-      u64 valid_bits = UINT64_MAX;
++      u64 range_bits = UINT64_MAX;
        if (i == valid_block_first) {
--        valid_bits &= ~((uint64_t(1) << (valid_page_first & 63)) - 1);
-+        range_bits &= ~((uint64_t(1) << (valid_page_first & 63)) - 1);
+-        valid_bits &= ~((static_cast<u64>(1) << (valid_page_first & 63)) - 1);
++        range_bits &= ~((static_cast<u64>(1) << (valid_page_first & 63)) - 1);
        }
        if (i == valid_block_last && (valid_page_last & 63) != 63) {
--        valid_bits &= (uint64_t(1) << ((valid_page_last & 63) + 1)) - 1;
-+        range_bits &= (uint64_t(1) << ((valid_page_last & 63) + 1)) - 1;
+-        valid_bits &= (static_cast<u64>(1) << ((valid_page_last & 63) + 1)) - 1;
++        range_bits &= (static_cast<u64>(1) << ((valid_page_last & 63) + 1)) - 1;
 +      }
-+      uint64_t valid_bits = range_bits;
++      u64 valid_bits = range_bits;
 +      if (skip_streamed) {
-+        uint64_t streamed_bits = range_bits & system_page_flags_streamed_[i];
-+        uint64_t streamed_bits_remaining = streamed_bits;
-+        uint32_t bit;
++        u64 streamed_bits = range_bits & system_page_flags_streamed_[i];
++        u64 streamed_bits_remaining = streamed_bits;
++        u32 bit;
 +        while (rex::bit_scan_forward(streamed_bits_remaining, &bit)) {
-+          streamed_bits_remaining &= ~(uint64_t(1) << bit);
-+          uint32_t page = (i << 6) + bit;
-+          uint8_t& uploads = streamed_page_uploads_[page];
++          streamed_bits_remaining &= ~(static_cast<u64>(1) << bit);
++          u32 page = (i << 6) + bit;
++          u8& uploads = streamed_page_uploads_[page];
 +          if (uploads >= kStreamedPageMaxUploadsPerFrame) {
-+            streamed_bits &= ~(uint64_t(1) << bit);
-+            system_page_flags_streamed_[i] &= ~(uint64_t(1) << bit);
-+            system_page_flags_streamed_blocked_[i] |= uint64_t(1) << bit;
++            streamed_bits &= ~(static_cast<u64>(1) << bit);
++            system_page_flags_streamed_[i] &= ~(static_cast<u64>(1) << bit);
++            system_page_flags_streamed_blocked_[i] |= static_cast<u64>(1) << bit;
 +          } else if (!uploads++) {
 +            streamed_pages_uploaded_.push_back(page);
 +          }
@@ -250,26 +165,24 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +          valid_bits &= ~streamed_bits;
 +        }
        }
-       system_page_flags_valid_[i] |= valid_bits;
-       uint64_t& gpu_written = system_page_flags_valid_and_gpu_written_[i];
+       StoreBits(system_page_flags_valid_[i], system_page_flags_valid_[i] | valid_bits);
+       u64& gpu_written = system_page_flags_valid_and_gpu_written_[i];
 -      gpu_written = written_by_gpu ? (gpu_written | valid_bits) : (gpu_written & ~valid_bits);
 +      gpu_written = written_by_gpu ? (gpu_written | valid_bits) : (gpu_written & ~range_bits);
      }
    }
  
--  if (memory_invalidation_callback_handle_) {
-+  if (!memory_invalidation_callback_handle_) {
+-  if (write_listener_registered_) {
++  if (!write_listener_registered_) {
 +    return;
 +  }
 +  if (!any_streamed) {
-     memory().EnablePhysicalMemoryAccessCallbacks(
-         valid_page_first << page_size_log2_,
-         (valid_page_last - valid_page_first + 1) << page_size_log2_, true, false);
+     write_watch_.WatchPhysicalWrites({valid_page_first << page_size_log2_,
+                                       (valid_page_last - valid_page_first + 1) << page_size_log2_});
 +    return;
 +  }
-+  // Protect only the runs made valid above; only this thread changes the streamed set.
-+  uint32_t run_first = UINT32_MAX;
-+  for (uint32_t page = valid_page_first; page <= valid_page_last + 1; ++page) {
++  u32 run_first = UINT32_MAX;
++  for (u32 page = valid_page_first; page <= valid_page_last + 1; ++page) {
 +    bool protect_page = page <= valid_page_last &&
 +                        !((system_page_flags_streamed_[page >> 6] >> (page & 63)) & 1);
 +    if (protect_page) {
@@ -277,64 +190,84 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +        run_first = page;
 +      }
 +    } else if (run_first != UINT32_MAX) {
-+      memory().EnablePhysicalMemoryAccessCallbacks(
-+          run_first << page_size_log2_, (page - run_first) << page_size_log2_, true, false);
++      write_watch_.WatchPhysicalWrites(
++          {run_first << page_size_log2_, (page - run_first) << page_size_log2_});
 +      run_first = UINT32_MAX;
 +    }
    }
  }
  
-@@ -391,7 +526,8 @@
-   return true;
+@@ -388,7 +507,8 @@ void SharedMemory::UnlinkWatchRange(WatchRange* range) {
+   watch_range_first_free_ = range;
  }
  
--bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count) {
-+bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count,
+-bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count) {
++bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count,
 +                                 bool allow_streamed) {
    if (ranges == nullptr || !count) {
      return true;
    }
-@@ -523,12 +659,116 @@
+@@ -459,11 +579,12 @@ bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count
+   }
+   merged_ranges_.resize(merged_write + 1);
+ 
+-  return UploadMergedRanges(merged_ranges_.data(), merged_ranges_.size(), count);
++  return UploadMergedRanges(merged_ranges_.data(), merged_ranges_.size(), count, allow_streamed);
+ }
+ 
+ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t merged_count,
+-                                      [[maybe_unused]] size_t request_count) {
++                                      [[maybe_unused]] size_t request_count,
++                                      bool allow_streamed) {
+   upload_ranges_.clear();
+   auto append_upload_range = [this](u32 page_start, u32 page_count) {
+     if (!page_count) {
+@@ -534,6 +655,15 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t
      return true;
    }
  
--  return UploadRanges(upload_ranges_);
 +  upload_allow_streamed_ = allow_streamed && streamed_pages_active_;
-+  if (upload_allow_streamed_ && REXCVAR_GET(gpu_stream_skip_unchanged) &&
-+      !streamed_page_shadows_.empty()) {
-+    DropUnchangedStreamedPages(merged_ranges.data(), merged_ranges.size());
++  if (upload_allow_streamed_ && stream_skip_unchanged_ && !streamed_page_shadows_.empty()) {
++    DropUnchangedStreamedPages(merged, merged_count);
 +    if (upload_ranges_.empty()) {
 +      upload_allow_streamed_ = false;
 +      return true;
 +    }
 +  }
++
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   u64 upload_pages = 0;
+   for (const std::pair<u32, u32>& upload_range : upload_ranges_) {
+@@ -543,10 +673,98 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t
+   REX_PERF_ADD("shared_memory_upload_ranges", static_cast<i64>(upload_ranges_.size()));
+ #endif
+ 
+-  return UploadRanges(upload_ranges_);
 +  bool uploaded = UploadRanges(upload_ranges_);
 +  upload_allow_streamed_ = false;
 +  return uploaded;
-+}
-+
-+void SharedMemory::DropUnchangedStreamedPages(const std::pair<uint32_t, uint32_t>* ranges,
-+                                              size_t count) {
-+  const uint32_t page_size = uint32_t(1) << page_size_log2_;
+ }
+ 
+-bool SharedMemory::RequestRange(u32 start, u32 length) {
++void SharedMemory::DropUnchangedStreamedPages(const std::pair<u32, u32>* ranges, size_t count) {
++  const u32 page_size = static_cast<u32>(1) << page_size_log2_;
 +  kept_upload_ranges_.clear();
-+  for (const std::pair<uint32_t, uint32_t>& upload_range : upload_ranges_) {
-+    for (uint32_t page = upload_range.first; page < upload_range.first + upload_range.second;
-+         ++page) {
++  for (const std::pair<u32, u32>& upload_range : upload_ranges_) {
++    for (u32 page = upload_range.first; page < upload_range.first + upload_range.second; ++page) {
 +      bool unchanged = false;
 +      if ((system_page_flags_streamed_[page >> 6] >> (page & 63)) & 1) {
 +        auto shadow_it = streamed_page_shadows_.find(page);
 +        if (shadow_it != streamed_page_shadows_.end()) {
-+          // Only the bytes the request reads matter.
-+          uint32_t page_start = page << page_size_log2_;
-+          uint32_t page_end = page_start + page_size;
-+          const uint8_t* guest = memory().TranslatePhysical(page_start);
-+          const uint8_t* shadow = shadow_it->second.get();
-+          unchanged = true;
++          u32 page_start = page << page_size_log2_;
++          u32 page_end = page_start + page_size;
++          const auto guest = physical_memory_.GetReadOnlyPhysicalSpan({page_start, page_size});
++          const u8* shadow = shadow_it->second.get();
++          unchanged = static_cast<bool>(guest);
 +          for (size_t i = 0; i < count && unchanged; ++i) {
-+            uint32_t compare_start = std::max(ranges[i].first, page_start);
-+            uint32_t compare_end = std::min(ranges[i].first + ranges[i].second, page_end);
++            u32 compare_start = std::max(ranges[i].first, page_start);
++            u32 compare_end = std::min(ranges[i].first + ranges[i].second, page_end);
 +            if (compare_start < compare_end &&
-+                std::memcmp(guest + (compare_start - page_start),
++                std::memcmp(guest->data() + (compare_start - page_start),
 +                            shadow + (compare_start - page_start), compare_end - compare_start)) {
 +              unchanged = false;
 +            }
@@ -353,10 +286,9 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +    }
 +  }
 +  upload_ranges_.swap(kept_upload_ranges_);
- }
- 
--bool SharedMemory::RequestRange(uint32_t start, uint32_t length) {
-+void SharedMemory::EraseStreamedPageShadows(uint32_t page_first, uint32_t page_last) {
++}
++
++void SharedMemory::EraseStreamedPageShadows(u32 page_first, u32 page_last) {
 +  if (streamed_page_shadows_.empty()) {
 +    return;
 +  }
@@ -369,34 +301,30 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +      }
 +    }
 +  } else {
-+    for (uint32_t page = page_first; page <= page_last; ++page) {
++    for (u32 page = page_first; page <= page_last; ++page) {
 +      streamed_page_shadows_.erase(page);
 +    }
 +  }
 +}
 +
-+void SharedMemory::CopyPagesForUpload(uint32_t page_first, uint32_t page_count, uint8_t* dest) {
++void SharedMemory::CopyPagesForUpload(u32 page_first, u32 page_count, const u8* source, u8* dest) {
 +  if (!page_count) {
 +    return;
 +  }
-+  const uint8_t* source = memory().TranslatePhysical(page_first << page_size_log2_);
-+  if (!upload_allow_streamed_ || !REXCVAR_GET(gpu_stream_skip_unchanged)) {
-+    std::memcpy(dest, source, size_t(page_count) << page_size_log2_);
++  if (!upload_allow_streamed_ || !stream_skip_unchanged_) {
++    std::memcpy(dest, source, static_cast<size_t>(page_count) << page_size_log2_);
 +    EraseStreamedPageShadows(page_first, page_first + page_count - 1);
 +    return;
 +  }
-+  const size_t page_size = size_t(1) << page_size_log2_;
-+  for (uint32_t i = 0; i < page_count; ++i) {
-+    uint32_t page = page_first + i;
-+    const uint8_t* page_source = source + (size_t(i) << page_size_log2_);
-+    uint8_t* page_dest = dest + (size_t(i) << page_size_log2_);
-+    // After MakeRangeValid: whether this upload left the page streamed.
++  const size_t page_size = static_cast<size_t>(1) << page_size_log2_;
++  for (u32 i = 0; i < page_count; ++i) {
++    u32 page = page_first + i;
++    const u8* page_source = source + (static_cast<size_t>(i) << page_size_log2_);
++    u8* page_dest = dest + (static_cast<size_t>(i) << page_size_log2_);
 +    if ((system_page_flags_streamed_[page >> 6] >> (page & 63)) & 1) {
-+      // Through the shadow, so it holds exactly the uploaded bytes while a guest thread may be
-+      // writing the page.
-+      std::unique_ptr<uint8_t[]>& shadow = streamed_page_shadows_[page];
++      std::unique_ptr<u8[]>& shadow = streamed_page_shadows_[page];
 +      if (!shadow) {
-+        shadow = std::make_unique<uint8_t[]>(page_size);
++        shadow = std::make_unique<u8[]>(page_size);
 +      }
 +      std::memcpy(shadow.get(), page_source, page_size);
 +      std::memcpy(page_dest, shadow.get(), page_size);
@@ -407,34 +335,113 @@ diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
 +  }
 +}
 +
-+bool SharedMemory::RequestRange(uint32_t start, uint32_t length, bool allow_streamed) {
-   std::pair<uint32_t, uint32_t> range(start, length);
--  return RequestRanges(&range, 1);
-+  return RequestRanges(&range, 1, allow_streamed);
++bool SharedMemory::RequestRange(u32 start, u32 length, bool allow_streamed) {
+   if (!length) {
+     return true;
+   }
+@@ -563,7 +781,7 @@ bool SharedMemory::RequestRange(u32 start, u32 length) {
+     return true;
+   }
+   const std::pair<u32, u32> range(start, length);
+-  return UploadMergedRanges(&range, 1, 1);
++  return UploadMergedRanges(&range, 1, 1, allow_streamed);
  }
  
- std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallbackThunk(
-@@ -555,6 +795,11 @@
-   uint32_t page_first_written = page_first;
-   uint32_t page_last_written = page_last;
+ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_range) {
+@@ -582,6 +800,10 @@ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_rang
+   const u32 page_first_written = page_first;
+   const u32 page_last_written = page_last;
  
-+  // Inexact ranges come from guest write faults.
 +  if (!exact_range && streamed_pages_active_) {
 +    MarkPageFaulted(page_first);
 +  }
 +
-   if (!exact_range) {
-     // Check if a somewhat wider range (up to 256 KB with 4 KB pages) can be
-     // invalidated - if no GPU-written data nearby that was not intended to be
-diff --git a/src/graphics/primitive_processor.cpp b/src/graphics/primitive_processor.cpp
---- a/src/graphics/primitive_processor.cpp
-+++ b/src/graphics/primitive_processor.cpp
-@@ -912,7 +912,7 @@
-       cacheable.index_buffer_type == ProcessedIndexBufferType::kHostBuiltinForDMA) {
-     // Request the index buffer memory.
-     // TODO(Triang3l): Shared memory request cache.
--    if (!shared_memory_.RequestRange(guest_index_base, guest_index_buffer_needed_bytes)) {
-+    if (!shared_memory_.RequestRange(guest_index_base, guest_index_buffer_needed_bytes, true)) {
-       REXGPU_ERROR(
-           "PrimitiveProcessor: Failed to request index buffer 0x{:08X}, 0x{:X} "
-           "bytes needed, in the shared memory",
+   if (!exact_range && !exact_write_invalidation_) {
+     if (page_first & 63) {
+       u64 gpu_written_start = system_page_flags_valid_and_gpu_written_[block_first];
+diff --git a/src/gpu/xenos/shared_memory.h b/src/gpu/xenos/shared_memory.h
+index 2464d00..01be0a2 100644
+--- a/src/gpu/xenos/shared_memory.h
++++ b/src/gpu/xenos/shared_memory.h
+@@ -14,6 +14,7 @@
+ #include <cstdint>
+ #include <memory>
+ #include <mutex>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -92,8 +93,10 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+    *
+    * @param ranges The ranges as start and length pairs.
+    */
+-  bool RequestRanges(const std::pair<u32, u32>* ranges, size_t count);
+-  bool RequestRange(u32 start, u32 length);
++  bool RequestRanges(const std::pair<u32, u32>* ranges, size_t count, bool allow_streamed = false);
++  bool RequestRange(u32 start, u32 length, bool allow_streamed = false);
++
++  void OnGuestFrameEnd(bool enabled, bool skip_unchanged);
+ 
+   /**
+    * Marks the range as modified by the CPU and invalidates GPU written pages inside it. Unless
+@@ -182,6 +185,7 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+    * @param upload_page_ranges The page ranges as start and count pairs.
+    */
+   virtual bool UploadRanges(const std::vector<std::pair<u32, u32>>& upload_page_ranges) = 0;
++  void CopyPagesForUpload(u32 page_first, u32 page_count, const u8* source, u8* dest);
+ 
+  private:
+   IPhysicalMemory& physical_memory_;
+@@ -210,7 +214,7 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+    * @return Whether the upload succeeded.
+    */
+   bool UploadMergedRanges(const std::pair<u32, u32>* merged, size_t merged_count,
+-                          size_t request_count);
++                          size_t request_count, bool allow_streamed = false);
+   u32 host_gpu_memory_sparse_granularity_log2_ = UINT32_MAX;
+   std::vector<u64> host_gpu_memory_sparse_allocated_;
+   u32 host_gpu_memory_sparse_allocations_ = 0;
+@@ -236,6 +240,26 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+   std::vector<u64> system_page_flags_valid_and_gpu_written_;
+   u32 num_system_page_flags_ = 0;
+ 
++  static constexpr u32 kStreamedPagesResetFrames = 600;
++  static constexpr u8 kStreamedPageMaxUploadsPerFrame = 64;
++  std::vector<u64> system_page_flags_streamed_;
++  std::vector<u64> system_page_flags_streamed_blocked_;
++  std::vector<u64> system_page_flags_faulted_;
++  std::vector<u64> system_page_flags_faulted_previous_;
++  std::vector<u32> faulted_blocks_;
++  std::vector<u32> faulted_blocks_previous_;
++  std::vector<u8> streamed_page_uploads_;
++  std::vector<u32> streamed_pages_uploaded_;
++  u32 streamed_pages_frames_ = 0;
++  bool streamed_pages_active_ = false;
++  bool stream_skip_unchanged_ = true;
++  bool upload_allow_streamed_ = false;
++  std::unordered_map<u32, std::unique_ptr<u8[]>> streamed_page_shadows_;
++  std::vector<std::pair<u32, u32>> kept_upload_ranges_;
++  void MarkPageFaulted(u32 page);
++  void DropUnchangedStreamedPages(const std::pair<u32, u32>* ranges, size_t count);
++  void EraseStreamedPageShadows(u32 page_first, u32 page_last);
++
+   struct GlobalWatch {
+     GlobalWatchCallback callback;
+     void* callback_context;
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index f1ddc24..bff53c3 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -129,6 +129,12 @@ class XenosSettings : public SettingOwner {
+               "With resolution scaling, write the memory of a resolve copied into the one "
+               "texture sampling it only when something else needs that memory");
+   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
++  REX_SETTING(bool, gpu_stream_dynamic_pages, false,
++              "Upload vertex and index data in pages the game rewrites every frame on "
++              "every use instead of write-protecting them after each upload");
++  REX_SETTING(bool, gpu_stream_skip_unchanged, true,
++              "With gpu_stream_dynamic_pages, skip uploading a streamed page for a draw "
++              "when the bytes the draw reads from it are unchanged");
+ 
+  protected:
+   XenosSettings() : SettingOwner("gpu.xenos") {}

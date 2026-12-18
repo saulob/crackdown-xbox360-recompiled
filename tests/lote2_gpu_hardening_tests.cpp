@@ -10,6 +10,10 @@
 #include <vector>
 
 #include <gpu/xenos/device_loss.h>
+#if __has_include(<gpu/xenos/draw_range_gather.h>)
+#include <gpu/xenos/draw_range_gather.h>
+#define CRACKDOWN_HAS_FETCH_GATHER 1
+#endif
 
 #include "check.h"
 
@@ -273,6 +277,61 @@ void TestVulkanVramFallbackPolicy() {
   CHECK(res_empty.attempts == 0);
 }
 
+#ifdef CRACKDOWN_HAS_FETCH_GATHER
+rex::xenos::VertexFetch MakeFetch(rex::xenos::FetchConstantType type, uint32_t address, uint32_t size_words) {
+  rex::xenos::VertexFetch fetch{};
+  fetch.type = type;
+  fetch.address = address;
+  fetch.size = size_words;
+  return fetch;
+}
+
+struct GatherRun {
+  VertexFetchGatherResult result;
+  std::vector<std::pair<uint32_t, uint32_t>> ranges;
+  uint64_t gathered[2] = {};
+};
+
+GatherRun GatherOne(rex::xenos::VertexFetch fetch, bool allow_invalid) {
+  const uint32_t bitmap[3] = {1u << 3, 0, 0};
+  const uint64_t in_sync[2] = {};
+  GatherRun run;
+  run.result = GatherVertexFetchRanges(
+      bitmap, in_sync, allow_invalid, [&](uint32_t) { return fetch; }, run.ranges, run.gathered);
+  return run;
+}
+
+// The absent stream of an admitted invalid constant keeps a 4 KiB backing, and nothing else gets one.
+void TestVertexFetchBackingFallback() {
+  using rex::xenos::FetchConstantType;
+  const GatherRun absent = GatherOne(MakeFetch(FetchConstantType::kInvalidVertex, 0, 0), true);
+  CHECK(absent.result.error == VertexFetchGatherError::kNone);
+  CHECK(absent.ranges.size() == 1 && absent.ranges[0] == std::make_pair(0u, 4096u));
+  CHECK(absent.gathered[0] == (1ull << 3));
+
+  const GatherRun absent_offset = GatherOne(MakeFetch(FetchConstantType::kInvalidVertex, 0x100, 0), true);
+  CHECK(absent_offset.ranges.size() == 1 && absent_offset.ranges[0] == std::make_pair(0x400u, 4096u));
+
+  const GatherRun sized = GatherOne(MakeFetch(FetchConstantType::kInvalidVertex, 0x100, 16), true);
+  CHECK(sized.ranges.size() == 1 && sized.ranges[0] == std::make_pair(0x400u, 64u));
+
+  const GatherRun empty_valid = GatherOne(MakeFetch(FetchConstantType::kVertex, 0x100, 0), true);
+  CHECK(empty_valid.result.error == VertexFetchGatherError::kNone);
+  CHECK(empty_valid.ranges.size() == 1 && empty_valid.ranges[0] == std::make_pair(0x400u, 0u));
+
+  const GatherRun largest = GatherOne(MakeFetch(FetchConstantType::kVertex, 0x3FFFFFFF, 0xFFFFFF), true);
+  CHECK(largest.ranges.size() == 1 && largest.ranges[0].second == 0xFFFFFFu * 4u);
+
+  const GatherRun refused = GatherOne(MakeFetch(FetchConstantType::kInvalidVertex, 0, 0), false);
+  CHECK(refused.result.error == VertexFetchGatherError::kInvalidType && refused.result.index == 3);
+  CHECK(refused.ranges.empty() && refused.gathered[0] == 0);
+
+  const GatherRun texture = GatherOne(MakeFetch(FetchConstantType::kTexture, 0x100, 16), true);
+  CHECK(texture.result.error == VertexFetchGatherError::kNotVertex);
+  CHECK(texture.ranges.empty() && texture.gathered[0] == 0);
+}
+#endif
+
 void TestLote2PatchStackAndAbiGuards() {
   const std::string p113 = ReadPatch("0113-");
   const std::string p114_d3d12 =
@@ -310,7 +369,19 @@ void TestLote2PatchStackAndAbiGuards() {
   CHECK(Has(p115, "DXGI_ERROR_DRIVER_INTERNAL_ERROR"));
 
   // 0116: D3D12 empty invalid vertex fetch backing, 3D-as-2D scaled wrapper.
-  CHECK(Has(p116, "vfetch_request_size = 4096;"));
+  // The vertex fetch ranges are gathered in one shared helper, so 0118 carries the backing for both backends.
+  CHECK(Has(p118, "draw_range_gather.h"));
+  CHECK(!Has(p116, "vfetch_request_size"));
+  CHECK(Has(p118, "if (!size && fetch.type == xenos::FetchConstantType::kInvalidVertex) {"));
+  CHECK(Has(p118, "size = 4096 >> 2;"));
+  const std::filesystem::path xenos_dir = std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/gpu/xenos";
+  const std::string gather = check::ReadText(xenos_dir / "draw_range_gather.h");
+  CHECK(Has(gather, "if (!size && fetch.type == xenos::FetchConstantType::kInvalidVertex) {"));
+  CHECK(Has(gather, "size = 4096 >> 2;"));
+  CHECK(Has(check::ReadText(xenos_dir / "vulkan/command_processor.cpp"), "GatherVertexFetchRanges("));
+#if defined(_WIN32)
+  CHECK(Has(check::ReadText(xenos_dir / "d3d12/command_processor.cpp"), "GatherVertexFetchRanges("));
+#endif
   CHECK(Has(p116, "D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION"));
   // The size-0 fetch clamp is upstream: both translators zero every word outside the fetch buffer.
   const std::filesystem::path shader_dir = std::filesystem::path(CRACKDOWN_SDK_SRC_DIR) / "src/gpu/xenos/pipeline/shader";
@@ -331,7 +402,6 @@ void TestLote2PatchStackAndAbiGuards() {
   // empty invalid vertex fetch backing, 3D-as-2D scaled wrapper.
   CHECK(Has(p118, "vkGetDeviceFaultInfoEXT"));
   CHECK(Has(p118, "std::atomic<bool> device_lost_{false};"));
-  CHECK(Has(p118, "vfetch_request_size = 4096;"));
   CHECK(Has(p118, "maxImageDimension2D"));
 
   // Patch numbers are unique, and every Lote 1 and Lote 2 number is either a candidate or decided in the ledger.
@@ -354,7 +424,7 @@ void TestLote2PatchStackAndAbiGuards() {
   const std::filesystem::path patch_script =
       std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../../tools/rexruntime-patch.ps1";
   const std::string script_text = check::ReadText(patch_script);
-  CHECK(Has(script_text, "if (-not $stock -and $isStock -and ($file.IsRuntime -or -not $Layout.Modular))"));
+  CHECK(Has(script_text, "if (-not $stock -and $isStock -and $file.IsRuntime)"));
 }
 
 }  // namespace
@@ -367,6 +437,9 @@ int main() {
   TestDiagnosticRecursionAndFailureSafety();
   TestDeterministicFaultInjectionAndSubmissionBlocking();
   TestVulkanVramFallbackPolicy();
+#ifdef CRACKDOWN_HAS_FETCH_GATHER
+  TestVertexFetchBackingFallback();
+#endif
   TestLote2PatchStackAndAbiGuards();
   return check::Finish("lote2_gpu_hardening_tests");
 }

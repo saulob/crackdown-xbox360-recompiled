@@ -35,10 +35,9 @@ function Test-Refused([scriptblock]$Action, [string]$Pattern) {
 
 function New-StagingFixture([string]$Tree) {
     $sdk = Join-Path $Tree 'tools\rexglue\win-amd64'
-    $patches = Join-Path $Tree 'patches\rexglue-sdk-v0.14'
+    $patches = Join-Path $Tree 'patches\rexglue-sdk'
     New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'bin'), $patches | Out-Null
-    Write-Utf8 (Join-Path $Tree 'patches\rexglue-sdk-stack.env') "ACTIVE_SDK_STACK=rexglue-sdk-v0.14`n"
-    $baseline = @('SDK_VERSION=0.14.0', 'SDK_TAG=v0.14.0', 'SDK_COMMIT=0', 'SDK_REPO=x', 'SDK_RUNTIME_LAYOUT=modular',
+    $baseline = @('SDK_VERSION=0.15.0', 'SDK_TAG=v0.15.0', 'SDK_COMMIT=0', 'SDK_REPO=x', 'SDK_RUNTIME_LAYOUT=modular',
         'SDK_WINDOWS_MODULES=rexbase,rexkernel,SDL3,TracyClient', 'SDK_WINDOWS_IMPORT_LIBS=rexbase',
         'SDK_WINDOWS_STATIC_LIBS=rexxenos', 'SDK_WINDOWS_PATCHED_MODULES=rexbase', 'SDK_RELEASE_OMITS=TracyClient')
     Write-Utf8 (Join-Path $patches 'baseline.env') (($baseline -join "`n") + "`n")
@@ -53,9 +52,9 @@ function New-StagingFixture([string]$Tree) {
     }
     Write-Utf8 (Join-Path $patches 'baseline.env') (($baseline -join "`n") + "`n")
     $layout = Get-RexglueLayout $Tree 'Release'
-    Write-Utf8 (Join-Path $sdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.14.0`")`n"
-    Write-Utf8 (Join-Path $sdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.14.0`")`n"
-    Write-Utf8 (Join-Path $sdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.14.0`"`n"
+    Write-Utf8 (Join-Path $sdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $sdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $sdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.15.0`"`n"
     return $layout
 }
 

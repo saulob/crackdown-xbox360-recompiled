@@ -9,7 +9,7 @@
 # Needs clang-20, clang++-20, lld-20, cmake 3.25+, ninja, rsync, git, wget or curl, unzip or python3, binutils and the
 # GCC 13+ C++ runtime. Release builds are made on Ubuntu 20.04 (tools/setup-linux-build-env.sh prepares one): the AppImage
 # needs the build machine's glibc.
-# The ReXGlue runtime libraries (the modular libraries of the active stack, patches/rexglue-sdk-stack.env) are built
+# The ReXGlue runtime libraries (the libraries patches/rexglue-sdk/baseline.env lists) are built
 # from source with the project's patches
 # (tools/build-patched-rexruntime.sh) the first time and whenever the patches change, which also needs network
 # access and the packages tools/setup-linux-build-env.sh installs.
@@ -20,17 +20,17 @@
 # game's Default.xex at game/assets, which only the guest-code freshness check reads (tools/check-guest-code.sh); none
 # of them is packaged. The AppImage holds one executable, crackdown, which carries both recompiled guests.
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project crackdown --config release -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # On the Linux filesystem: much faster than a Windows drive under /mnt, and case-sensitive.
-WORK="${CRACKDOWN_WORK:-$HOME/crackdown-linux-build}"
+WORK="${CRACKDOWN_WORK:-${UB_WORK:-$HOME/crackdown-linux-build}}"
 PRESET=linux-amd64-release
 MAX_GLIBC=2.31
 
 # shellcheck source=rexglue-stack.sh
 . "$ROOT/tools/rexglue-stack.sh"
-STACK="$(rexglue_stack_name "$ROOT")" || exit 1
-BASELINE="$ROOT/patches/$STACK/baseline.env"
+BASELINE="$(rexglue_patch_dir "$ROOT")/baseline.env" || exit 1
 baseline() { rexglue_baseline "$BASELINE" "$1"; }
 # The Release runtime libraries that sit next to crackdown, and the ones in the AppImage.
 mapfile -t RUNTIME_LIBS < <(rexglue_staged_names "$BASELINE" Release)
@@ -55,9 +55,13 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 download() {  # url file sha256
   if [ ! -f "$2" ] || ! echo "$3  $2" | sha256sum -c --status -; then
     rm -f "$2"
-    if command -v wget >/dev/null; then wget -q -O "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
+    if [[ -n ${UB_DL_CACHE:-} && -f ${UB_DL_CACHE:-}/$3 ]] && echo "$3  $UB_DL_CACHE/$3" | sha256sum -c --status -; then cp -p "$UB_DL_CACHE/$3" "$2"
+    elif command -v wget >/dev/null; then wget -q -O "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
   fi
   echo "$3  $2" | sha256sum -c --status - || fail "$2 does not match its pinned SHA-256"
+  if [[ -n ${UB_DL_CACHE:-} && ! -f ${UB_DL_CACHE:-}/$3 ]]; then
+    { mkdir -p "$UB_DL_CACHE" && cp -p "$2" "$UB_DL_CACHE/$3.part.$$" && mv -f "$UB_DL_CACHE/$3.part.$$" "$UB_DL_CACHE/$3"; } || true
+  fi
 }
 
 VERSION="$(sed -nE 's/^[[:space:]]*project\([[:space:]]*crackdown[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$ROOT/CMakeLists.txt")"

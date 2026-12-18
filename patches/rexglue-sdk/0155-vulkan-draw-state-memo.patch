@@ -1,0 +1,70 @@
+Vulkan counterpart of 0082 transfer-pass early-out and 0101 contiguous two-run stencil tile loops.
+
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 881b189..42c4994 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -4366,6 +4366,20 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     bool depth_only_cutout) {
+   REX_PROFILE_SCOPE("gpu");
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
++  // The usual case for a draw is no transfers and no clear, so nothing below would be recorded.
++  if (IsDrawStateMemoEnabled() &&
++      !(render_target_resolve_clear_values && resolve_clear_rectangle)) {
++    bool has_transfers = false;
++    for (u32 i = 0; i < render_target_count; ++i) {
++      if (render_targets[i] && !render_target_transfers[i].empty()) {
++        has_transfers = true;
++        break;
++      }
++    }
++    if (!has_transfers) {
++      return;
++    }
++  }
+   auto get_cutout = [&](u32 render_target_index, bool stencil) -> const Transfer::Rectangle* {
+     if (!(cutout_render_targets & (static_cast<u32>(1) << render_target_index)) ||
+         (stencil && depth_only_cutout)) {
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.h b/src/gpu/xenos/vulkan/render_target_cache.h
+index 42bcc99..c6121aa 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.h
++++ b/src/gpu/xenos/vulkan/render_target_cache.h
+@@ -363,17 +363,32 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+     u32 GetTileStencilBits(u32 tile) const {
+       return stencil_tile_bits_[tile & (xenos::kEDRAMTileCount - 1)];
+     }
++    /**
++     * Over at most the whole EDRAM, in up to two runs split where the range wraps, so the loops
++     * vectorize.
++     */
+     u32 GetStencilBits(u32 start_tiles, u32 length_tiles) const {
+-      u32 bits = 0;
+-      for (u32 i = 0; i < length_tiles; ++i) {
+-        bits |= GetTileStencilBits(start_tiles + i);
++      start_tiles &= xenos::kEDRAMTileCount - 1;
++      length_tiles = std::min(length_tiles, xenos::kEDRAMTileCount);
++      u32 first_run = std::min(length_tiles, xenos::kEDRAMTileCount - start_tiles);
++      u8 bits = 0;
++      for (u32 i = 0; i < first_run; ++i) {
++        bits |= stencil_tile_bits_[start_tiles + i];
++      }
++      for (u32 i = 0; i < length_tiles - first_run; ++i) {
++        bits |= stencil_tile_bits_[i];
+       }
+       return bits;
+     }
+     void AddStencilBits(u32 start_tiles, u32 length_tiles, u32 bits) {
+-      for (u32 i = 0; i < length_tiles; ++i) {
+-        stencil_tile_bits_[(start_tiles + i) & (xenos::kEDRAMTileCount - 1)] |=
+-            static_cast<u8>(bits);
++      start_tiles &= xenos::kEDRAMTileCount - 1;
++      length_tiles = std::min(length_tiles, xenos::kEDRAMTileCount);
++      u32 first_run = std::min(length_tiles, xenos::kEDRAMTileCount - start_tiles);
++      for (u32 i = 0; i < first_run; ++i) {
++        stencil_tile_bits_[start_tiles + i] |= static_cast<u8>(bits);
++      }
++      for (u32 i = 0; i < length_tiles - first_run; ++i) {
++        stencil_tile_bits_[i] |= static_cast<u8>(bits);
+       }
+     }
+     void SetTileStencilBits(u32 tile, u32 bits) {

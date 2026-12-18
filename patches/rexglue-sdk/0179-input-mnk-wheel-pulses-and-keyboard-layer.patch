@@ -1,0 +1,442 @@
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 4fc4acd..2acfcc3 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -15,6 +15,7 @@
+ #include <span>
+ #include <string>
+ #include <string_view>
++#include <vector>
+ 
+ #include <rex/hid/binding.h>
+ #include <rex/input_keys.h>
+@@ -68,6 +69,15 @@ using InputActivityCallback =
+     std::function<void(PadDeviceID device, bool synthetic, const PadState& state)>;
+ REX_HID_API void SetInputActivityCallback(InputActivityCallback callback);
+ 
++/** Keyboard and mouse inputs an application adds to the pad for one of its own contexts. */
++struct KeyboardLayerBind {
++  PadInput output = PadInput::kA;
++  /** Keys, mouse buttons and wheel directions; pad sources are ignored. */
++  std::vector<InputSource> sources;
++  /** Whether these inputs stop reaching the hid.keybind_* settings while the layer is set. */
++  bool exclusive = false;
++};
++
+ /**
+  * Merges the selected drivers into four users. A pad seen by two drivers
+  * counts once, from the driver listed first in hid.drivers. User 0 always has a pad, a neutral
+@@ -75,7 +85,7 @@ REX_HID_API void SetInputActivityCallback(InputActivityCallback callback);
+  * reads neutral. Without focus the pads read neutral unless background_input is on.
+  * AcquireUIBlock makes every user neutral. Any thread.
+  */
+-REX_DECLARE_INTERFACE(IInputSystem, 10)
++REX_DECLARE_INTERFACE(IInputSystem, 11)
+   static constexpr u32 kMaxUsers = 4;
+ 
+   /** The user value for GetKeystroke that takes a keystroke from any user. */
+@@ -206,6 +216,12 @@ REX_DECLARE_INTERFACE(IInputSystem, 10)
+    */
+   virtual void SetMouseLockSuspended(bool suspended) = 0;
+ 
++  /**
++   * Replaces the keyboard layer, empty for none. It applies to state reads, never to the keystrokes
++   * GetKeystroke makes from the pad, so menus keep the hid.keybind_* settings. Any thread.
++   */
++  virtual void SetKeyboardLayer(std::vector<KeyboardLayerBind> binds) = 0;
++
+   /**
+    * Receives a window event from the UI system.
+    *
+diff --git a/include/rex/input_keys.h b/include/rex/input_keys.h
+index f02a1fd..5c2328b 100644
+--- a/include/rex/input_keys.h
++++ b/include/rex/input_keys.h
+@@ -451,6 +451,8 @@ struct InputEvent {
+   f32 scroll_x = 0.0f;
+   /** Vertical wheel turn in detents, fractional for a smooth wheel, positive away from the user. */
+   f32 scroll_y = 0.0f;
++  /** True when the system reverses the wheel (natural scrolling), so scroll_y runs against it. */
++  bool scroll_flipped = false;
+   /** Window width of Resize in physical pixels. */
+   u32 width = 0;
+   /** Window height of Resize in physical pixels. */
+diff --git a/src/hid/input_internal.h b/src/hid/input_internal.h
+index 756fb36..7de3e9f 100644
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -15,6 +15,7 @@
+ #include <deque>
+ #include <memory>
+ #include <mutex>
++#include <span>
+ #include <string>
+ #include <vector>
+ 
+@@ -26,6 +27,8 @@
+ #include <rex/setting.h>
+ #include <rex/types.h>
+ 
++#include "hid/wheel_pulse.h"
++
+ namespace rex::hid::detail {
+ 
+ inline constexpr u32 kMaxUsers = rex::hid::IInputSystem::kMaxUsers;
+@@ -253,13 +256,24 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
+   /** Logs bindings that did not parse and reloads the keys. UI thread only. */
+   void RefreshBinds();
+ 
++  void SetLayer(std::span<const rex::hid::KeyboardLayerBind> binds);
++
++  /** While set, reads make keystrokes: they skip the layer and do not count for wheel pulses. */
++  void SetKeystrokeRead(bool keystroke_read);
++
++  void ClearWheel();
++
+  private:
+   bool IsEnabled() const;
+   void OnKey(const InputEvent& event, bool down);
+   void OnChar(const InputEvent& event);
+   void OnButton(const InputEvent& event, bool down);
+   void OnMotion(const InputEvent& event);
++  void OnWheel(const InputEvent& event);
+   void OnFocusLost();
++  void AdvanceWheel();
++  void ResetWheelLocked();
++  bool IsClaimed(const KeyChord& chord) const;
+   void SetKeyState(u16 key, bool down);
+   void LatchPresses(u16 key);
+   void PushKeystroke(const rex::hid::PadKeystroke& keystroke);
+@@ -272,6 +286,11 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
+   std::array<std::vector<KeyChord>, kBindCount> binds_;
+   /** Modifiers bound as keys on their own, which no chord counts as held. */
+   KeyModifiers plain_modifiers_ = KeyModifiers::kNone;
++  std::array<std::vector<KeyChord>, kBindCount> layer_;
++  std::vector<KeyChord> claimed_;
++  bool keystroke_read_ = false;
++  WheelPulses wheel_;
++  int wheel_held_ = 0;
+   u32 bind_generation_ = 0;
+   bool key_down_[256] = {};
+   u16 pressed_ = 0;
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 71ccfcd..3e70526 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -597,7 +597,9 @@ Result<rex::hid::PadKeystroke> InputSystem::GetKeystroke(u32 user, KeystrokeSour
+           result = state.keyboard_mouse->TakeKeystroke();
+         }
+         if (!result && HasFlags(sources, KeystrokeSource::kPad)) {
++          state.keyboard_mouse->SetKeystrokeRead(true);
+           auto reading = state.ReadUserLocked(candidate);
++          state.keyboard_mouse->SetKeystrokeRead(false);
+           if (reading) {
+             result = state.synth[candidate].Next(reading->state, Clock::GetGuestUptimeMillis());
+           }
+@@ -666,6 +668,11 @@ ScopeGuard InputSystem::OnConnectionChange(MoveOnlyFunction<void(u32 user, bool
+ void InputSystem::AcquireUIBlock() {
+   state_->ui_blocks.fetch_add(1);
+   state_->NotifyPointerListener();
++  state_->keyboard_mouse->ClearWheel();
++}
++
++void InputSystem::SetKeyboardLayer(std::vector<rex::hid::KeyboardLayerBind> binds) {
++  state_->keyboard_mouse->SetLayer(binds);
+ }
+ 
+ void InputSystem::ReleaseUIBlock() {
+diff --git a/src/hid/input_system.h b/src/hid/input_system.h
+index fa0177c..64f7b9e 100644
+--- a/src/hid/input_system.h
++++ b/src/hid/input_system.h
+@@ -56,6 +56,7 @@ class InputSystem final : public rex::hid::IInputSystem {
+   i32 GetWheel() const override;
+   void SetPointerMode(PointerMode mode) override;
+   void SetMouseLockSuspended(bool suspended) override;
++  void SetKeyboardLayer(std::vector<rex::hid::KeyboardLayerBind> binds) override;
+   hid::IBindingSet& GetKeyBindings() override;
+   [[nodiscard]] std::unique_ptr<hid::IBindingSet> CreateBindingSet(
+       std::span<const hid::BindingConfig> configs, std::string_view scope) override;
+diff --git a/src/hid/keyboard_mouse_pad.cpp b/src/hid/keyboard_mouse_pad.cpp
+index 894f77f..35f1576 100644
+--- a/src/hid/keyboard_mouse_pad.cpp
++++ b/src/hid/keyboard_mouse_pad.cpp
+@@ -12,6 +12,7 @@
+ #include <array>
+ #include <cmath>
+ #include <cstring>
++#include <optional>
+ #include <ranges>
+ #include <utility>
+ #include <vector>
+@@ -198,6 +199,27 @@ constexpr std::array<std::pair<size_t, u16>, 15> kButtonBinds = {{
+     {kBindDPadRight, rex::hid::kPadDPadRight},
+ }};
+ 
++/** The pad row of each PadInput, in its order. */
++constexpr std::array<KeyBind, static_cast<size_t>(rex::PadInput::kCount)> kLayerRows = {
++    kBindDPadUp,      kBindDPadDown,      kBindDPadLeft,     kBindDPadRight,
++    kBindStart,       kBindBack,          kBindLStickPress,  kBindRStickPress,
++    kBindA,           kBindB,             kBindX,            kBindY,
++    kBindLeftTrigger, kBindRightTrigger,  kBindLeftShoulder, kBindRightShoulder,
++    kBindLStickUp,    kBindLStickDown,    kBindLStickRight,  kBindLStickLeft,
++    kBindRStickUp,    kBindRStickDown,    kBindRStickRight,  kBindRStickLeft,
++};
++
++std::optional<KeyChord> ChordOf(const InputSource& source) {
++  if (source.type == InputSourceType::kKey) {
++    return KeyChord{static_cast<VirtualKey>(source.code), source.modifiers};
++  }
++  if (source.type == InputSourceType::kMouseWheel) {
++    return KeyChord{source.sign > 0 ? VirtualKey::kWheelUp : VirtualKey::kWheelDown,
++                    source.modifiers};
++  }
++  return std::nullopt;
++}
++
+ Error NotConnected() {
+   return Error(ErrorCategory::kNotFound, "keyboard and mouse emulation is off");
+ }
+@@ -224,8 +246,8 @@ void KeyboardMousePad::RefreshBinds() {
+   std::array<std::vector<KeyChord>, kBindCount> fresh;
+   for (size_t i = 0; i < kBindCount; ++i) {
+     for (const InputSource& source : bindings_.GetSources(i)) {
+-      if (source.type == InputSourceType::kKey) {
+-        fresh[i].push_back({static_cast<VirtualKey>(source.code), source.modifiers});
++      if (const std::optional<KeyChord> chord = ChordOf(source)) {
++        fresh[i].push_back(*chord);
+       }
+     }
+   }
+@@ -281,8 +303,77 @@ Result<rex::hid::PadCapabilities> KeyboardMousePad::GetDeviceCapabilities(
+   return MakeFullPadCapabilities();
+ }
+ 
++bool KeyboardMousePad::IsClaimed(const KeyChord& chord) const {
++  return std::ranges::any_of(claimed_, [&](const KeyChord& claimed) {
++    return claimed.key == chord.key && claimed.modifiers == chord.modifiers;
++  });
++}
++
+ bool KeyboardMousePad::IsPressed(size_t index) const {
+-  return IsBindPressed(key_down_, binds_, index, plain_modifiers_);
++  if (keystroke_read_) {
++    return IsBindPressed(key_down_, binds_, index, plain_modifiers_);
++  }
++  if (IsBindPressed(key_down_, layer_, index, plain_modifiers_)) {
++    return true;
++  }
++  const KeyModifiers held = HeldModifiers(key_down_);
++  return std::ranges::any_of(binds_[index], [&](const KeyChord& chord) {
++    const u16 key = static_cast<u16>(chord.key);
++    return key < 256 && key_down_[key] && ChordFires(chord, held, plain_modifiers_, binds_) &&
++           !IsClaimed(chord);
++  });
++}
++
++void KeyboardMousePad::SetLayer(std::span<const rex::hid::KeyboardLayerBind> binds) {
++  std::array<std::vector<KeyChord>, kBindCount> layer;
++  std::vector<KeyChord> claimed;
++  for (const rex::hid::KeyboardLayerBind& bind : binds) {
++    const auto output = static_cast<size_t>(bind.output);
++    if (output >= kLayerRows.size()) {
++      continue;
++    }
++    for (const InputSource& source : bind.sources) {
++      if (const std::optional<KeyChord> chord = ChordOf(source)) {
++        layer[kLayerRows[output]].push_back(*chord);
++        if (bind.exclusive) {
++          claimed.push_back(*chord);
++        }
++      }
++    }
++  }
++  std::lock_guard lock(mutex_);
++  layer_ = std::move(layer);
++  claimed_ = std::move(claimed);
++}
++
++void KeyboardMousePad::SetKeystrokeRead(bool keystroke_read) {
++  std::lock_guard lock(mutex_);
++  keystroke_read_ = keystroke_read;
++}
++
++void KeyboardMousePad::AdvanceWheel() {
++  const u64 now_ms = rex::Clock::GetHostTickCount() * 1000 / rex::Clock::GetHostTickFrequency();
++  const int held = wheel_.Read(now_ms, !keystroke_read_);
++  const u16 up = std::to_underlying(VirtualKey::kWheelUp);
++  const u16 down = std::to_underlying(VirtualKey::kWheelDown);
++  SetKeyState(up, held > 0);
++  SetKeyState(down, held < 0);
++  if (held != 0 && held != wheel_held_) {
++    LatchPresses(held > 0 ? up : down);
++  }
++  wheel_held_ = held;
++}
++
++void KeyboardMousePad::ResetWheelLocked() {
++  wheel_.Clear();
++  wheel_held_ = 0;
++  SetKeyState(std::to_underlying(VirtualKey::kWheelUp), false);
++  SetKeyState(std::to_underlying(VirtualKey::kWheelDown), false);
++}
++
++void KeyboardMousePad::ClearWheel() {
++  std::lock_guard lock(mutex_);
++  ResetWheelLocked();
+ }
+ 
+ Result<rex::hid::PadState> KeyboardMousePad::GetDeviceState(rex::hid::PadDeviceID id) {
+@@ -301,6 +392,7 @@ Result<rex::hid::PadState> KeyboardMousePad::GetDeviceState(rex::hid::PadDeviceI
+   }
+ 
+   std::lock_guard guard(mutex_);
++  AdvanceWheel();
+ 
+   rex::hid::PadState state;
+   u16 buttons = 0;
+@@ -439,6 +531,9 @@ void KeyboardMousePad::OnEvent(InputEvent& event) {
+     case InputEvent::Type::kMotion:
+       OnMotion(event);
+       break;
++    case InputEvent::Type::kWheel:
++      OnWheel(event);
++      break;
+     case InputEvent::Type::kFocusLost:
+       OnFocusLost();
+       break;
+@@ -465,7 +560,7 @@ void KeyboardMousePad::LatchPresses(u16 key) {
+   for (const auto& [index, bit] : kButtonBinds) {
+     if (std::ranges::any_of(binds_[index], [&](const KeyChord& chord) {
+           return static_cast<u16>(chord.key) == key &&
+-                 ChordFires(chord, held, plain_modifiers_, binds_);
++                 ChordFires(chord, held, plain_modifiers_, binds_) && !IsClaimed(chord);
+         })) {
+       pressed_ = static_cast<u16>(pressed_ | bit);
+     }
+@@ -560,9 +655,18 @@ void KeyboardMousePad::OnMotion(const InputEvent& event) {
+   mouse_dy_ += event.dy;
+ }
+ 
++void KeyboardMousePad::OnWheel(const InputEvent& event) {
++  if (!IsEnabled() || IsPassthrough() || !focused_.load(std::memory_order_relaxed)) {
++    return;
++  }
++  std::lock_guard lock(mutex_);
++  wheel_.Scroll(event.scroll_flipped ? -event.scroll_y : event.scroll_y);
++}
++
+ void KeyboardMousePad::OnFocusLost() {
+   pointer_lock_.store(false, std::memory_order_relaxed);
+   std::lock_guard lock(mutex_);
++  ResetWheelLocked();
+   std::memset(key_down_, 0, sizeof(key_down_));
+   pressed_ = 0;
+   mouse_dx_ = 0.0f;
+diff --git a/src/hid/wheel_pulse.h b/src/hid/wheel_pulse.h
+new file mode 100644
+index 0000000..80f5581
+--- /dev/null
++++ b/src/hid/wheel_pulse.h
+@@ -0,0 +1,87 @@
++/**
++ * @file        hid/wheel_pulse.h
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace rex::hid::detail {
++
++/** Turns wheel notches into press and release phases long enough for a polling title to see each. */
++class WheelPulses {
++ public:
++  static constexpr int kMaxQueued = 4;
++  static constexpr int kPhaseReads = 2;
++  static constexpr uint64_t kPressMs = 70;
++  static constexpr uint64_t kReleaseMs = 50;
++  /** Ends a phase nothing reads, before a title could take a press for a hold. */
++  static constexpr uint64_t kMaxPhaseMs = 200;
++
++  /** Takes wheel turns, positive away from the player. A turn the other way drops the queue. */
++  void Scroll(float detents) {
++    if (detents * remainder_ < 0.0f) {
++      remainder_ = 0.0f;
++    }
++    remainder_ += detents;
++    const int notches = static_cast<int>(remainder_);
++    if (notches == 0) {
++      return;
++    }
++    remainder_ -= static_cast<float>(notches);
++    if (notches * queued_ < 0) {
++      queued_ = 0;
++    }
++    queued_ = std::clamp(queued_ + notches, -kMaxQueued, kMaxQueued);
++  }
++
++  void Clear() { *this = WheelPulses{}; }
++
++  /**
++   * Advances for one read of the pad.
++   *
++   * @param now_ms A millisecond clock.
++   * @param title_read Whether the title reads its state; only these reads count as seeing a phase.
++   * @return The direction held, 1 for up, -1 for down, 0 for none.
++   */
++  int Read(uint64_t now_ms, bool title_read) {
++    if (phase_ != Phase::kIdle) {
++      const uint64_t age = now_ms - since_ms_;
++      const uint64_t wanted = phase_ == Phase::kPressed ? kPressMs : kReleaseMs;
++      if ((reads_ >= kPhaseReads && age >= wanted) || age >= kMaxPhaseMs) {
++        Enter(phase_ == Phase::kPressed ? Phase::kReleased : Phase::kIdle, now_ms);
++      }
++    }
++    if (phase_ == Phase::kIdle && queued_ != 0) {
++      direction_ = queued_ > 0 ? 1 : -1;
++      queued_ -= direction_;
++      Enter(Phase::kPressed, now_ms);
++    }
++    if (title_read) {
++      ++reads_;
++    }
++    return phase_ == Phase::kPressed ? direction_ : 0;
++  }
++
++ private:
++  enum class Phase : uint8_t { kIdle, kPressed, kReleased };
++
++  void Enter(Phase phase, uint64_t now_ms) {
++    phase_ = phase;
++    since_ms_ = now_ms;
++    reads_ = 0;
++  }
++
++  Phase phase_ = Phase::kIdle;
++  uint64_t since_ms_ = 0;
++  int reads_ = 0;
++  int queued_ = 0;
++  int direction_ = 0;
++  float remainder_ = 0.0f;
++};
++
++}  // namespace rex::hid::detail
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index 71b0098..a9284a3 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -392,7 +392,8 @@ struct SDL3UIDriver::State {
+                      .x = std::trunc(event.wheel.mouse_x * density),
+                      .y = std::trunc(event.wheel.mouse_y * density),
+                      .scroll_x = ToDetents(event.wheel.x),
+-                     .scroll_y = ToDetents(event.wheel.y)};
++                     .scroll_y = ToDetents(event.wheel.y),
++                     .scroll_flipped = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED};
+         Deliver(e);
+         break;
+       }

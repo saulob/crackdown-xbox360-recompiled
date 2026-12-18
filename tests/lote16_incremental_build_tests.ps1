@@ -192,22 +192,26 @@ target_compile_definitions(fp_app PRIVATE CRACKDOWN_RUNTIME_FINGERPRINT="`${CRAC
     $sdkDir = Join-Path $synTree 'tools\rexglue\win-amd64'
     $patchDir = Join-Path $synTree 'patches\rexglue-sdk'
     $stageDir = Join-Path $synTree 'build-release'
-    New-Item -ItemType Directory -Force -Path (Join-Path $sdkDir 'bin'), (Join-Path $sdkDir 'lib'), $patchDir, $stageDir | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $sdkDir 'bin'), (Join-Path $sdkDir 'lib\cmake\rexglue'), (Join-Path $sdkDir 'include\rex'), $patchDir, $stageDir | Out-Null
 
-    Write-Utf8 (Join-Path $sdkDir 'bin\rexruntime.dll') 'PATCHED-RUNTIME-V1'
-    Write-Utf8 (Join-Path $sdkDir 'lib\rexruntime.lib') 'PATCHED-LIB-V1'
-    Write-Utf8 (Join-Path $sdkDir 'bin\rexgpu-xenos.dll') 'PATCHED-GPU-V1'
+    Write-Utf8 (Join-Path $sdkDir 'bin\rexkernel.dll') 'PATCHED-RUNTIME-V1'
+    Write-Utf8 (Join-Path $sdkDir 'lib\rexkernel.lib') 'PATCHED-LIB-V1'
+    Write-Utf8 (Join-Path $sdkDir 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $sdkDir 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $sdkDir 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.15.0`"`n"
     $stockRtHash = Get-TextSha256 'STOCK-RUNTIME'
     $stockLibHash = Get-TextSha256 'STOCK-LIB'
-    $stockGpuHash = Get-TextSha256 'STOCK-GPU'
     Write-Utf8 (Join-Path $patchDir 'baseline.env') @"
-SDK_VERSION=0.10.0
-SDK_TAG=v0.10.0
-SDK_COMMIT=f5337cdc947ff6d4c4196737e2c807a48f2a1fc2
+SDK_VERSION=0.15.0
+SDK_TAG=v0.15.0
+SDK_COMMIT=0a5135fadf3befbf7782a7417cef68c730c5b443
 SDK_REPO=https://github.com/rexglue/rexglue-sdk.git
-SHA256_bin/rexruntime.dll=$stockRtHash
-SHA256_lib/rexruntime.lib=$stockLibHash
-SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
+SDK_RUNTIME_LAYOUT=modular
+SDK_WINDOWS_MODULES=rexkernel
+SDK_WINDOWS_IMPORT_LIBS=rexkernel
+SDK_WINDOWS_PATCHED_MODULES=rexkernel
+SHA256_bin/rexkernel.dll=$stockRtHash
+SHA256_lib/rexkernel.lib=$stockLibHash
 "@
     Write-Utf8 (Join-Path $patchDir '0001-runtime-fix.windows.patch') "diff --git a/src/runtime.cpp b/src/runtime.cpp`n--- a/src/runtime.cpp`n+++ b/src/runtime.cpp`n"
 
@@ -223,31 +227,31 @@ SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
     Check (@(Get-RexglueInstallProblems $layout 'patched').Count -eq 0) 'valid runtime stamp passes'
 
     # Manually replacing DLL with stale bytes while valid stamp remains must fail.
-    Write-Utf8 (Join-Path $sdkDir 'bin\rexruntime.dll') 'STALE-COPIED-DLL'
+    Write-Utf8 (Join-Path $sdkDir 'bin\rexkernel.dll') 'STALE-COPIED-DLL'
     Check (@(Get-RexglueInstallProblems $layout 'patched').Count -gt 0) 'stale DLL beside valid stamp is rejected'
 
     # Replacing DLL with stock release bytes in patched mode must fail.
-    Write-Utf8 (Join-Path $sdkDir 'bin\rexruntime.dll') 'STOCK-RUNTIME'
+    Write-Utf8 (Join-Path $sdkDir 'bin\rexkernel.dll') 'STOCK-RUNTIME'
     $pStock = @(Get-RexglueInstallProblems $layout 'patched')
     Check (($pStock -join ' ') -match 'stock release file') 'stock runtime DLL rejected in patched mode'
 
     # Restore valid patched DLL and test staging + mixed-config rejection.
-    Write-Utf8 (Join-Path $sdkDir 'bin\rexruntime.dll') 'PATCHED-RUNTIME-V1'
+    Write-Utf8 (Join-Path $sdkDir 'bin\rexkernel.dll') 'PATCHED-RUNTIME-V1'
     Sync-RexglueStaging $layout $stageDir 'Release'
     Check (@(Get-RexglueStagingProblems $layout $stageDir 'Release').Count -eq 0) 'Sync-RexglueStaging produces clean staging'
 
     # Identical DLL re-sync preserves timestamp.
-    $stagedRt = Join-Path $stageDir 'rexruntime.dll'
+    $stagedRt = Join-Path $stageDir 'rexkernel.dll'
     $stageT0 = [DateTime]::UtcNow.AddSeconds(-25)
     (Get-Item -LiteralPath $stagedRt).LastWriteTimeUtc = $stageT0
     Sync-RexglueStaging $layout $stageDir 'Release'
     Check ((Get-Item -LiteralPath $stagedRt).LastWriteTimeUtc -eq $stageT0) 'Sync-RexglueStaging preserves timestamp of identical DLL'
 
     # Mixing RelWithDebInfo DLL into Release staging directory must fail.
-    Write-Utf8 (Join-Path $stageDir 'rexruntimerd.dll') 'WRONG-CONFIG'
+    Write-Utf8 (Join-Path $stageDir 'rexkernelrd.dll') 'WRONG-CONFIG'
     $pMixed = @(Get-RexglueStagingProblems $layout $stageDir 'Release')
     Check (($pMixed -join ' ') -match 'mixed configuration') 'mixed Release and RelWithDebInfo DLLs rejected'
-    Remove-Item -LiteralPath (Join-Path $stageDir 'rexruntimerd.dll') -Force
+    Remove-Item -LiteralPath (Join-Path $stageDir 'rexkernelrd.dll') -Force
 
     # Linux-only patch must NOT change Windows runtime fingerprint or codegen identity.
     $cgIdBefore = Get-CodegenToolIdentity $synTree
@@ -266,20 +270,19 @@ SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
     Write-Utf8 (Join-Path $patchDir '0004-codegen-src.patch') "diff --git a/src/codegen/builder/vector.cpp b/src/codegen/builder/vector.cpp`n"
     $cgIdSrc = Get-CodegenToolIdentity $synTree
     Check ($cgIdSrc -like 'patched-*' -and $cgIdSrc -cne $cgIdTemplate) 'src/codegen/ patch invalidates codegen identity'
-    # 5. Modular runtime (v0.12.0 layout): one selector names the stack and its baseline; stamps, stock and stale files,
-    #    versions, headers and staging are all verified against the module inventory.
+    # 5. Module runtime: stamps, stock and stale files, versions, headers and staging are all verified against the module
+    #    inventory baseline.env declares.
     $modTree = Assert-SafeIsolatedPath (Join-Path $work 'syn-modular-tree') $work $repoRoot
     $modSdk = Join-Path $modTree 'tools\rexglue\win-amd64'
-    $modPatches = Join-Path $modTree 'patches\rexglue-sdk-v0.12'
-    $legacyPatches = Join-Path $modTree 'patches\rexglue-sdk'
+    $modPatches = Join-Path $modTree 'patches\rexglue-sdk'
     $modStage = Join-Path $modTree 'build-release'
-    New-Item -ItemType Directory -Force -Path (Join-Path $modSdk 'bin'), (Join-Path $modSdk 'lib\cmake\rexglue'), (Join-Path $modSdk 'include\rex'), $modPatches, $legacyPatches, $modStage | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $modSdk 'bin'), (Join-Path $modSdk 'lib\cmake\rexglue'), (Join-Path $modSdk 'include\rex'), $modPatches, $modStage | Out-Null
     $modFiles = [ordered]@{
         'bin/rexbase.dll' = 'PATCHED-BASE'; 'bin/rexkernel.dll' = 'PATCHED-KERNEL'; 'bin/SDL3.dll' = 'STOCK-SDL3'
         'lib/rexbase.lib' = 'BASE-IMPLIB'; 'lib/rexxenos.lib' = 'XENOS-STATIC'
     }
     $baselineLines = New-Object System.Collections.Generic.List[string]
-    foreach ($line in 'SDK_VERSION=0.12.0', 'SDK_TAG=v0.12.0', 'SDK_COMMIT=80d48f47ea2e68a5edcc8aec8ba758d8de07fefe',
+    foreach ($line in 'SDK_VERSION=0.15.0', 'SDK_TAG=v0.15.0', 'SDK_COMMIT=0a5135fadf3befbf7782a7417cef68c730c5b443',
         'SDK_REPO=https://github.com/rexglue/rexglue-sdk.git', 'SDK_RUNTIME_LAYOUT=modular',
         'SDK_WINDOWS_MODULES=rexbase,rexkernel,SDL3,TracyClient', 'SDK_WINDOWS_IMPORT_LIBS=rexbase',
         'SDK_WINDOWS_STATIC_LIBS=rexxenos', 'SDK_WINDOWS_PATCHED_MODULES=rexbase,rexkernel', 'SDK_RELEASE_OMITS=TracyClient') {
@@ -291,17 +294,13 @@ SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
         $baselineLines.Add("SHA256_$leaf=$(Get-TextSha256 $stock)")
     }
     Write-Utf8 (Join-Path $modPatches 'baseline.env') (($baselineLines -join "`n") + "`n")
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.12.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.12.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.12.0`"`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.15.0`"`n"
     Write-Utf8 (Join-Path $modSdk 'include\rex\foo.h') "// patched header`n"
     Write-Utf8 (Join-Path $modPatches '0001-kernel-fix.windows.patch') "diff --git a/src/kernel/x.cpp b/src/kernel/x.cpp`n--- a/src/kernel/x.cpp`n+++ b/src/kernel/x.cpp`ndiff --git a/include/rex/foo.h b/include/rex/foo.h`n"
-    Write-Utf8 (Join-Path $legacyPatches 'baseline.env') "SDK_VERSION=0.10.0`nSDK_TAG=v0.10.0`nSDK_COMMIT=f5337cdc947ff6d4c4196737e2c807a48f2a1fc2`nSDK_REPO=x`n"
-    Write-Utf8 (Join-Path $modTree 'patches\rexglue-sdk-stack.env') "ACTIVE_SDK_STACK=rexglue-sdk-v0.12`n"
-
-    Check ((Get-RexglueStackName $modTree) -eq 'rexglue-sdk-v0.12') 'one selector names the active patch stack'
     $mod = Get-RexglueLayout $modTree 'Release'
-    Check ($mod.Modular -and $mod.StackName -eq 'rexglue-sdk-v0.12' -and $mod.Baseline['SDK_VERSION'] -eq '0.12.0') 'the selected stack supplies its own baseline'
+    Check ($mod.PatchDir -eq $modPatches -and $mod.Baseline['SDK_VERSION'] -eq '0.15.0') 'the layout reads patches\rexglue-sdk and its baseline'
     $modLeaves = @(Get-RexglueManagedFiles $mod | ForEach-Object { $_.Leaf })
     Check (($modLeaves -join ',') -ceq 'bin/rexbase.dll,bin/rexkernel.dll,bin/SDL3.dll,lib/rexbase.lib,lib/rexxenos.lib') 'Release inventory is the declared modules without the omitted Tracy client'
     Check (@(Get-RexglueStagedNames 'Debug' $mod) -contains 'TracyClientd.dll' -and @(Get-RexglueStagedNames 'Release' $mod) -notcontains 'TracyClient.dll') 'Tracy client is staged for Debug only'
@@ -329,15 +328,15 @@ SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
     Write-Utf8 (Join-Path $modSdk 'include\rex\foo.h') "// other header`n"
     Check ((@(Get-RexglueInstallProblems $mod 'patched') -join ' ') -match 'header include\\rex\\foo.h does not match') 'a header that is not the patched build is rejected'
     Write-Utf8 (Join-Path $modSdk 'include\rex\foo.h') "// patched header`n"
-    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.11.0`"`n"
+    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.14.0`"`n"
     Check ((@(Get-RexglueInstallProblems $mod 'patched') -join ' ') -match 'mixed ReXGlue versions') 'headers of another SDK version are rejected'
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.10.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.10.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.10.0`"`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.14.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.14.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.14.0`"`n"
     Check ((@(Get-RexglueInstallProblems $mod 'patched') -join ' ') -match 'wrong ReXGlue baseline') 'an SDK of another version than the baseline is rejected'
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.12.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.12.0`")`n"
-    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.12.0`"`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') "set(PACKAGE_VERSION `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'lib\cmake\rexglue\rexglueConfig.cmake') "set(REXGLUE_VERSION_STRING `"0.15.0`")`n"
+    Write-Utf8 (Join-Path $modSdk 'include\rex\version.h') "#define REXGLUE_VERSION_STRING `"0.15.0`"`n"
     Check (@(Get-RexglueInstallProblems $mod 'patched').Count -eq 0) 'the runtime passes again once files and versions are restored'
 
     $stampText = [IO.File]::ReadAllText($mod.StampFile)
@@ -369,14 +368,6 @@ SHA256_bin/rexgpu-xenos.dll=$stockGpuHash
     Check $threw 'a baseline without the stock hash of a managed file is refused'
     Write-Utf8 (Join-Path $modPatches 'baseline.env') $stockMod
 
-    Write-Utf8 (Join-Path $modTree 'patches\rexglue-sdk-stack.env') "ACTIVE_SDK_STACK=rexglue-sdk`n"
-    $rolled = Get-RexglueLayout $modTree 'Release'
-    Check ((Get-RexglueStackName $modTree) -eq 'rexglue-sdk' -and -not $rolled.Modular -and $rolled.Baseline['SDK_VERSION'] -eq '0.10.0') 'flipping the one selector rolls back to the v0.10.0 stack and baseline'
-    Check ((@(Get-RexglueManagedFiles $rolled | ForEach-Object { $_.Leaf }) -join ',') -ceq 'bin/rexruntime.dll,lib/rexruntime.lib,bin/rexgpu-xenos.dll') 'the rolled back stack keeps the two-library layout'
-    Write-Utf8 (Join-Path $modTree 'patches\rexglue-sdk-stack.env') "ACTIVE_SDK_STACK=rexglue-sdk-v9.9`n"
-    $threw = $false
-    try { $null = Get-RexglueStackName $modTree } catch { $threw = $true }
-    Check $threw 'a selector that names a stack without a baseline is refused'
 } finally {
     if ($null -ne $savedEnv) { Restore-BuildEnvironment $savedEnv }
     $safeClean = Assert-SafeIsolatedPath $work $tempRoot $repoRoot

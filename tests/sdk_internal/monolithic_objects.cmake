@@ -1,0 +1,113 @@
+# Copies of SDK object libraries for an executable that links the object files of several SDK modules together: the
+# SDK's unit_tests (the benchmarks) and Crackdown's SDK-internal runtime tests. The module object files are compiled for
+# their DLLs, so they reference the other modules' symbols through __imp_ entries that this link resolves locally
+# (lld-link LNK4217), and rexxam and rexui both compile the stb_image implementation. A copy is compiled as the owner
+# of the modules it imports from, which removes the imports, and its stb_image copy is file-local. The shipped modules
+# and their object files are not changed.
+include_guard(GLOBAL)
+
+set(_crackdown_copied_properties
+    INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES LINK_LIBRARIES PRECOMPILE_HEADERS
+    CXX_STANDARD CXX_STANDARD_REQUIRED CXX_EXTENSIONS C_STANDARD POSITION_INDEPENDENT_CODE CXX_VISIBILITY_PRESET
+    VISIBILITY_INLINES_HIDDEN MSVC_RUNTIME_LIBRARY INTERPROCEDURAL_OPTIMIZATION)
+# LANGUAGE is not copied: reading it returns the language implied by the extension, and setting it makes CMake add -x c++.
+set(_crackdown_copied_source_properties
+    COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES SKIP_PRECOMPILE_HEADERS OBJECT_DEPENDS)
+
+# crackdown_monolithic_objects(<original> <copy> [DEFINITIONS <definition>...] [FILE_LOCAL_STB <source>])
+function(crackdown_monolithic_objects original copy)
+    cmake_parse_arguments(PARSE_ARGV 2 arg "" "FILE_LOCAL_STB" "DEFINITIONS")
+    if(TARGET ${copy})
+        return()
+    endif()
+    if(NOT TARGET ${original})
+        message(FATAL_ERROR "monolithic objects: ${original} does not exist; the SDK layout changed")
+    endif()
+    get_target_property(origin ${original} SOURCE_DIR)
+    get_target_property(sources ${original} SOURCES)
+    set(absolute)
+    foreach(source IN LISTS sources)
+        if(source MATCHES "^\\$<" OR IS_ABSOLUTE "${source}")
+            list(APPEND absolute "${source}")
+        else()
+            list(APPEND absolute "${origin}/${source}")
+        endif()
+    endforeach()
+    add_library(${copy} OBJECT EXCLUDE_FROM_ALL ${absolute})
+    foreach(property IN LISTS _crackdown_copied_properties)
+        get_target_property(value ${original} ${property})
+        if(NOT value STREQUAL "value-NOTFOUND")
+            set_property(TARGET ${copy} PROPERTY ${property} "${value}")
+        endif()
+    endforeach()
+    # SYSTEM is not a property of a target's own include directories; the SDK gives it to third-party code, whose
+    # warnings -Werror would otherwise turn into errors.
+    get_target_property(includes ${original} INCLUDE_DIRECTORIES)
+    foreach(directory IN LISTS includes)
+        if(directory MATCHES "/thirdparty/")
+            target_include_directories(${copy} SYSTEM PRIVATE "${directory}")
+        endif()
+    endforeach()
+    get_target_property(dependencies ${original} MANUALLY_ADDED_DEPENDENCIES)
+    if(dependencies)
+        add_dependencies(${copy} ${dependencies})
+    endif()
+    foreach(source IN LISTS absolute)
+        if(source MATCHES "^\\$<")
+            continue()
+        endif()
+        foreach(property IN LISTS _crackdown_copied_source_properties)
+            get_source_file_property(value "${source}" TARGET_DIRECTORY ${original} ${property})
+            if(NOT value STREQUAL "NOTFOUND")
+                set_source_files_properties("${source}" PROPERTIES ${property} "${value}")
+            endif()
+        endforeach()
+    endforeach()
+    if(arg_DEFINITIONS)
+        target_compile_definitions(${copy} PRIVATE ${arg_DEFINITIONS})
+    endif()
+    if(arg_FILE_LOCAL_STB)
+        set(stb_source "${origin}/${arg_FILE_LOCAL_STB}")
+        if(NOT EXISTS "${stb_source}")
+            message(FATAL_ERROR "monolithic objects: ${stb_source} is missing; the SDK layout changed")
+        endif()
+        set_property(SOURCE "${stb_source}" APPEND PROPERTY COMPILE_DEFINITIONS STB_IMAGE_STATIC)
+    endif()
+endfunction()
+
+# The copies one executable needs, by the object libraries it links. Only the object files that import from a linked
+# module need a copy; rexui needs one everywhere for its stb_image copy.
+function(crackdown_define_monolithic_objects)
+    crackdown_monolithic_objects(rexui-objects rexui-objects-monolithic FILE_LOCAL_STB overlay/image_decode.cpp)
+    if(WIN32)
+        crackdown_monolithic_objects(rexapp-objects rexapp-objects-monolithic DEFINITIONS REX_BUILDING_KERNEL)
+        if(TARGET rexcodegen-objects)
+            crackdown_monolithic_objects(rexcodegen-objects rexcodegen-objects-monolithic
+                                         DEFINITIONS REX_BUILDING_KERNEL REX_BUILDING_APP)
+        endif()
+        if(TARGET rexglue-objects)
+            crackdown_monolithic_objects(rexglue-objects rexglue-objects-monolithic DEFINITIONS REX_BUILDING_KERNEL)
+        endif()
+    endif()
+endfunction()
+
+# Replaces $<TARGET_OBJECTS:x> with the copy of x in the sources of a target, for every x that has a copy.
+function(crackdown_use_monolithic_objects target)
+    get_target_property(sources ${target} SOURCES)
+    get_target_property(origin ${target} SOURCE_DIR)
+    set(result)
+    foreach(source IN LISTS sources)
+        set(copy "")
+        if(source MATCHES "^\\$<TARGET_OBJECTS:([^>]+)>$")
+            set(copy "${CMAKE_MATCH_1}-monolithic")
+        endif()
+        if(copy AND TARGET "${copy}")
+            list(APPEND result "$<TARGET_OBJECTS:${copy}>")
+        elseif(source MATCHES "^\\$<" OR IS_ABSOLUTE "${source}")
+            list(APPEND result "${source}")
+        else()
+            list(APPEND result "${origin}/${source}")
+        endif()
+    endforeach()
+    set_property(TARGET ${target} PROPERTY SOURCES "${result}")
+endfunction()

@@ -23,6 +23,7 @@
 #include <rex/cli.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/kernel/recompiled_module.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/platform/thread.h>
@@ -36,6 +37,7 @@
 #include "kernel/xma/decoder.h"
 #include "setting_access.h"
 #include "object_app.h"
+#include "title_runtime_support.h"
 
 namespace {
 
@@ -524,7 +526,12 @@ int main() {
   const std::string root_argument = "--app.root=" + user_data.string();
   EXPECT(app.Init(rex::CLIArgList::Parse(std::vector<std::string>{root_argument})));
   EXPECT(crackdown::SetSettingText("title.entry", ""));
-  auto runtime = std::make_unique<TitleRuntime>(MakeImage());
+  rex::kernel::RecompiledModule code("crackdown_test_code", MakeImage());
+  auto runtime = crackdown::test::MakeTitleRuntime(code);
+  EXPECT(runtime);
+  if (!runtime) {
+    return 1;
+  }
   const auto loaded = runtime->Load();
   if (!loaded) {
     std::printf("title load failed: %s\n", loaded.error().message.c_str());

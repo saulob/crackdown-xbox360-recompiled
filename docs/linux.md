@@ -1,7 +1,7 @@
 # Linux and Steam Deck
 
 The Linux build is a native x86_64 program, not a Windows build under Proton or Wine. It uses the same code and the same
-launcher as the Windows build: ReXGlue SDK 0.14.0's Linux runtime and the Xenos GPU plugin's Vulkan backend, both built
+launcher as the Windows build: ReXGlue SDK 0.15.0's Linux runtime and the Xenos GPU plugin's Vulkan backend, both built
 with the project's patches. It ships as one AppImage, which is also the Steam Deck build.
 
 **Experimental.** The AppImage is built and checked by the project's scripts and the automated tests pass on Linux, but
@@ -130,23 +130,40 @@ warns when the build machine's glibc is newer and stops if any packaged library 
 [apt.llvm.org](https://apt.llvm.org), the GCC 13 runtime from the `ubuntu-toolchain-r/test` PPA, CMake 3.31.8 and the
 SDK's build dependencies. libdecor 0.2.2 and PipeWire 0.3.48 are not packaged for 20.04, so the script builds them from
 their pinned commits into `/usr/local`; SDL loads both at run time and needs only their headers to build the Wayland
-decoration and PipeWire audio backends, so the AppImage does not carry them. To make the environment in WSL:
+decoration and PipeWire audio backends, so the AppImage does not carry them. This is for a fresh, separate machine (CI or
+another PC); in `UbuntuBuild` (below) the script prints a pointer to `ub-doctor` and exits unless `UB_FORCE_SETUP=1`. To make
+such an environment in WSL:
 
 ```sh
-wsl --import CrackdownFocalBuild <folder> ubuntu-base-20.04.5-base-amd64.tar.gz
-wsl -d CrackdownFocalBuild -u root -- bash tools/setup-linux-build-env.sh
+wsl --import <name> <folder> ubuntu-base-20.04.5-base-amd64.tar.gz
+wsl -d <name> -u root -- bash tools/setup-linux-build-env.sh
 ```
 
 The base image is `ubuntu-base-20.04.5-base-amd64.tar.gz` from cdimage.ubuntu.com (SHA-256
 `60e216b60947653dc8989be3821380268315b99b2959c29882781541bfe5a426`); a Docker `ubuntu:20.04` container works the same way.
 
-The script copies the sources to `~/crackdown-linux-build` (set `CRACKDOWN_WORK` to change it), downloads the pinned
-ReXGlue SDK and appimagetool with their SHA-256 checks, builds the project's patched ReXGlue runtime and Vulkan GPU plugin
+The script copies the sources to `/var/lib/ubuntu-build/work/crackdown/release` in `UbuntuBuild` (`~/crackdown-linux-build`
+where `ub-run` does not exist; `CRACKDOWN_WORK` overrides both), downloads the pinned
+ReXGlue SDK and appimagetool with their SHA-256 checks (kept in the shared download cache `UB_DL_CACHE` when set), builds the project's patched ReXGlue runtime and Vulkan GPU plugin
 from source the first time and whenever the patches change (network access and the packages above), builds the AppImage
 runtime (below), builds the `linux-amd64-release` preset, checks that the AppDir holds no game files, saves, logs or local
 paths, and writes `dist/CrackdownRecompiled-v<version>-x86_64.AppImage` with its `.sha256` (`--out-dir DIR` writes them to
 DIR instead of `dist`). It publishes nothing. It prints the commit it was run on and says when the working tree has
 uncommitted changes.
+
+### WSL build environment (UbuntuBuild)
+
+- Every Linux/AppImage build of this project runs in the shared WSL distribution `UbuntuBuild` (Ubuntu 20.04, glibc 2.31, in
+  `M:\WSL\UbuntuBuild`), shared with the other projects: `wsl -d UbuntuBuild --exec /bin/bash tools/package-linux.sh`. The old
+  per-project distributions (`*FocalBuild`, `HcuJammyBuild`) are retired.
+- `tools/package-linux.sh` enters `ub-run --project crackdown --config release` by itself: its own build directory per
+  project and configuration (`$UB_WORK`, `/var/lib/ubuntu-build/work/crackdown/release`), a private `TMPDIR` removed when it
+  ends, at most 4 workers (`UB_JOBS`) and one build per project and configuration; different projects build in parallel.
+- Do not install packages or toolchains in `UbuntuBuild`: it is provisioned once for all projects (`ub-doctor` checks it). Do
+  not change `Ubuntu-24.04`.
+- Clean up only with `ub-gc` (dry run by default, respects the locks of other builds). Do not delete directories of
+  `/var/lib/ubuntu-build` or a global `/tmp`, and do not use `wsl --shutdown`, `--terminate` or `--unregister`.
+- `ub-run` is not an authorisation: building, including in WSL and in the background, still needs the user's explicit request.
 
 ### The AppImage runtime
 
@@ -166,9 +183,19 @@ runtime stops when FUSE cannot mount the AppImage:
 
 A build prints, and saves next to the runtime as `<runtime>.manifest`, what produced it. The runtime's static components and
 their licenses are listed in `THIRD-PARTY-LICENSES-LINUX.txt` inside the AppImage. The runtime is rebuilt only when the
-pins or the patch change.
+pins or the patch change. The pinned Alpine packages are no longer served, so the reviewed runtime cannot be rebuilt: when
+`UB_RUNTIME_STORE` is set, `tools/build-appimage-runtime.sh` first takes `<RUNTIME_SHA256>/runtime-x86_64` (and
+`runtime.manifest`) from that store, still checks it against the pinned SHA-256 and the version string, and keeps a verified
+runtime there with the same layout.
 
 For a plain build without packaging, with the SDK extracted into `tools/rexglue/linux-amd64`, `tools/build.sh`
 (`release`, `relwithdebinfo` or `debug`) builds the patched ReXGlue libraries when they are missing or out of date and then
 the `linux-amd64-<config>` preset into `out/build/<preset>`. `tools/test.sh` builds and runs the tests that need no game
 files, and the headless session runtime tests when the SDK and the codegen output are present.
+
+`tools/test.sh`, `tools/run-sdk-internal-test.sh` and `tools/run-sdk-benchmarks.sh` are compact runs: one progress area, the
+whole output in `out/logs/validation/run_NNN` and, when they end (also on failure, a block, a timeout or Ctrl+C),
+`crackdown-validation.zip` there, which the report ends by naming as `Share this file:`. The ZIP is made with `zip`, or
+`python3` when `zip` is missing. `tools/run-sdk-benchmarks.sh --repeat N --affinity auto|pcores|none` repeats a measurement
+and, on a hybrid CPU, pins only the benchmark command to the performance cores with `taskset`; `tools/benchmark_env.py` writes
+the record beside each CSV. Comparing CSV files needs `pwsh`: `tools/run-sdk-benchmarks.ps1 -Compare`.
