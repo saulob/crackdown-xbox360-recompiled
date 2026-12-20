@@ -91,14 +91,9 @@ constexpr FrameStep StepFromSeconds(double seconds) {
   return {seconds, float(seconds), seconds * kOriginalFrameRate};
 }
 
-// 30 and 60 present at the guest vblank, so a slow frame is already free of host pacing; this measures how far
-// behind it fell and compensates instead of letting a fixed per-call step turn the slowdown into slow motion. A
-// frame close to a whole number of the rate's own steps (within the tolerance) snaps to exactly that many, so
-// timer jitter does not perturb an on-time frame; a frame further off advances by the real interval, clamped to at
-// most kMaxCompensatedSteps steps so one huge stall cannot become one huge physics step. The gap between the step
-// taken and the real interval carries to the next frame (clamped to half a step), so sustained slow frames still
-// advance game time at the real rate instead of drifting into permanent debt, and a stall past the cap drops its
-// excess instead of being owed back. Adapted from Geometry Wars Retro Evolved 2's GameDeltaClock.
+// 30 and 60 present at the guest vblank, so a fixed step would turn every slow frame into slow motion. An on-time frame
+// snaps to whole steps, so timer jitter does not reach the simulation; the rest carries over, at most half a step, and a
+// stall past the cap is dropped. Adapted from Geometry Wars Retro Evolved 2's GameDeltaClock.
 inline constexpr int kMaxCompensatedSteps = 3;
 
 class CompensatedStepClock {
@@ -158,6 +153,10 @@ inline std::optional<float> FadeOverOriginalTicks(int32_t elapsed_updates, doubl
 inline float BlendPerOriginalStep(float alpha, double steps) {
   if (steps == 1.0 || !(steps > 0.0) || !(alpha > 0.0f) || !(alpha < 1.0f)) {
     return alpha;
+  }
+  // Co-op's 60 FPS step: a square root rounds alike on Windows and Linux, which the math library does not promise.
+  if (steps == 0.5) {
+    return float(1.0 - std::sqrt(1.0 - double(alpha)));
   }
   return float(-std::expm1(steps * std::log1p(-double(alpha))));
 }

@@ -898,8 +898,9 @@ function ConvertTo-ScriptArguments($Bound) {
         if ($key -in 'Verbose', 'Debug') { continue }
         $value = $Bound[$key]
         if ($value -is [switch]) { if ($value) { "-$key" } continue }
+        # powershell -File binds one value per name, so a list travels as one value.
         "-$key"
-        foreach ($item in @($value)) { "$item" }
+        @($value) -join ','
     }
 }
 

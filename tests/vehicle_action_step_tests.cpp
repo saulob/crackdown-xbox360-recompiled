@@ -96,6 +96,19 @@ void TestResetForgetsPendingTime() {
   CHECK(clock.Step(2, 0.016f) == 0.0f);
 }
 
+// Co-op: the title's own step at 30 FPS; at 60 both PCs run the action on the same shared ticks, with all of the time.
+void TestLockstepFollowsTheSharedTick() {
+  for (uint32_t tick = 0; tick < 8; ++tick) {
+    CHECK(LockstepVehicleStep(0.033f, 1.0, tick) == 0.033f);
+    CHECK(LockstepVehicleStep(0.016f, 0.5, tick) == (tick % 2 ? 0.0f : 0.032f));
+  }
+  double action = 0.0;
+  for (uint32_t tick = 1000; tick < 1060; ++tick) {
+    action += LockstepVehicleStep(1.0f / 60.0f, 0.5, tick);
+  }
+  CHECK(std::fabs(action - 1.0) < 1e-5);
+}
+
 }  // namespace
 
 int main() {
@@ -106,5 +119,6 @@ int main() {
   TestVehiclesAreIndependent();
   TestDegenerateStepsPassThrough();
   TestResetForgetsPendingTime();
+  TestLockstepFollowsTheSharedTick();
   return check::Finish("vehicle_action_step_tests");
 }

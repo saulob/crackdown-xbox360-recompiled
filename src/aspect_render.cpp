@@ -47,6 +47,12 @@ double ActiveMarkerScale() {
   return base ? fov::MarkerScale(base, Layout(), scale) : 1.0;
 }
 
+double ActiveMarkerAspectScale() {
+  const std::optional<double> aspect = ActiveCameraAspect();
+  uint8_t* base = aspect ? guest::Membase() : nullptr;
+  return base ? fov::MarkerAspectScale(base, Layout(), *aspect) : 1.0;
+}
+
 struct PendingFontTransform {
   uint8_t* rows = nullptr;
   uint32_t backup[8] = {};
@@ -139,7 +145,7 @@ void crackdown_hud_restore_vertices() {
 // f0, and the camera one where the lock-on reticle stores f0/f13): the marker is moved so the fit lands it back on its
 // world position.
 void crackdown_hud_marker_x(PPCRegister& x) {
-  if (const double scale = crackdown::ActiveMarkerScale(); scale != 1.0) {
+  if (const double scale = crackdown::ActiveMarkerScale() * crackdown::ActiveMarkerAspectScale(); scale != 1.0) {
     x.f64 = double(float(crackdown::fov::RescaledPosition(x.f64, crackdown::kUiFrameWidth * 0.5, scale)));
   }
   const crackdown::UiFit fit = crackdown::ActiveUiFit();
@@ -307,6 +313,13 @@ void crackdown_xui_picture_matrix(PPCRegister& device, PPCRegister& rows) {
   crackdown::FitPixelMatrix(rex::memory::GuestPtr<uint8_t*>(base, rows.u32), fit);
   static std::once_flag logged;
   std::call_once(logged, [] { REXLOG_INFO("XUI vehicle picture: fitted to the 16:9 frame"); });
+}
+
+// Codegen hook after the camera's frustum and projection builders load the picture's aspect.
+void crackdown_simulated_camera_aspect(PPCRegister& aspect) {
+  if (uint8_t* base = crackdown::guest::Membase()) {
+    aspect.f64 = crackdown::fov::SimulatedAspect(base, crackdown::Layout(), aspect.f64);
+  }
 }
 
 // The camera constructor is the only writer of the camera aspect the view and projection builders read. Replaces the

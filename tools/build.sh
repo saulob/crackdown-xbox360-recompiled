@@ -13,7 +13,11 @@
 # one ZIP to share (also after a failure). Guest code (generated/default and generated/tu6) comes from tools/codegen.ps1
 # on Windows; it is only checked here. See docs/linux.md.
 set -euo pipefail
-[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project crackdown --config "${1:-release}" -- bash "$0" "$@"
+if [[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]]; then
+  runner_config=release
+  for argument in "$@"; do case "$argument" in relwithdebinfo | debug) runner_config="$argument" ;; esac; done
+  exec /opt/ubuntu-build/bin/ub-run --project crackdown --config "$runner_config" -- bash "$0" "$@"
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATCHED="$ROOT/tools/build-patched-rexruntime.sh"
@@ -42,11 +46,12 @@ esac
 PRESET="linux-amd64-$NAME"
 [ "$(uname -s)" = Linux ] || fail "builds on Linux only (tools\\build.ps1 is the Windows script)"
 
-if [[ -z ${CRACKDOWN_VALIDATION_CHILD:-} && ( $VERBOSE = 1 || -z ${CI:-} ) ]]; then
+if [[ -z ${CRACKDOWN_VALIDATION_CHILD:-} && ( $VERBOSE = 1 || $VALIDATE_ALL = 1 || -z ${CI:-} ) ]]; then
   root="$ROOT"
   # shellcheck source=_validation.sh
   . "$ROOT/tools/_validation.sh"
   validation_verbose=$VERBOSE
+  [ -z "${CI:-}" ] || validation_verbose=1
   trap validation_abort EXIT
   trap 'exit 130' INT TERM HUP
   child_args=()

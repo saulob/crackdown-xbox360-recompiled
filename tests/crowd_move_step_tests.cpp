@@ -74,6 +74,9 @@ void TestSmoothingBlend() {
     CHECK(BlendPerOriginalStep(kAlpha, steps) == kAlpha);
   }
   CHECK(BlendPerOriginalStep(0.0f, 0.5) == 0.0f && BlendPerOriginalStep(1.0f, 0.5) == 1.0f);
+  for (const float alpha : {0.05f, 0.3f, 0.9f}) {
+    CHECK(BlendPerOriginalStep(alpha, 0.5) == float(1.0 - std::sqrt(1.0 - double(alpha))));
+  }
   // Blending toward a steady target for N updates leaves the same gap whatever the update length.
   for (const double steps : {0.125, 0.25, 0.5, 2.0, 3.0}) {
     const float alpha = BlendPerOriginalStep(kAlpha, steps);
@@ -200,6 +203,29 @@ void TestTimingStandsAsideInLockstep() {
   CHECK(VelocityAfter(timing, 1.0) == VelocityAfter(fresh, 1.0));
 }
 
+// Co-op at 60 FPS: the crowd keeps the title's speed, and two PCs that start a session alike stay bit identical.
+void TestTimingCorrectsTheLockstepHalfStep() {
+  CrowdTiming host;
+  CrowdTiming joiner;
+  VelocityAfter(joiner, 0.25);
+  host.SetLockstep(true);
+  joiner.SetLockstep(true);
+  VelocityAfter(joiner, 0.5);
+  host.Clear();
+  joiner.Clear();
+  CrowdTiming solo;
+  for (int update = 0; update < 4; ++update) {
+    const float expected = VelocityAfter(solo, 0.5);
+    CHECK(VelocityAfter(host, 0.5) == expected);
+    CHECK(VelocityAfter(joiner, 0.5) == expected);
+  }
+  FakeContext ctx{};
+  ctx.r31.u32 = kPed;
+  ctx.v13 = {{0.05f, 0.05f, 0.05f, 0.05f}};
+  host.Smooth(ctx, 0.5);
+  CHECK(std::fabs(ctx.v13.f32[0] - BlendPerOriginalStep(0.05f, 0.5)) < 1e-7f);
+}
+
 void TestTimingLockstepTransitionsDropState() {
   CrowdTiming timing;
   CrowdTiming fresh;
@@ -218,6 +244,7 @@ int main() {
   TestTimingSpawnStartsClean();
   TestTimingStandsAsideInLockstep();
   TestTimingLockstepTransitionsDropState();
+  TestTimingCorrectsTheLockstepHalfStep();
   TestSmoothingBlend();
   TestArrivalCountConsumption();
   TestVelocityRatioAndBook();

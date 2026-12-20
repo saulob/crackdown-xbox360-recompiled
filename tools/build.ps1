@@ -43,6 +43,7 @@ if ($Linux) {
     $unsupported = @('Run', 'Clean', 'Target', 'NoIntro', 'SkipLauncher', 'BuildDir') | Where-Object { $PSBoundParameters.ContainsKey($_) }
     if ($unsupported) { Write-Host "ERROR: -Linux does not take -$($unsupported -join ', -')." -ForegroundColor Red; exit 1 }
 }
+if ($Run -and $ValidateAll) { Write-Host 'ERROR: -ValidateAll does not take -Run.' -ForegroundColor Red; exit 1 }
 if (-not ($env:CRACKDOWN_VALIDATION_CHILD -or $Run)) {
     . (Join-Path $PSScriptRoot '_validation.ps1')
     $plain = $showVerbose -or [bool]$env:CI
@@ -62,6 +63,7 @@ if (-not ($env:CRACKDOWN_VALIDATION_CHILD -or $Run)) {
         $steps += , @('Windows build', 'WINDOWS', ($buildScript + @(ConvertTo-ScriptArguments $buildBound)), 'windows-build.log', (Get-BlockedValidationJudge))
         $steps += , @('Windows tests', 'WINDOWS', ($testScript + @('-RuntimeConfig', $Config)), 'windows-tests.log', (Get-TestsValidationJudge))
     }
+    foreach ($name in 'Clean', 'Target', 'NoIntro', 'SkipLauncher', 'BuildDir', 'Jobs') { $null = $buildBound.Remove($name) }
     $steps += , @('Linux build', 'LINUX', ($buildScript + @(ConvertTo-ScriptArguments $buildBound) + '-Linux'), 'linux-build.log', (Get-BlockedValidationJudge))
     $steps += , @('Linux tests', 'LINUX', ($testScript + '-Linux'), 'linux-tests.log', (Get-TestsValidationJudge))
     Start-Validation 'Crackdown validation' "build.ps1 -ValidateAll$(if ($Linux) { ' -Linux' })$(if ($Config -ne 'Release') { " -Config $Config" })" @($steps | ForEach-Object { $_[0] }) $plain
@@ -172,26 +174,25 @@ try {
     Import-BuildEnvironment $Toolchain
     if ($Clean -and (Test-Path -LiteralPath $BuildDir)) {
         Write-Host 'Cleaning build (keeping build\user_data)...'
-        Get-ChildItem -LiteralPath $BuildDir -Force | Where-Object { $_.Name -ne 'user_data' } | Remove-Item -Recurse -Force
+        $cleanDir = Assert-CleanableBuildDir $BuildDir $Root
+        Get-ChildItem -LiteralPath $cleanDir -Force | Where-Object { $_.Name -ne 'user_data' } | Remove-Item -Recurse -Force
     }
 
     $cacheFile = Join-Path $BuildDir 'CMakeCache.txt'
     $cache = Read-CMakeCache $BuildDir
     $problems = @(Get-CMakeCacheProblems $cache $Config $Toolchain $Layout.SdkDir)
-    $configured = (Test-Path -LiteralPath (Join-Path $BuildDir 'build.ninja')) -and ($cache.Count -gt 0) -and ($problems.Count -eq 0)
-    if (-not $configured) {
-        if ($problems.Count -and (Test-Path -LiteralPath $cacheFile)) {
-            Write-Host "Reconfiguring: $($problems -join '; ')"
-            Remove-Item -LiteralPath $cacheFile -Force
-        }
-        Write-Host "==> Configuring Crackdown $Config"
-        & $Toolchain.CMake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" `
-            "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)" "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)" `
-            "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)" "-Drexglue_DIR:PATH=$($Layout.SdkConfigDir)"
-        if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
-        $problems = @(Get-CMakeCacheProblems (Read-CMakeCache $BuildDir) $Config $Toolchain $Layout.SdkDir)
-        if ($problems.Count) { throw "CMake is not configured for this build: $($problems -join '; ')" }
+    if ($problems.Count -and (Test-Path -LiteralPath $cacheFile)) {
+        Write-Host "Reconfiguring: $($problems -join '; ')"
+        Remove-Item -LiteralPath $cacheFile -Force
     }
+    # Every build configures: the revision compiled into the program is read then, and no file dependency covers it.
+    Write-Host "==> Configuring Crackdown $Config"
+    & $Toolchain.CMake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" `
+        "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)" "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)" `
+        "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)" "-Drexglue_DIR:PATH=$($Layout.SdkConfigDir)"
+    if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
+    $problems = @(Get-CMakeCacheProblems (Read-CMakeCache $BuildDir) $Config $Toolchain $Layout.SdkDir)
+    if ($problems.Count) { throw "CMake is not configured for this build: $($problems -join '; ')" }
     if (Test-BuildGraphRunsCodegen $BuildDir) { throw 'The build graph runs ReXGlue codegen. Only tools\codegen.ps1 may run it.' }
 
     $jobPlan = Get-BuildJobLimit -RequestedJobs $Jobs -AvailableMemoryMB (Get-AvailableMemoryMB) -EnvOverride "$($env:CRACKDOWN_BUILD_JOBS)"

@@ -305,7 +305,9 @@ void crackdown::hooks::FrameLoop(PPCContext& ctx, uint8_t* base, GuestFunction o
   const int selected_rate = SelectedFrameRate();
   const bool peer_present = lockstep && !g_agreement.agreed() && crackdown::CoopPeerPresent();
   const int peer_rate = peer_present ? crackdown::PeerCoopFrameRate() : 0;
+  const bool was_agreed = g_agreement.agreed();
   const int agreed = g_agreement.Update(session, selected_rate, peer_rate);
+  if (agreed && !was_agreed) g_crowd.Clear();
   g_session_ready = !lockstep || !peer_present || agreed != 0;
   g_session_rate = lockstep ? (agreed ? agreed : crackdown::coop::RateForSetting(selected_rate)) : selected_rate;
   LogFrameRate(lockstep, selected_rate, g_session_rate, g_session_ready);

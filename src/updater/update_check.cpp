@@ -17,6 +17,7 @@
 #endif
 #include <windows.h>
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -47,7 +48,7 @@ class FileLock {
   FileLock(const std::filesystem::path& path, const std::function<bool()>& cancelled) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kLockWaitMs);
     while (!TryLock(path)) {
-      if ((cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline) {
+      if (!busy_ || (cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline) {
         return;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -79,13 +80,16 @@ class FileLock {
   bool TryLock(const std::filesystem::path& path) {
 #if defined(_WIN32)
     handle_ = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    busy_ = handle_ == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
     return handle_ != INVALID_HANDLE_VALUE;
 #else
     const int fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0) {
+      busy_ = false;
       return false;
     }
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+      busy_ = errno == EWOULDBLOCK || errno == EINTR;
       close(fd);
       return false;
     }
@@ -94,6 +98,7 @@ class FileLock {
 #endif
   }
 
+  bool busy_ = false;
 #if defined(_WIN32)
   HANDLE handle_ = INVALID_HANDLE_VALUE;
 #else
@@ -225,7 +230,8 @@ bool Evaluate(const UpdateCheckRequest& request, const std::string& json, Update
   }
   const ReleaseAsset* asset = FindAsset(release, name);
   if (!asset) {
-    Fail(result, CheckFailure::kInvalidResponse, "The latest release does not include " + name + ".");
+    Fail(result, CheckFailure::kInvalidResponse, "The latest release has no package for this system yet.");
+    result.diagnostic += " missing=" + name;
     return true;
   }
   if (!UrlAllowed(asset->download_url, request.allowed_hosts, request.download_url_prefix)) {
@@ -335,7 +341,7 @@ UpdateCheckResult CheckForUpdate(const UpdateCheckRequest& request, const Releas
   if (!cache.body.empty() && cache.checked_at <= now && now - cache.checked_at < kReleaseCacheSeconds &&
       cache.blocked_by == CheckFailure::kNone) {
     result.diagnostic = "source=cache age=" + std::to_string(now - cache.checked_at);
-    if (Evaluate(request, cache.body, result)) {
+    if (Evaluate(request, cache.body, result) && result.error.empty()) {
       return result;
     }
     result = {};
@@ -365,6 +371,11 @@ UpdateCheckResult CheckForUpdate(const UpdateCheckRequest& request, const Releas
       result.retry_at = now + kServerCooldown;
       return Unanswered(request, cache, std::move(result));
     }
+    // A release whose files are still being uploaded must not be remembered.
+    if (!result.error.empty()) {
+      result.retry_at = now + kServerCooldown;
+      return result;
+    }
     if (writable) {
       const std::string etag = HeaderValue(response.headers, "etag");
       cache = {etag.empty() && unchanged ? cache.etag : etag, body, now, 0, CheckFailure::kNone};
@@ -375,7 +386,8 @@ UpdateCheckResult CheckForUpdate(const UpdateCheckRequest& request, const Releas
 
   const Verdict verdict = Classify(response, now);
   const long long retry_at = now + std::min(verdict.cooldown, kMaxCooldownSeconds);
-  Fail(result, verdict.failure);
+  const bool no_curl = response.status == 0 && response.error.rfind("curl is needed", 0) == 0;
+  Fail(result, verdict.failure, no_curl ? response.error : std::string());
   result.retry_at = retry_at;
   if (writable && verdict.shared) {
     cache.blocked_until = retry_at;

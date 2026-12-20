@@ -13,20 +13,26 @@ constexpr float ScaleLedgeSnapDown(float height_pull, double steps) {
   return steps > 0.0 && steps < 1.0 ? height_pull * float(steps) : height_pull;
 }
 
+// base^steps. Co-op's 60 FPS half step takes a square root, which rounds alike on Windows and Linux; std::pow does not
+// promise to.
+inline float PowSteps(float base, double steps) {
+  return steps == 0.5 ? std::sqrt(base) : std::pow(base, float(steps));
+}
+
 // The ground snap decays its height blend by c and closes a fraction a of the gap once per step: c^steps and
 // 1 - (1 - a)^steps per update.
 inline float ScaleGroundSnapDecay(float decay, double steps) {
   if (!(steps > 0.0) || steps == 1.0 || !(decay > 0.0f)) {
     return decay;
   }
-  return std::pow(decay, float(steps));
+  return PowSteps(decay, steps);
 }
 
 inline float ScaleGroundSnapLerp(float fraction, double steps) {
   if (!(steps > 0.0) || steps == 1.0 || !(fraction > 0.0f) || fraction >= 1.0f) {
     return fraction;
   }
-  return 1.0f - std::pow(1.0f - fraction, float(steps));
+  return 1.0f - PowSteps(1.0f - fraction, steps);
 }
 
 // Windows counted in frame-counter ticks, one per update, keep their length in 1/30 s steps.

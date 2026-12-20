@@ -488,3 +488,17 @@ address = 0x823105B0
 name = "crackdown_grenade_throw_spent"
 registers = ["r31"]
 after_instruction = false
+
+# Co-op simulates both players' cameras on both PCs, so the frustum and projection builders use the title's 16:9 there
+# whatever picture each PC draws.
+[[midasm_hook]]
+address = 0x82295DB0
+name = "crackdown_simulated_camera_aspect"
+registers = ["f12"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822967F4
+name = "crackdown_simulated_camera_aspect"
+registers = ["f13"]
+after_instruction = true

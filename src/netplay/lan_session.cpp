@@ -171,8 +171,8 @@ void LanSession::Drain(UdpTransport& socket) {
 std::string LanSession::Mismatch(const uint8_t* packet) const {
   if (packet[kAtBuild] != identity_.build || packet[kAtPool] != identity_.pool) return "version_mismatch";
   const uint32_t content = LoadBE32(packet, kAtContent);
-  if (content & online::kContentUnverified) return "content_unverified";
-  return std::string(online::ContentReasonCode(online::CompareContent(identity_.content, true, content)));
+  const bool verified = (content & online::kContentUnverified) == 0;
+  return std::string(online::ContentReasonCode(online::CompareContent(identity_.content, verified, content)));
 }
 
 int LanSession::SlotOf(uint64_t instance) const {

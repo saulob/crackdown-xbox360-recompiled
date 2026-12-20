@@ -332,6 +332,22 @@ function Get-CMakeCacheProblems($Cache, [string]$Config, $Toolchain, [string]$Sd
     return $problems
 }
 
+# The folder -Clean may empty: strictly inside the repository, reached without a link, and a CMake build tree or empty.
+function Assert-CleanableBuildDir([string]$BuildDir, [string]$RepoRoot) {
+    if (-not $BuildDir -or -not $BuildDir.Trim()) { throw 'Refusing to clean an empty path' }
+    $full = Get-NormalizedPath $BuildDir
+    if (-not (Test-PathUnder $full $RepoRoot)) { throw "Refusing to clean $full`: it is not a folder inside the repository" }
+    $top = $full.Substring((Get-NormalizedPath $RepoRoot).Length + 1).Split('\')[0]
+    if ($top -in '.git', '.claude') { throw "Refusing to clean $full`: $top is protected" }
+    for ($dir = $full; (Test-PathUnder $dir $RepoRoot); $dir = [IO.Path]::GetDirectoryName($dir)) {
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing to clean $full`: $dir is a link" }
+    }
+    $left = @(Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -ne 'user_data' })
+    if ($left.Count -and -not (@($left.Name) -match '^(CMakeCache\.txt|CMakeFiles|build\.ninja)$')) { throw "Refusing to clean $full`: it is not a CMake build folder" }
+    return $full
+}
+
 # True when the generated Ninja graph runs ReXGlue codegen.
 function Test-BuildGraphRunsCodegen([string]$BuildDir) {
     $ninja = Join-Path $BuildDir 'build.ninja'

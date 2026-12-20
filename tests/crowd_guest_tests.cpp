@@ -651,17 +651,22 @@ void TestLockstepIsBitIdentical() {
   CHECK(original.size() == 450);
   CHECK(corrected == original);
   CHECK(peer == corrected);
-  const std::vector<uint64_t> high = [] {
+  const auto run_at_60 = [](bool lockstep) {
     Reset(4);
     g.mode = Mode::kCorrected;
+    g.timing->SetLockstep(lockstep);
     std::vector<uint64_t> trace;
     for (const double steps : Schedule(60, 15.0)) {
       Update(steps);
       trace.push_back(StateHash());
     }
+    g.timing->SetLockstep(false);
     return trace;
-  }();
+  };
+  const std::vector<uint64_t> high = run_at_60(true);
   CHECK(high.size() == 900);
+  CHECK(run_at_60(true) == high);
+  CHECK(run_at_60(false) == high);  // co-op at 60 FPS keeps the single player speed
   std::printf("%s lockstep   %zu updates: original, corrected and second peer traces identical = %d\n", Build(),
               original.size(), int(corrected == original && peer == corrected));
 }

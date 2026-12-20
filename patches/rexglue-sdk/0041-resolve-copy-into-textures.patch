@@ -178,7 +178,7 @@ index 70d467c..daf4a77 100644
  
    struct OwnershipRange {
 diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
-index 8f92148..e3219d1 100644
+index 8f92148..3938d31 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.cpp
 +++ b/src/gpu/xenos/pipeline/texture/cache.cpp
 @@ -181,6 +181,20 @@ u32 TextureCache::GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle)
@@ -207,7 +207,7 @@ index 8f92148..e3219d1 100644
                 i64{pending_load.load_base ? texture.GetGuestBaseSize() : 0u} +
                     i64{pending_load.load_mips ? texture.GetGuestMipsSize() : 0u});
 +  if (pending_load.load_base) {
-+    texture.SetContentRedBlueSwapped(false);
++    SetTextureRedBlueSwapped(texture, false);
 +  }
  
    // Scaled resolves are watched too, to detect CPU reuse of the memory.
@@ -246,7 +246,7 @@ index 8f92148..e3219d1 100644
            any_sign_is_not_signed != any_sign_was_not_signed ||
            any_sign_is_signed != any_sign_was_signed) {
          bindings_changed |= index_bit;
-@@ -419,11 +438,76 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+@@ -419,11 +438,81 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
        }
      }
    }
@@ -306,16 +306,21 @@ index 8f92148..e3219d1 100644
 +  return count;
 +}
 +
-+void TextureCache::EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped) {
-+  if (texture.IsContentRedBlueSwapped() != red_blue_swapped) {
-+    // The texture stays valid, so RequestTextures would keep the bindings' old swizzle.
-+    for (u32 i = 0; i < xenos::kTextureFetchConstantCount; ++i) {
-+      if (texture_bindings_[i].texture == &texture) {
-+        texture_bindings_in_sync_ &= ~(UINT32_C(1) << i);
-+      }
++void TextureCache::SetTextureRedBlueSwapped(Texture& texture, bool swapped) {
++  if (texture.IsContentRedBlueSwapped() == swapped) {
++    return;
++  }
++  // The texture is valid again, so RequestTextures would keep the old swizzle of its other bindings.
++  for (u32 i = 0; i < xenos::kTextureFetchConstantCount; ++i) {
++    if (texture_bindings_[i].texture == &texture) {
++      texture_bindings_in_sync_ &= ~(UINT32_C(1) << i);
 +    }
 +  }
-+  texture.SetContentRedBlueSwapped(red_blue_swapped);
++  texture.SetContentRedBlueSwapped(swapped);
++}
++
++void TextureCache::EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped) {
++  SetTextureRedBlueSwapped(texture, red_blue_swapped);
 +  texture.MarkAsUsed();
 +  texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
 +}
@@ -324,7 +329,7 @@ index 8f92148..e3219d1 100644
    switch (dimension) {
      case xenos::DataDimension::k1D:
 diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
-index 0e68e2d..b84e6d6 100644
+index 0e68e2d..9fa12dc 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.h
 +++ b/src/gpu/xenos/pipeline/texture/cache.h
 @@ -24,6 +24,7 @@
@@ -361,10 +366,11 @@ index 0e68e2d..b84e6d6 100644
  
      // Accessed within the global critical region to synchronize with shared memory.
      bool base_outdated_ = false;
-@@ -463,6 +469,10 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -463,6 +469,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
    /** Called when a texture binding changes, for the implementation to update dependent state. */
    virtual void UpdateHostTextureBindings(u32 /*fetch_constant_mask*/) {}
  
++  void SetTextureRedBlueSwapped(Texture& texture, bool swapped);
 +  u32 FindResolveCopyTargets(const draw_state::ResolveTextureCopy& copy, Texture** targets_out,
 +                             u32 max_targets);
 +  void EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped);

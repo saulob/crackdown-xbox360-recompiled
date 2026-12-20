@@ -180,7 +180,7 @@ WINDOWS_ROOT=""
 if command -v wslpath >/dev/null 2>&1; then WINDOWS_ROOT="$(wslpath -m "$ROOT" 2>/dev/null || true)"; fi
 problems=0
 problem() { echo "  $*" >&2; problems=$((problems + 1)); }
-bash "$ROOT/tools/check-appdir-files.sh" "$APPDIR" "$ROOT" "$WORK" "$HOME" "$(dirname "$ROOT")/" "${WINDOWS_ROOT:-}" '/crackdown-linux-build/' ||
+bash "$ROOT/tools/check-appdir-files.sh" "$APPDIR" "$ROOT" "$WORK" "$HOME" "$(dirname "$ROOT")/" "${WINDOWS_ROOT:-}" "${WINDOWS_ROOT//\//\\}" "${UB_PROJECT_CACHE:-}" '/crackdown-linux-build/' ||
   problems=$((problems + 1))
 EXPECTED=".DirIcon
 AppRun

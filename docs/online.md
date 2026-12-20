@@ -146,6 +146,13 @@ anything reaches the service.
   error 8 of a run the log gets the checksum manager's own values (`[XSESSION]`), to compare between the two players' logs.
   `host aborts the network game` and `the host ended the network game (message 173)` mark the host's abort, which the
   other player reports as network error 0; `network screen leaves` names the frontend screen state that started it.
+- **Local picture settings:** the field of view and the aspect ratio change only what each PC draws. The game decides from
+  every player's camera how often and how precisely a character is simulated, so in co-op that test sees the original
+  70 degrees and 16:9 on both PCs (`src/field_of_view.h`, `crackdown_simulated_camera_aspect`). Render resolution,
+  anti-aliasing, filtering and language are never read by the simulation, and none of these settings is compared or sent.
+- **60 FPS step corrections:** co-op at 60 uses the same corrections as single-player 60, from shared state only: the
+  vehicle action runs on every second shared frame number, the crowd hooks start from empty state when the rate is agreed,
+  and the half-step factors use a square root, which rounds alike on Windows and Linux. At 30 the title's own code runs.
 - **Ocean in co-op:** below the wave band the game's water height adds two wave layers it reads from GPU-rendered
   textures, and the renderer copies those back without waiting for the GPU, so two PCs read different bytes and the
   sync check fails near the water (network error 8). In co-op the water height is the calm surface on both PCs, the

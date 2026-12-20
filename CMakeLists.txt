@@ -357,12 +357,15 @@ message(STATUS "Crackdown code revision: ${CRACKDOWN_CODE_REVISION}")
 target_link_libraries(crackdown PRIVATE trg::launcher SDL3::SDL3-shared crackdown::rexhid crackdown::rexui crackdown::rexfilesystem)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
-    CRACKDOWN_CODE_REVISION="${CRACKDOWN_CODE_REVISION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
     CRACKDOWN_BUILD_CONFIG="$<CONFIG>"
     CRACKDOWN_RUNTIME_FINGERPRINT="${CRACKDOWN_RUNTIME_FINGERPRINT_VALUE}"
     # CD_UPDATE_TEST* environment overrides for manual updater testing; release packages are built as Release.
     $<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>)
+
+# Only the users of build_revision.h: the revision changes with every commit and must not recompile the rest.
+set_property(SOURCE src/main.cpp src/crash_report.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS CRACKDOWN_CODE_REVISION="${CRACKDOWN_CODE_REVISION}")
 
 if(WIN32)
     target_link_libraries(crackdown PRIVATE shcore synchronization dxgi dbghelp winhttp ws2_32 bcrypt iphlpapi)

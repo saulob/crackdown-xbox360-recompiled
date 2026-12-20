@@ -225,6 +225,8 @@ site,crackdown_xui_figure_fill_restore,8270A160,82793450,38210070,38210070,,,XUI
 site,crackdown_xui_element_opacity,826E9E24,8277307C,480213ED,48021485,,,XUI element render state: bl XuiRenderSetColorFactor(r3 dc, r4 factor) with r31 = element
 site,crackdown_grenade_throw_decision,82310538,8234353C,2B0A0000,2B0A0000,,,throw action keep-grenade bit test; r11 component; r31 equipped; r30 thrown; reserve +1316 spent after it
 site,crackdown_grenade_throw_spent,823105B0,823435B4,817C0010,817C0010,,,join after the throw action spent or kept the equipped grenade
+site,crackdown_simulated_camera_aspect,82295DB0,822BE4E8,C184A498,C184ACB8,,,frustum builder loads the picture aspect: lfs f12
+site,crackdown_simulated_camera_aspect,822967F4,822BEF2C,C1A7A498,C1A7ACB8,,,projection builder loads the picture aspect: lfs f13
 fn,online live signin state,82744758,827CDB20,,,4,4,import thunk of XamUserGetSigninState; identical code; ratio 1.00
 fn,online live check privilege,82744760,827CDB28,,,144,144,calls XamGetSystemVersion/XamUserGetSigninState/XamUserCheckPrivilege; identical code; ratio 1.00
 fn,online live get xuid,82744B50,827CDF18,,,80,80,calls XamUserGetXUID; identical code; ratio 1.00

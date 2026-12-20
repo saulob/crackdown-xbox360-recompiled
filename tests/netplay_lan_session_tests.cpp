@@ -226,13 +226,15 @@ void TestIncompatibleCopies() {
   struct Case {
     LanIdentity joiner;
     const char* reason;
+    LanIdentity host = Identity();
   };
   const Case cases[] = {{Identity(60, 0, 0, 2), "version_mismatch"},
                         {Identity(60, 0, 1), "version_mismatch"},
                         {Identity(60, on::kContentFourPlay), "content_mismatch"},
-                        {Identity(60, on::kContentUnverified), "content_unverified"}};
+                        {Identity(60, on::kContentUnverified), "content_unverified"},
+                        {Identity(), "content_unknown", Identity(60, on::kContentUnverified)}};
   for (const Case& each : cases) {
-    Pc host(10, Identity()), joiner(20, each.joiner);
+    Pc host(10, each.host), joiner(20, each.joiner);
     const uint32_t search = joiner.Datagrams(kSearchPort);
     joiner.Broadcast(search, Search(kSystemLinkQuery));
     Settle({&host, &joiner});

@@ -15,7 +15,7 @@ no environment variable, no renamed folder, no SDK path, no `wsl.exe`, distribut
 
 On Linux itself the equivalents are `bash tools/build.sh`, `bash tools/test.sh` and `bash tools/package-linux.sh`; the
 PowerShell commands only choose a WSL distribution and call those scripts, so the Linux logic exists once (`tools\_wsl.ps1`).
-The distribution is chosen by what it has: the build tools (clang-20, lld-20, cmake, ninja, git, rsync, binutils), the
+The distribution is chosen by what it has: the build tools (clang-20, lld-20, cmake, ninja, git, binutils), the
 oldest glibc (the AppImage needs 2.31 or older, and packaging refuses anything newer), and the shared build runner when
 present. `CRACKDOWN_WSL_DISTRO` selects one on purpose; it is still checked and never replaced silently. When no distribution
 fits, the Linux step is BLOCKED with the reason and the run exits 2, never 0.
@@ -60,7 +60,7 @@ filesystem, so the 18-minute first preparation of run_041 is mostly that. Withou
 
 Test selection: `-Group`, `-Filter` (`tools/test.sh [FILTER...]`). A filter is a regular expression on the group name;
 words and commas are alternatives (`crash_report_tests,crackdown_log_abi_runtime_tests`), so no pipe has to pass through
-a shell, PowerShell or `wsl.exe`. `test.ps1 -Linux` takes only `-Filter`. `-Group issue39`, `-Group issue43` and `-Group issue45` select the regression suites of those issues.
+a shell, PowerShell or `wsl.exe`. `test.ps1 -Linux` takes `-Filter`, `-Incremental` and `-Fresh`. `-Group issue39`, `-Group issue43` and `-Group issue45` select the regression suites of those issues.
 Benchmarks are separate: `.\tools\test.ps1 -Benchmark`, `bash tools/test.sh --benchmark`.
 
 ## Advanced
@@ -114,6 +114,9 @@ Functions whose code changed since the profile was made are optimized without it
 control-flow hash, and the build silences the out-of-date warnings), so a stale profile only means less optimization,
 never a failed build. Static functions are named with their source path, so their part of the profile only applies to a
 clone at the same path as the one it was made in; member and other external functions match anywhere.
+
+The current profile was recorded before SDK v0.12 renamed `rex::graphics` to `rex::gpu`. None of its SDK functions match
+any more, so today it optimizes almost nothing; it needs a new recording on the current runtime.
 
 ## Tests, launcher and packaging
 

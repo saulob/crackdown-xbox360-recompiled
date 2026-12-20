@@ -184,10 +184,10 @@ case "${1:-}" in
     WORK="$(realpath -m "${2:-$ROOT/out/appimage-runtime}")"
     STAMP="$OUT.stamp"
     runtime_current() {
-      [ -f "$OUT" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$(fingerprint)" ] && check_runtime "$OUT" >/dev/null 2>&1 &&
+      [ -f "$OUT" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$(fingerprint)" ] && (check_runtime "$OUT") >/dev/null 2>&1 &&
         [ "$(sha256sum "$OUT" | cut -d' ' -f1)" = "$RUNTIME_SHA256" ]
     }
-    if ! runtime_current && seed_runtime "$OUT" && check_runtime "$OUT" >/dev/null 2>&1; then fingerprint > "$STAMP"; fi
+    if ! runtime_current && seed_runtime "$OUT" && (check_runtime "$OUT") >/dev/null 2>&1; then fingerprint > "$STAMP"; fi
     if runtime_current; then
       echo "AppImage runtime: current ($(fingerprint))"
     else

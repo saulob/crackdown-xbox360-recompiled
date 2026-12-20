@@ -88,10 +88,10 @@ and the GPU plugin.
 | 0094 | all | a passive input-activity callback reports each device's changed state from `InputSystem::GetState`; the cursor policy reads it without altering gamepad state, merging or device assignment |
 | 0095 | all | codegen: `vmaddfp`/`vnmsubfp` (and the 128 forms) round once like the hardware, and `vmsum3fp128`/`vmsum4fp128` sum in double and round once (Xenia's order) instead of `dpps`; with two roundings a unit length could round above 1.0. The helpers are emitted into the generated `crackdown_pch.h`: with `-mfma` or on ARM64 they use the native fused multiply-add, otherwise x64 checks the CPU once and uses `vfmadd213ps` on FMA3 hosts and the exact round-to-odd emulation elsewhere, with the same bits, so FMA3 is not required |
 | 0096 | all | XMA `Work()`: a partly delivered frame keeps draining after the input runs out, an input-starved context sets its output write offset to the read offset, and output is invalidated only when the ring is full, so voices no longer stall for good after a long host hitch |
-| 0097 | windows | `rex::bit_scan_forward` is inline in `math.h` instead of defined in the runtime DLL: the GPU plugin calls it in its per-draw loops (constant maps, render target and texture bindings), and every call went through the import table. The runtime no longer exports it; nothing outside the SDK calls it. Portable, but Windows only until a Linux build checks it |
+| 0097 | windows | `rex::bit_scan_forward` is inline in `math.h` instead of defined in the runtime DLL: the GPU plugin calls it in its per-draw loops (constant maps, render target and texture bindings), and every call went through the import table. The runtime no longer exports it; nothing outside the SDK calls it. The Linux counterpart is 0153 |
 | 0098 | windows | the GPU plugin builds with ThinLTO in Release (`/opt:lldlto=3`), so the command processor's per-draw path (render target, texture and pipeline caches, shared memory, register file) inlines across its translation units |
 | 0099 | windows | `gpu_skip_unchanged_constant_writes` (on): when the game rewrites float, bool, loop or fetch constants with the values they already have, the D3D12 command processor keeps the uploaded constant buffers, the texture bindings and the sampler memo instead of rebuilding them for the next draw. Vertex buffer residency is still reset on every fetch constant write, since the game may have rewritten the vertex data at the same address |
-| 0100 | windows | the texture cache indexes its textures by base page, so `FindResolveCopyTargets` looks at the textures on the resolve's page instead of scanning all of them on every resolve. Portable, but Windows only until a Linux build checks it |
+| 0100 | windows | the texture cache indexes its textures by base page, so `FindResolveCopyTargets` looks at the textures on the resolve's page instead of scanning all of them on every resolve. The Linux counterpart is 0154 |
 | 0101 | windows | D3D12 per-draw loops: vertex buffer residency is invalidated a 64-bit mask at a time instead of a bit at a time, the used float constants are copied a run of consecutive constants per `memcpy`, and the stencil tile bits are read and added in up to two contiguous runs that vectorize instead of a byte at a time with wrapping |
 | 0102 | windows | profile-guided optimization of the GPU plugin in Release: `REXGPU_PGO_USE` names a merged profile to optimize it with, and `tools\rexruntime-patch.ps1` sets it to `patches\rexglue-sdk-pgo\rexgpu-xenos.profdata` when that file exists (see [build-workflow.md](build-workflow.md#profile-guided-optimization-of-the-gpu-plugin)) |
 | 0103 | windows | `d3d12_present_latency_wait` (on, restart): the swap chain has a frame-latency waitable object (at most 2 frames queued) and painting waits on it before recording, so a V-Sync forced by the driver no longer makes `Present` wait for a back buffer on the direct queue the GPU emulation submits to; `ResizeBuffers` keeps the same flags and the handle is closed with the swap chain |
@@ -181,7 +181,8 @@ wave's safety timeout at 30 Hz at any frame rate, so speech is not stopped early
 
 The Havok vehicle action (`sub_824A1708`, hooked in `src/vehicle_action_step.cpp`) loses speed per physics step, so above
 30 FPS cars pulled away 7-12% slower. Each car's action runs once per 1/30 s of physics time with the time accumulated
-since its last run; steps of 25 ms or more, so every step at 30 FPS, run unchanged.
+since its last run; steps of 25 ms or more, so every step at 30 FPS, run unchanged. Co-op at 60 FPS runs it on every second
+shared frame number instead, so both PCs run it on the same ticks; co-op at 30 FPS runs the title's own step.
 
 The character hooks in `src/character_step_fixes.cpp` turn per-step terms the title tuned for 1/30 s into per-second ones
 above 30 FPS, and change nothing at 30: the ledge and slope snap-down pull (`0x822B5634`, shorter steps only), the
@@ -197,8 +198,8 @@ speeds, so it is the same decision at any rate and stays as the title has it. `c
 the ambient crowd's per-update displacement, so walking, running and panicked pedestrians do not gain world speed from
 the frame rate. `crackdown_crowd_smoothing_step` (`0x82338850`) and `crackdown_crowd_integrate_step` (`0x823311C0`) keep
 a velocity ratio and an arrival-count remainder per pedestrian; `crackdown_crowd_ped_spawn` (`0x82331650`, Title Update 6
-`0x82366814`) drops that state where the crowd pool hands a slot to a new pedestrian, and lockstep drops it on entering and
-leaving.
+`0x82366814`) drops that state where the crowd pool hands a slot to a new pedestrian, and lockstep drops it on entering,
+on leaving and when the shared rate is agreed. At co-op's 30 FPS the three hooks stand aside.
 
 The title's frame timer (`sub_823263D8`, hooked in `src/frame_pacing.cpp`) keeps the fixed step's minimum frame, so with
 the fixed step off it published 0 ms at `0x82D99128` on almost every other 60 FPS frame; a camera mode change on such a

@@ -7,6 +7,7 @@
 
 #include <rex/ppc/hook.h>
 
+#include "frame_pacing.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
@@ -24,16 +25,22 @@ crackdown::VehicleActionClock g_clock;
 void crackdown::hooks::VehicleAction(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   constexpr uint32_t kDeltaTime = 8;
   constexpr uint32_t kInvDeltaTime = 12;
-  // Lockstep needs both players to simulate alike, so host-side pending time must not reach the guest.
-  if (crackdown::lockstep::Active(base, crackdown::Layout())) {
+  const crackdown::GuestLayout& layout = crackdown::Layout();
+  const double original_steps = crackdown::OriginalStepsPerUpdate();
+  const bool lockstep = crackdown::lockstep::Active(base, layout);
+  if (lockstep) {
     g_clock.Reset();
-    original(ctx, base);
-    return;
+    if (original_steps == 1.0) {
+      original(ctx, base);
+      return;
+    }
   }
   const uint32_t info = ctx.r4.u32;
   const uint32_t dt_bits = crackdown::guest::Load32(base, info + kDeltaTime);
   const float dt = std::bit_cast<float>(dt_bits);
-  const float step = g_clock.Step(ctx.r3.u32, dt);
+  const float step = lockstep ? crackdown::LockstepVehicleStep(dt, original_steps,
+                                                               crackdown::lockstep::LogicalTick(base, layout))
+                              : g_clock.Step(ctx.r3.u32, dt);
   if (step == 0.0f) {
     return;
   }

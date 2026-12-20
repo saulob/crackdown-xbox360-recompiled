@@ -560,6 +560,9 @@ function Build-TestCatalog {
         -Groups @('runtime', 'content', 'localization', 'save') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'guest stop request reaches a thread waiting in a hook (headless runtime)' -Exe 'crackdown_guest_stop_tests' `
         -Target 'crackdown_guest_stop_tests' -Kind 'runtime' -Groups @('runtime', 'shutdown', 'lote17_5') -Quiet -Nominal 3))
+    $catalog.Add((Test-Step 'stored setting names on the SDK settings registry and the shipped config (headless runtime)' `
+        -Exe 'crackdown_settings_migration_tests' -Target 'crackdown_settings_migration_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'lote17_5') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'active log resolution tests (headless runtime)' -Exe 'crackdown_active_log_tests' `
         -Target 'crackdown_active_log_tests' -Kind 'runtime' -Groups @('runtime', 'diagnostics', 'lote4') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'detailed logging and session handoff tests (headless runtime)' -Exe 'crackdown_log_filter_tests' `

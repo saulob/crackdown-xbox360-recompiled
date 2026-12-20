@@ -28,7 +28,9 @@ while IFS= read -r -d '' item; do
   if [ -f "$item" ]; then
     case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON " | XEX2) problem "Xbox 360 package or executable: $rel" ;; esac
     for path in "$@"; do
-      [ -n "$path" ] && grep -qaF -- "$path" "$item" && problem "local path in file: $rel"
+      [ -n "$path" ] || continue
+      wide="$(printf '%s' "$path" | sed 's/[][\\.^$*+?(){}|]/\\&/g; s/\(\\\{0,1\}.\)/\1\\x00/g')"
+      if grep -qaF -- "$path" "$item" || LC_ALL=C grep -qaP -- "$wide" "$item"; then problem "local path in file: $rel"; fi
     done
     if grep -qaF "DEBUG_SAULO" "$item" || LC_ALL=C grep -qaP 'D\x00E\x00B\x00U\x00G\x00_\x00S\x00A\x00U\x00L\x00O' "$item"; then
       problem "DEBUG_SAULO marker in file: $rel"

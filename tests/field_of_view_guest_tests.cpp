@@ -380,6 +380,46 @@ void TestCoopSimulatesTheOriginalCamera() {
   CHECK(g.Bytes(g.camera, kLayout.camera_bytes) != cameras[1]);
 }
 
+void TestCoopSimulatesTheOriginalAspect() {
+  std::printf("co-op peers with different aspect ratios simulate the same camera and only draw another picture\n");
+  g_scale = 1.0;
+  std::vector<uint8_t> original;
+  for (const float aspect : {kWide, 5.0f / 4.0f, 4.0f / 3.0f, 1.6f, 64.0f / 27.0f, 32.0f / 9.0f}) {
+    Reset(aspect, 70.0f, 0.9f, kNormal, true);
+    Simulate();
+    const std::vector<uint8_t> camera = g.Bytes(g.camera, kLayout.camera_bytes);
+    if (original.empty()) original = camera;
+    CHECK(camera == original);
+    const Drawn drawn = Draw();
+    CHECK(Near(drawn.width / drawn.height, aspect));
+
+    Reset(aspect, 70.0f, 0.9f);
+    Simulate();
+    CHECK((g.Bytes(g.camera, kLayout.camera_bytes) == original) == (aspect == kWide));
+  }
+}
+
+void TestCoopMarkersFollowTheDrawnAspect() {
+  std::printf("co-op markers land on the drawn position of their object at every aspect ratio\n");
+  for (const float aspect : {4.0f / 3.0f, kWide, 64.0f / 27.0f, 32.0f / 9.0f}) {
+    for (const int degrees : {70, 110}) {
+      g_scale = fov::ScaleFor(degrees);
+      Reset(aspect);
+      Simulate();
+      const Frame drawn = Project(4.0f, 1.5f, 10.0f);
+      CHECK(fov::MarkerAspectScale(g.base, kLayout, aspect) == 1.0);
+
+      Reset(aspect, 70.0f, 1.0f, kNormal, true);
+      Simulate();
+      const Frame marker = Project(4.0f, 1.5f, 10.0f);
+      const double scale = fov::MarkerScale(g.base, kLayout, g_scale);
+      const double across = scale * fov::MarkerAspectScale(g.base, kLayout, aspect);
+      CHECK(std::abs(fov::RescaledPosition(marker.x, 640.0, across) - drawn.x) < 0.05);
+      CHECK(std::abs(fov::RescaledPosition(marker.y, 360.0, scale) - drawn.y) < 0.05);
+    }
+  }
+}
+
 void TestCoopMarkersFollowTheDrawnView() {
   std::printf("co-op markers land on the drawn position of their object\n");
   const std::array<float, 3> points[] = {{4.0f, 1.5f, 10.0f}, {-60.0f, -8.0f, 90.0f}, {0.0f, 0.0f, 20.0f}};
@@ -431,6 +471,9 @@ REX_EXTERN(camera_projection) {
 REX_EXTERN(camera_view) {
   fov::DrawnView(base, kLayout, ctx.r3.u32, g_scale, [&] { camera_view_original(ctx, base); });
 }
+void crackdown_simulated_camera_aspect(PPCRegister& aspect) {
+  aspect.f64 = fov::SimulatedAspect(g.base, kLayout, aspect.f64);
+}
 REX_EXTERN(guest_tan) { ctx.f1.f64 = std::tan(ctx.f1.f64); }
 
 int main() {
@@ -447,5 +490,7 @@ int main() {
   TestInvalidAngles();
   TestCoopSimulatesTheOriginalCamera();
   TestCoopMarkersFollowTheDrawnView();
+  TestCoopSimulatesTheOriginalAspect();
+  TestCoopMarkersFollowTheDrawnAspect();
   return check::Finish(kTitleUpdate6 ? "field_of_view_guest_tu6_tests" : "field_of_view_guest_base_tests");
 }

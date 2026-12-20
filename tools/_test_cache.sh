@@ -14,7 +14,7 @@ cache_common=''
 declare -gA cache_keys=()
 cache_dir=${CRACKDOWN_TEST_CACHE:-${UB_PROJECT_CACHE:-$root/out}/test-cache/linux}
 # What a program may do that a key of files cannot see: network, other processes, threads, the clock, the environment or files git does not track.
-cache_deny='\b(socket|fork|execv|execvp|execl|execlp|posix_spawn|system|popen|pthread_create|std::thread|std::async|std::jthread|sleep_for|usleep|nanosleep|sleep|steady_clock|high_resolution_clock|system_clock|getenv|secure_getenv)\b|SDL_|user_data|/(out|build)/|generated/|\.iso\b|Default\.xex|rexglue/'
+cache_deny='\b(socket|fork|execv|execvp|execl|execlp|posix_spawn|system|popen|pthread_create|std::thread|std::async|std::jthread|sleep_for|usleep|nanosleep|sleep|steady_clock|high_resolution_clock|system_clock|getenv|secure_getenv)\b|SDL_|user_data|/(out|build)/|"(out|build|generated|game)"[[:space:]]*/|generated/|\.iso\b|Default\.xex|rexglue/'
 
 # cache_prepare <tree digest>: decides once whether this run may read or write the cache.
 cache_prepare() {
@@ -225,4 +225,3 @@ run_pure() {
   set +m
   async_pids=()
 }
-

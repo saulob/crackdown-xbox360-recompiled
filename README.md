@@ -25,7 +25,7 @@ Crackdown Recompiled is a modern native PC port of Crackdown for Xbox 360, with 
 - **Offline play**: single-player needs no internet connection and no online account. **Online play** is off by default.
 - **Optional two-player online campaign co-op** with a friend. It needs an internet connection and **Online play** turned on in the launcher, but no Xbox LIVE or Microsoft account ([details](#online-co-op-multiplayer)).
 
-- **Local Network (LAN) co-op**, the game's original System Link, for two PCs on the same network, from the game's own menu, with no internet connection or account ([details](#local-network-lan-co-op)). In development: not in a release yet.
+- **Local Network (LAN) co-op**, the game's original System Link, for two PCs on the same network, from the game's own menu, with no internet connection or account ([details](#local-network-lan-co-op)). New in v1.1.0; not yet validated in a real game on two PCs.
 
 Multiplayer is completely optional. Local split-screen is not supported.
 
@@ -44,8 +44,8 @@ Controllers recognized by SDL3 work without additional configuration. See [Contr
 ## Highlights
 
 - **Full Offline Single-Player Campaign**: the whole campaign plays offline, with no internet connection or online account ([details](#game-modes-and-input-support)).
-- **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE. Both players share a 30 or 60 FPS rate; 60 FPS is in development ([details](#online-co-op-multiplayer)).
-- **Local Network (LAN)**: the game's original System Link co-op, for two PCs on one network without the internet, at the same shared 30 or 60 FPS. In development ([details](#local-network-lan-co-op)).
+- **Optional Online Co-op Multiplayer**: the game's own two-player online campaign co-op works again, with friends, invites, Quick Match, Custom Match and join in progress, through the port's own online service instead of Xbox LIVE. Both players share a 30 or 60 FPS rate ([details](#online-co-op-multiplayer)).
+- **Local Network (LAN)**: the game's original System Link co-op, for two PCs on one network without the internet, at the same shared 30 or 60 FPS ([details](#local-network-lan-co-op)).
 - **Exclusive Brazilian Portuguese Translation**: an original pt-BR translation made only for this port, with game text, menus, subtitles, achievements and the launcher in Portuguese ([details](#exclusive-brazilian-portuguese-translation-pt-br)).
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
@@ -75,11 +75,11 @@ Also included: a **Skip intro** option, an **FPS counter** and the frame rate an
 
 **Can I play offline?** Yes. The whole single-player campaign plays offline, and Online play is off until you turn it on. See [Game Modes and Input Support](#game-modes-and-input-support).
 
-**Can two players play without the internet?** Yes, with Local Network (LAN) co-op on the same network. It is in development and not yet validated in a real game on two PCs. See [Local Network (LAN) co-op](#local-network-lan-co-opk-lan-co-op).
+**Can two players play without the internet?** Yes, with Local Network (LAN) co-op on the same network. It is new in v1.1.0 and not yet validated in a real game on two PCs. See [Local Network (LAN) co-op](#local-network-lan-co-op).
 
 **Do I need to play co-op?** No. Co-op is optional, and single-player needs no internet connection or online account. See [Online co-op multiplayer](#online-co-op-multiplayer).
 
-**Does co-op run at 60 FPS?** Co-op uses one shared rate for both players: 30 FPS, or 60 FPS when both players select 60 or higher. The 60 FPS co-op is in development and not yet validated in a real match. See [Frame rate in co-op](#frame-rate-in-co-op).
+**Does co-op run at 60 FPS?** Co-op uses one shared rate for both players: 30 FPS, or 60 FPS when both players select 60 or higher. 60 FPS co-op is new in v1.1.0 and not yet validated in a real match. See [Frame rate in co-op](#frame-rate-in-co-op).
 
 **Can I use a controller?** Yes. Xbox, PlayStation and other controllers recognized by SDL3 work without setup. See [Controllers](#controllers).
 
@@ -115,11 +115,11 @@ The **Lobby** tab lists the players and sessions the service advertises. One pla
 - If one PC cannot hold the shared rate, both players slow down to its pace, as on the console.
 - Each player's own frame rate setting is restored when the co-op session ends.
 
-**60 FPS in co-op is in development.** It is not yet validated in a real two-PC match, so it is not part of a release yet.
+**60 FPS in co-op is new in v1.1.0** and has not yet been validated in a real two-PC match. If something looks wrong, have one player select 30 FPS and please report it.
 
 ## Local Network (LAN) co-op
 
-The game's original Xbox 360 System Link is back, named **Local Network (LAN)** in the menus: two PCs on the same local network play the campaign together. No internet connection, account, friend code, server or router setup is needed. It does not replace online co-op: both are in the same menu, and **Online play** can be on or off. It is in development: it is covered by automated tests, but has not been validated in a real game on two PCs and is not in a release yet.
+The game's original Xbox 360 System Link is back, named **Local Network (LAN)** in the menus: two PCs on the same local network play the campaign together. No internet connection, account, friend code, server or router setup is needed. It does not replace online co-op: both are in the same menu, and **Online play** can be on or off. It is new in v1.1.0: it is covered by automated tests, but has not been validated in a real game on two PCs yet.
 
 1. Start the game on both PCs.
 2. In the game's multiplayer menu, choose **Host/Join Local Network Game** on both.
@@ -152,7 +152,7 @@ The translation needs further runtime validation after its latest corrections, s
 
 - **Native high-resolution rendering**: **Render resolution** Original (1280x720 at 16:9), 2x (2560x1440, recommended for 1440p), 3x (3840x2160) or 4x (5120x2880). This is the resolution the GPU draws, not a scaled-up image. 4x is above 4K, so it needs a strong GPU.
 - **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end. The GPU draws at that share of the render resolution and the picture is scaled up to it, for more speed on slower GPUs. This is presentation scaling, separate from the native render resolution above.
-- **Aspect ratio**: 16:9 Original, 16:10, **21:9 Ultrawide**, **32:9 Super Ultrawide**, 4:3, 5:4 or **Auto (match display)**. Wider formats use a true Hor+ view: the game renders more of the scene to the sides, and the 16:9 picture is not stretched. Auto follows the monitor in Borderless Fullscreen and the window in Windowed mode.
+- **Aspect ratio**: 16:9 Original, 16:10, **21:9 Ultrawide**, **32:9 Super Ultrawide**, 4:3, 5:4 or **Auto (match display)**. Wider formats use a true Hor+ view: the game renders more of the scene to the sides, and the 16:9 picture is not stretched. Auto follows the monitor in Borderless Fullscreen and the window in Windowed mode. In co-op the aspect ratio changes only your own picture, so players can use different ones; on wider formats, characters near the edges of the picture may show less detail there.
 - **Field of View**: 60 to 110 degrees, 70 by default, which is the game's original view unchanged. The number is the horizontal angle of a 4:3 picture, the way the game counts it: 70 shows about 86 degrees across at 16:9, and 110 about 125. Wider aspect ratios add their sides on top of it. Aiming, sniper zoom and vehicles keep their own zoom relative to the normal view; cinematics, the front end and the HUD do not change. The game's visibility tests follow the wider view, so higher values draw more of the city and can cost frame rate. In co-op it changes only your own picture, so players can use different values; at high values, characters near the edges of the picture may show less detail there.
 - **HUD, menus and videos**: the HUD, menus, text, circular minimap and markers keep their proportions in every format, and full-screen backgrounds, videos and fades cover the whole frame.
 - **Presentation**: Letterbox keeps the picture's proportions in a window of another shape; Stretch fills the window.
@@ -166,7 +166,7 @@ The translation needs further runtime validation after its latest corrections, s
 ## Performance
 
 - **Frame rates**: 30 (Original), 60 (Recommended, the default), 90, 120, 144, 165, 240 and **Unlimited**. Game speed stays the same at every rate.
-- **Online co-op frame rate**: co-op uses a shared 30 or 60 FPS for both players, with 60 FPS in development. See [Frame rate in co-op](#frame-rate-in-co-op).
+- **Online co-op frame rate**: co-op uses a shared 30 or 60 FPS for both players. See [Frame rate in co-op](#frame-rate-in-co-op).
 - **High frame rate corrections**: above 30 FPS, no more launches on slopes or off ledges, fewer characters stuck in walls, walking and panicked running citizens no longer get faster with the frame rate, and rockets and grenade rounds explode on impact again. The explosion and ragdoll crash in the camera and audio engine is fixed.
 - **Frame pacing**: at 30 and 60 FPS the game catches up when the PC misses a frame, so game time keeps its normal speed. 90 FPS and higher, including Unlimited, are paced by the host for even frame delivery; when the PC cannot hold the selected rate, the game steps by a smoothed measure of the real frame time, so a dip keeps the game at normal speed without upsetting its physics.
 - **Lower CPU overhead and better scaling** at high frame rates, with improved performance in demanding city scenes and better use of modern CPUs.
@@ -374,8 +374,9 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 - Background music may occasionally stop during gameplay while sound effects and voices continue.
 - Português Brasil needs further runtime validation after its latest corrections, and Chinese (Traditional) needs runtime confirmation.
 - Online co-op multiplayer is new and has not been validated in a real match yet. See [docs/online.md](docs/online.md).
-- Local Network (LAN) co-op is restored but has not been validated in a real game on two PCs yet.
-- Linux and Steam Deck are experimental and have not been validated on real hardware.
+- Local Network (LAN) co-op and co-op at 60 FPS have not been validated in a real game on two PCs yet.
+- Linux and Steam Deck are experimental. The fix for the startup crash in v1.0.0 (#39) waits for confirmation from the affected systems.
+- The cause of a Direct3D 12 crash after a long session (#46) is not confirmed. The session log now records why the graphics device was lost.
 - At high frame rates the character can still speed up going downhill (#18) and sometimes ends up inside a wall after grabbing a ledge (#37).
 - The chance-of-success notice can sit off screen or be cut off at some resolutions (#20, #35), and water surfaces can show texture seams (#36).
 - Not yet checked in game: Title Update 6's two timer and fade routines that now follow the frame rate ([docs/title-update-6.md](docs/title-update-6.md)), the **Sharp HUD text** setting, and Japanese, Korean and Chinese online notices drawn from the bundled Noto Sans CJK font.

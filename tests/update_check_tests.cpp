@@ -227,6 +227,42 @@ void TestConnectionFailures() {
   CHECK(result.available && server.requests == 5);
 }
 
+void TestIncompleteRelease() {
+  std::printf("release without its files\n");
+  TempDir dir;
+  Server server;
+  server.next = {200, "ETag: \"a\"\r\n", "{\"tag_name\":\"v2.0.0\",\"assets\":[]}", false, {}};
+  Instance instance(dir.path);
+  UpdateCheckResult result = instance.Check(server);
+  CHECK(result.failure == CheckFailure::kInvalidResponse && !result.available && !UpToDate(result));
+  CHECK(result.retry_at > kNow && result.diagnostic.find("Crackdown-v2.0.0-windows-x64.zip") != std::string::npos);
+  CHECK(!std::filesystem::exists(dir.path / "release-check.txt"));
+  server.next = Ok("2.0.0");
+  result = instance.Check(server);
+  CHECK(result.available && result.error.empty() && server.requests == 2 && server.etag.empty());
+}
+
+void TestMissingCurl() {
+  std::printf("missing curl\n");
+  TempDir dir;
+  Server server;
+  server.next = {0, {}, {}, false, "curl is needed to download. Install it with your package manager."};
+  Instance instance(dir.path);
+  const UpdateCheckResult result = instance.Check(server);
+  CHECK(result.failure == CheckFailure::kOffline && result.error == server.next.error);
+}
+
+void TestUnusableLock() {
+  std::printf("unusable lock\n");
+  TempDir dir;
+  std::filesystem::create_directory(dir.path / "release-check.lock");
+  Server server;
+  Instance instance(dir.path);
+  const auto begin = std::chrono::steady_clock::now();
+  CHECK(instance.Check(server).available);
+  CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(10));
+}
+
 void TestSavedRelease() {
   std::printf("saved release during a failure\n");
   {
@@ -328,6 +364,9 @@ int main() {
   TestVerdictsAndCache();
   TestRateLimits();
   TestConnectionFailures();
+  TestIncompleteRelease();
+  TestMissingCurl();
+  TestUnusableLock();
   TestSavedRelease();
   TestConcurrentInstances();
   TestCacheSafety();

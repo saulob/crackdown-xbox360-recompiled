@@ -135,11 +135,13 @@ cmake -S "$root/tests" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 "${CONFIG_ARGS[@]}"
 # The groups: every registered pure test that matches, then the runtime tests.
 pure=()
+listing="$(ctest --test-dir "$BUILD" -N ${FILTER:+-R "$FILTER"})" || { echo 'ERROR: ctest could not list the native tests' >&2; exit 1; }
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   case " ${RUNTIME_TARGETS[*]-} " in *" $name "*) continue ;; esac
   pure+=("$name")
-done < <(ctest --test-dir "$BUILD" -N ${FILTER:+-R "$FILTER"} | sed -n 's/^ *Test *#[0-9]*: *//p')
+done < <(sed -n 's/^ *Test *#[0-9]*: *//p' <<<"$listing")
+if [ -z "$FILTER" ] && [ ${#pure[@]} -eq 0 ]; then echo 'ERROR: no native test is registered' >&2; exit 1; fi
 if [ -z "$FILTER" ]; then pure_targets=(crackdown_tests); else pure_targets=(${pure[@]+"${pure[@]}"}); fi
 if [ ${#pure_targets[@]} -gt 0 ]; then
   echo "==> Building ${#pure_targets[@]} test target(s) in $BUILD"

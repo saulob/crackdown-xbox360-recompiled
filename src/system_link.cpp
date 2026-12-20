@@ -83,8 +83,12 @@ void NotePeersLocked(uint32_t busy_slots, bool hosting) {
     CRACKDOWN_ONLINE_EVENT("[SYSLINK]", "peer gone slot={} reason={}", peer.slot, peer.leaving ? "left" : "silent");
   }
   g_peers = peers;
-  const auto partner = std::find_if(peers.begin(), peers.end(),
-                                    [busy_slots](const np::LanPeer& peer) { return busy_slots >> peer.slot & 1; });
+  // A third PC asking to join opens a stream too; the partner stays while its own is open.
+  const auto busy = [busy_slots](const np::LanPeer& peer) { return (busy_slots >> peer.slot & 1) != 0; };
+  auto partner = std::find_if(peers.begin(), peers.end(), [&busy](const np::LanPeer& peer) {
+    return peer.instance == g_partner && busy(peer);
+  });
+  if (partner == peers.end()) partner = std::find_if(peers.begin(), peers.end(), busy);
   const bool found = partner != peers.end();
   const uint64_t instance = found ? partner->instance : 0;
   if (instance != g_partner) {

@@ -252,11 +252,14 @@ exit (Invoke-CompactScript '$($child.Replace("'", "''"))' ([ordered]@{}) 'SDK be
         $saved = $ErrorActionPreference
         $savedChild = $env:CRACKDOWN_VALIDATION_CHILD
         $env:CRACKDOWN_VALIDATION_CHILD = $Child
+        $savedRoot = $env:CRACKDOWN_VALIDATION_ROOT
+        $env:CRACKDOWN_VALIDATION_ROOT = Join-Path $work 'logs-runner'
         $ErrorActionPreference = 'Continue'
         $text = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $tools 'run-sdk-benchmarks.ps1') @Arguments 2>&1 | Out-String
         $code = $LASTEXITCODE
         $ErrorActionPreference = $saved
         $env:CRACKDOWN_VALIDATION_CHILD = $savedChild
+        $env:CRACKDOWN_VALIDATION_ROOT = $savedRoot
         return [pscustomobject]@{ Code = $code; Text = $text }
     }
     $compare = Invoke-Runner @('-Compare', "$before15,$csvOk")

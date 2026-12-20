@@ -147,6 +147,18 @@ try {
     } else {
         Check ($rtProblems.Count -gt 0) "a ReXGlue $installedVersion runtime is rejected for the $($realLayout.Baseline['SDK_VERSION']) baseline"
     }
+    # -Clean empties only a CMake build folder inside the repository.
+    $cleanRoot = Assert-SafeIsolatedPath (Join-Path $work 'clean-root') $work $repoRoot
+    foreach ($file in '.git\HEAD', '.claude\x', 'src\a.cpp', 'build\CMakeCache.txt', 'build\user_data\save', 'keep.txt') { Write-Utf8File (Join-Path $cleanRoot $file) 'x' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $cleanRoot 'empty') | Out-Null
+    foreach ($bad in '', '   ', $cleanRoot, "$cleanRoot\.", "$cleanRoot\build\..", $work, "$cleanRoot\..\other", "$cleanRoot\.git", "$cleanRoot\.claude", "$cleanRoot\src", [IO.Path]::GetPathRoot($cleanRoot)) {
+        $refused = $false
+        try { $null = Assert-CleanableBuildDir $bad $cleanRoot } catch { $refused = $_.Exception.Message -match 'Refusing to clean' }
+        Check $refused "-Clean refuses '$bad'"
+    }
+    foreach ($good in 'build', 'empty') { Check ((Assert-CleanableBuildDir (Join-Path $cleanRoot $good) $cleanRoot) -eq (Join-Path $cleanRoot $good)) "-Clean accepts $good" }
+    Check ([IO.File]::ReadAllText((Join-Path $repoRoot 'tools\build.ps1')).Contains('Assert-CleanableBuildDir $BuildDir $Root')) 'build.ps1 checks the folder before it cleans'
+
     # The pinned SDK is prepared without the user's help: an absent, older, incomplete or current tools\rexglue.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     function New-SdkFixture([string]$Name, [string]$ToolText = 'stock rexglue') {

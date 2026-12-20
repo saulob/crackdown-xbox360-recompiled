@@ -39,6 +39,13 @@ void TestGroundSnapDecay() {
   CHECK(std::isnan(ScaleGroundSnapDecay(NAN, 0.25)));
 }
 
+void TestHalfStepTakesASquareRoot() {
+  for (const float value : {0.1f, 0.4f, 0.6f, 0.95f}) {
+    CHECK(ScaleGroundSnapDecay(value, 0.5) == std::sqrt(value));
+    CHECK(ScaleGroundSnapLerp(value, 0.5) == 1.0f - std::sqrt(1.0f - value));
+  }
+}
+
 void TestGroundSnapLerp() {
   for (const float fraction : {0.0f, 0.2f, 0.5f, 1.0f}) {
     CHECK(ScaleGroundSnapLerp(fraction, 1.0) == fraction);
@@ -121,6 +128,7 @@ int main() {
   TestLedgeSnapDown();
   TestGroundSnapDecay();
   TestGroundSnapLerp();
+  TestHalfStepTakesASquareRoot();
   TestTickWindows();
   TestFirstGravityStep();
   TestRagdollPoseDt();

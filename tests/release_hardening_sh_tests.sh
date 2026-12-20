@@ -56,6 +56,11 @@ local_path=$(new_appdir local_path)
 printf 'built in /home/builder/project/src' >>"$local_path/usr/bin/crackdown"
 check 'scan_fails "$local_path" "local path in file: usr/bin/crackdown" /home/builder/project' 'a local build folder in a file is refused'
 
+wide_path=$(new_appdir wide_path)
+printf 'S\0:\0\\\0r\0e\0p\0o\0.\0x\0' >>"$wide_path/usr/bin/crackdown"
+check 'scan_fails "$wide_path" "local path in file: usr/bin/crackdown" "S:\\repo.x"' 'a local path as UTF-16 is refused'
+check '! scan_fails "$wide_path" "local path" "S:\\repoAx"' 'a path is matched literally'
+
 game=$(new_appdir game)
 printf 'XEX2....' >"$game/usr/bin/data.bin"
 check 'scan_fails "$game" "Xbox 360 package or executable: usr/bin/data.bin"' 'an Xbox 360 executable is refused by content'

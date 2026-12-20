@@ -91,6 +91,8 @@ $unsupported = Invoke-Script 'build.ps1' @('-Linux', '-Run')
 Check ($unsupported.Code -eq 1 -and $unsupported.Text -match '-Linux does not take -Run') 'build.ps1 -Linux -Run is refused'
 $unsupported = Invoke-Script 'build.ps1' @('-Linux', '-Clean', '-Target', 'x')
 Check ($unsupported.Code -eq 1 -and $unsupported.Text -match 'Clean' -and $unsupported.Text -match 'Target') 'build.ps1 -Linux names every unsupported parameter'
+$unsupported = Invoke-Script 'build.ps1' @('-Run', '-ValidateAll')
+Check ($unsupported.Code -eq 1 -and $unsupported.Text -match '-ValidateAll does not take -Run') 'build.ps1 -Run -ValidateAll is refused'
 $unsupported = Invoke-Script 'test.ps1' @('-Linux', '-Group', 'pure')
 Check ($unsupported.Code -eq 1 -and $unsupported.Text -match '-Linux takes only -Filter') 'test.ps1 -Linux -Group is refused'
 $unsupported = Invoke-Script 'test.ps1' @('-Incremental', '-Fresh')

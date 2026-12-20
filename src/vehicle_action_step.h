@@ -44,4 +44,13 @@ class VehicleActionClock {
   std::unordered_map<uint32_t, float> pending_;
 };
 
+// The same for co-op at 60 FPS, from the shared frame number alone: both PCs must run the action on the same ticks, so
+// no pending time is kept. A 1/30 s update runs the title's own step.
+constexpr float LockstepVehicleStep(float dt, double original_steps, uint32_t tick) {
+  if (original_steps != 0.5) {
+    return dt;
+  }
+  return tick % 2 ? 0.0f : dt * 2.0f;
+}
+
 }  // namespace crackdown

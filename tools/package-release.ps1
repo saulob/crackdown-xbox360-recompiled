@@ -221,6 +221,13 @@ foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles) {
         throw "Release build output is missing $leaf (run without -SkipBuild)"
     }
 }
+if ($SkipBuild) {
+    $exeTime = (Get-Item -LiteralPath (Join-Path $ReleaseBuild 'crackdown.exe')).LastWriteTimeUtc
+    $exeInputs = @(foreach ($folder in 'src', 'cmake', 'generated') { Get-ChildItem -LiteralPath (Join-Path $Root $folder) -Recurse -File | Where-Object { $_.Extension -in '.h', '.cpp', '.inc', '.cmake' } }) +
+        @(Get-Item -LiteralPath (Join-Path $Root 'CMakeLists.txt'))
+    $newer = @($exeInputs | Where-Object { $_.LastWriteTimeUtc -gt $exeTime })
+    if ($newer.Count) { throw "build-release\crackdown.exe is older than $($newer[0].FullName) (run without -SkipBuild)" }
+}
 $Updater = Join-Path $UpdaterBuild 'trg-updater.exe'
 $UpdaterDebug = Join-Path $UpdaterBuild 'trg-updater.debug'
 foreach ($file in $Updater, $UpdaterDebug) {

@@ -175,7 +175,8 @@ uncommitted changes.
   repository is refused.
 - The Worker integration test needs Node.js 22.13 or newer. It is taken from `PATH`, else from `CRACKDOWN_NODE_DIR`, else from
   a shared tool folder (`/opt/stonekeep-test/node/bin`) that is not writable by group or others. Nothing is installed; without
-  Node.js the group is reported BLOCKED, never passed.- Do not install packages or toolchains in `UbuntuBuild`: it is provisioned once for all projects (`ub-doctor` checks it). Do
+  Node.js the group is reported BLOCKED, never passed.
+- Do not install packages or toolchains in `UbuntuBuild`: it is provisioned once for all projects (`ub-doctor` checks it). Do
   not change `Ubuntu-24.04`.
 - Clean up only with `ub-gc` (dry run by default, respects the locks of other builds). Do not delete directories of
   `/var/lib/ubuntu-build` or a global `/tmp`, and do not use `wsl --shutdown`, `--terminate` or `--unregister`.

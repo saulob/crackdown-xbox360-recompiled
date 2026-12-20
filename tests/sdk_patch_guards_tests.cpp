@@ -76,6 +76,23 @@ void TestXamEnumerateCountStartsAtZero() {
   CHECK(text.find("u32 item_count = 0;", run) < text.find("write_items(", run));
 }
 
+// 0041: the swizzle of a copied texture is refreshed on every binding, also when a reload through one of them clears it.
+void TestTextureReloadRefreshesEveryBinding() {
+  const std::filesystem::path sdk = SdkSourceRoot();
+  if (sdk.empty()) return;
+  const std::string text = ReadSdkSource(sdk, "src/gpu/xenos/pipeline/texture/cache.cpp");
+  const size_t commit = text.find("bool TextureCache::CommitPreparedTextureLoad(");
+  const size_t request = text.find("void TextureCache::RequestTextures(");
+  CHECK(commit != std::string::npos && request > commit);
+  const size_t reset = text.find("SetTextureRedBlueSwapped(texture, false);", commit);
+  CHECK(reset < request);
+  const size_t setter = text.find("void TextureCache::SetTextureRedBlueSwapped(");
+  CHECK(setter != std::string::npos);
+  CHECK(text.find("texture_bindings_in_sync_ &= ~(UINT32_C(1) << i);", setter) < text.find("\n}\n", setter));
+  const size_t raw = text.find(".SetContentRedBlueSwapped(");
+  CHECK(raw != std::string::npos && text.find(".SetContentRedBlueSwapped(", raw + 1) == std::string::npos);
+}
+
 void TestMassiveCountHookIsWired() {
   const std::filesystem::path root = std::filesystem::path(CRACKDOWN_PATCH_DIR) / "../..";
   const std::string overrides = check::ReadText(root / "config/overrides.toml");
@@ -417,7 +434,8 @@ void TestHighFrameRateHooksAreWired() {
     const std::string definition = std::string("void ") + hook.name + "(";
     CHECK(fixes.find(definition) != std::string::npos || pacing.find(definition) != std::string::npos);
   }
-  for (const char* wiring : {"crackdown::CrowdTiming g_crowd;", "g_crowd.SetLockstep(active);", "g_crowd.Spawned(ped);",
+  for (const char* wiring : {"crackdown::CrowdTiming g_crowd;", "g_crowd.SetLockstep(active);",
+                             "if (agreed && !was_agreed) g_crowd.Clear();", "g_crowd.Spawned(ped);",
                              "g_crowd.Integrate(ctx,", "g_crowd.Smooth(ctx,"}) {
     CHECK(pacing.find(wiring) != std::string::npos);
   }
@@ -829,6 +847,7 @@ int main() {
   TestXamEnumerateCountStartsAtZero();
   TestAbsorbedPatchesStayRetired();
   TestMassiveCountHookIsWired();
+  TestTextureReloadRefreshesEveryBinding();
   TestLedgeSnapDownHookIsWired();
   TestRagdollPoseDtHookIsWired();
   TestCameraLiftDivisorHookIsWired();

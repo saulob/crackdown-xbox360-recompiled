@@ -71,6 +71,13 @@ void TestLocalizationEnAndPtBr() {
     }
   }
   CHECK(std::string(crackdown::Tr("Play")) == "Jogar");
+  CHECK(std::string(crackdown::Tr("Cheats are disabled while Online Play is enabled")) ==
+        "As trapa\xC3\xA7""as ficam desativadas enquanto o jogo online est\xC3\xA1 ativado");
+  for (const char* shown : {"The latest release has no package for this system yet.", "The update download failed.",
+                            "The downloaded update does not match its SHA-256 checksum.",
+                            "curl is needed to download. Install it with your package manager."}) {
+    CHECK(std::string(crackdown::Tr(shown)) != shown);
+  }
   CHECK(std::string(crackdown::Tr("Save")) == "Salvar");
   CHECK(std::string(crackdown::Tr("Quit")) == "Sair");
   CHECK(std::string(crackdown::Tr("Bug Report")) == "Reportar Bug");

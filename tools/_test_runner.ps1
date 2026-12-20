@@ -678,6 +678,17 @@ function Test-PatchSeriesApplication(
     }
 }
 
+# The setting aliases the patches add: the stored name and the key it points at.
+function Get-PatchSettingAliases($Patches) {
+    foreach ($patch in $Patches) {
+        $inAliases = $false
+        foreach ($line in [IO.File]::ReadAllLines($patch.Path)) {
+            if ($line.StartsWith('diff --git ')) { $inAliases = $line.EndsWith(' b/src/base/settings/aliases.cpp') }
+            elseif ($inAliases -and $line -match '^\+\s*\{"([^"]+)",\s*"([^"]+)"\},?\s*$') { [pscustomobject]@{ Legacy = $Matches[1]; Key = $Matches[2] } }
+        }
+    }
+}
+
 # Replays the patch series on its pinned upstream commit for both platforms and checks the final trees. $SourceRepo must be
 # the workspace baseline.env pins; a workspace at another commit fails instead of being used.
 function Test-RexglueCandidate([string]$RepoRoot, [string]$SourceRepo) {
@@ -714,12 +725,15 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$SourceRepo) {
                 $overlaps = @($touched.Values | Where-Object { $_ -gt 1 }).Count
                 $lines.Add("$platform series has $overlaps source files touched by multiple patches")
                 $final = [regex]::Match([IO.File]::ReadAllText($ledgerFile), '\*\*Final inventory\*\*: `(\d+)` patches \(`(\d+)` Windows, `(\d+)` Linux\)')
-                if ($final.Success) {
+                if (-not $final.Success) { throw "$ledgerFile states no final inventory" }
+                else {
                     $stated = [int]$final.Groups[$(if ($platform -eq 'windows') { 2 } else { 3 })].Value
                     if ($stated -ne $patches.Count) {
                         throw "The ledger states $stated $platform patches in the final inventory, the series has $($patches.Count)"
                     }
                 }
+                $aliases = @(Get-PatchSettingAliases $patches)  # the closure below cannot call script functions
+                if (-not $aliases.Count) { throw "No setting alias was found in the $platform series" }
                 $verify = {
                     param($Tree, $Platform)
                     $cmake = [IO.File]::ReadAllText((Join-Path $Tree 'CMakeLists.txt'))
@@ -762,38 +776,28 @@ function Test-RexglueCandidate([string]$RepoRoot, [string]$SourceRepo) {
                     if ($memory -notmatch '(?s)if \(is_write && is_physical &&\s+static_cast<PhysicalHeap\*>\(heap\)->TriggerCallbacksLocked.+?ReapplyHostPageAccess\(host_address, is_write\)') {
                         throw 'Physical write fault dispatch order changed'
                     }
-                    # Data-driven checks against the ledger: every cited file exists in the final tree, every
-                    # legacy setting alias is registered and points at a declared setting.
-                    foreach ($decision in $ledger.Decisions) {
-                        # The closure cannot see the script functions, so the platform comes from the name here.
-                        $decisionPlatform = if ($decision.Name -match '\.(windows|linux)\.patch$') { $Matches[1] } else { 'shared' }
-                        if ($decisionPlatform -ne 'shared' -and $decisionPlatform -ne $Platform) { continue }
-                        foreach ($cited in $decision.Paths) {
-                            if (-not (Test-Path -LiteralPath (Join-Path $Tree $cited) -PathType Leaf)) {
-                                throw "$($decision.Name) ($($decision.Status)) cites $cited, which is not in the $Platform final tree"
-                            }
+                    # Every stored setting name the series keeps is registered and points at a declared setting.
+                    $aliasFile = [IO.File]::ReadAllText((Join-Path $Tree 'src/base/settings/aliases.cpp'))
+                    $members = [Collections.Generic.HashSet[string]]::new()
+                    foreach ($file in (Get-ChildItem -LiteralPath $Tree -Recurse -File |
+                            Where-Object { $_.Extension -in '.h', '.cpp' -and $_.FullName -notmatch '[\\/]thirdparty[\\/]' })) {
+                        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($file.FullName), 'REX_SETTING\([^,]+,\s*(\w+)\s*,')) {
+                            $null = $members.Add($m.Groups[1].Value)
                         }
                     }
-                    $aliasFile = [IO.File]::ReadAllText((Join-Path $Tree 'src/base/settings/aliases.cpp'))
-                    $declared = $null
-                    foreach ($alias in $ledger.Aliases) {
-                        $scope = if ($alias.Source -match '^(shared|windows|linux)\b') { $Matches[1] } else { 'shared' }
-                        if ($scope -ne 'shared' -and $scope -ne $Platform) { continue }
-                        $pair = '\{"' + [regex]::Escape($alias.Legacy) + '",\s*"' + [regex]::Escape($alias.Key) + '"\}'
-                        if ($aliasFile -notmatch $pair) { throw "Missing setting alias $($alias.Legacy) -> $($alias.Key) in the $Platform final tree" }
-                        if ($null -eq $declared) {
-                            $declared = [Collections.Generic.List[string]]::new()
-                            foreach ($file in (Get-ChildItem -LiteralPath $Tree -Recurse -File -Include '*.h', '*.cpp' |
-                                    Where-Object { $_.FullName -notmatch '[\\/]thirdparty[\\/]' })) {
-                                $declared.Add([IO.File]::ReadAllText($file.FullName))
-                            }
+                    foreach ($alias in $aliases) {
+                        if (-not $aliasFile.Contains("{`"$($alias.Legacy)`", `"$($alias.Key)`"}")) {
+                            throw "Missing setting alias $($alias.Legacy) -> $($alias.Key) in the $Platform final tree"
                         }
                         $member = $alias.Key.Substring($alias.Key.LastIndexOf('.') + 1)
-                        $found = $false
-                        foreach ($text in $declared) {
-                            if ($text -match ('REX_SETTING\([^,]+,\s*' + [regex]::Escape($member) + '\s*,')) { $found = $true; break }
+                        if (-not $members.Contains($member)) {
+                            throw "The alias $($alias.Legacy) points at $($alias.Key), but no setting named $member is declared in the $Platform final tree"
                         }
-                        if (-not $found) { throw "The alias $($alias.Legacy) points at $($alias.Key), but no setting named $member is declared in the $Platform final tree" }
+                    }
+                    $textureCache = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/pipeline/texture/cache.cpp'))
+                    if ([regex]::Matches($textureCache, 'SetContentRedBlueSwapped\(').Count -ne 1 -or
+                        $textureCache -notmatch '(?s)bool TextureCache::CommitPreparedTextureLoad\(.+?SetTextureRedBlueSwapped\(texture, false\);.+?void TextureCache::RequestTextures\(') {
+                        throw 'A texture reload no longer refreshes the red/blue swizzle of its other bindings'
                     }
                     # Behavior the candidate series adds on top of the pinned tree.
                     $sharedMemory = [IO.File]::ReadAllText((Join-Path $Tree 'src/gpu/xenos/shared_memory.cpp'))

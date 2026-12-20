@@ -49,6 +49,9 @@ try {
     $logs = Join-Path $work 'logs'
     $esc = [string][char]27
 
+    $bound = [ordered]@{ Target = @('a', 'b'); Config = 'Release'; Clean = [switch]$true; Run = [switch]$false }
+    Check ((@(ConvertTo-ScriptArguments $bound) -join ' ') -eq '-Target a,b -Config Release -Clean') 'a list parameter travels as one value'
+
     # A full success: groups come from the child's markers, nothing but the report reaches a redirected terminal.
     Start-Capture
     Start-Validation 'Crackdown tests' 'test.ps1 -Group all' @('Tests') $false $logs

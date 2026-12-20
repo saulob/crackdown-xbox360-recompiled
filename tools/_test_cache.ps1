@@ -239,7 +239,7 @@ function Get-CacheSettingsDigest {
 
 # What a program of a group may do that a fingerprint of files cannot see: reach the network, other processes, windows, the clock,
 # threads, the environment or files that git does not track. A group whose source mentions any of it runs every time.
-$script:CacheDenyPattern = '(?i)\b(socket|WSAStartup|CreateProcess[AW]?|_?popen|std::system|CreateThread|std::thread|std::async|std::jthread|sleep_for|Sleep|GetTickCount\d*|steady_clock|high_resolution_clock|system_clock|getenv|_dupenv_s|GetEnvironmentVariable[AW]?|SHGetKnownFolderPath|GetModuleFileName[AW]?)\b|SDL_|user_data|APPDATA|USERPROFILE|ProgramData|generated[/\\]|[''"/\\](out|build)[/\\]|\.iso\b|Default\.xex|rexglue[/\\]'
+$script:CacheDenyPattern = '(?i)\b(socket|WSAStartup|CreateProcess[AW]?|_?popen|std::system|CreateThread|std::thread|std::async|std::jthread|sleep_for|Sleep|GetTickCount\d*|steady_clock|high_resolution_clock|system_clock|getenv|_dupenv_s|GetEnvironmentVariable[AW]?|SHGetKnownFolderPath|GetModuleFileName[AW]?)\b|SDL_|user_data|APPDATA|USERPROFILE|ProgramData|generated[/\\]|[''"/\\](out|build)[/\\]|"(out|build|generated|game)"\s*/|\.iso\b|Default\.xex|rexglue[/\\]'
 
 function Get-CacheTestSource([string]$Exe) {
     $texts = New-Object System.Collections.Generic.List[string]

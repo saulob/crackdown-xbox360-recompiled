@@ -18,6 +18,9 @@ namespace fov {
 
 double ActiveScale();
 
+// The aspect the title ships with.
+inline constexpr float kOriginalAspect = 16.0f / 9.0f;
+
 // The camera manager's link to the camera on screen.
 inline constexpr uint32_t kDrawnCamera = 272;
 
@@ -54,6 +57,11 @@ void SimulatedView(uint8_t* base, const GuestLayout& layout, uint32_t camera, do
   WithScaledCamera(base, layout, camera, lockstep::Active(base, layout) ? 1.0 : scale, original);
 }
 
+// The aspect the frustum and projection are built with: in co-op the title's own, for the same reason.
+inline double SimulatedAspect(uint8_t* base, const GuestLayout& layout, double drawn) {
+  return lockstep::Active(base, layout) ? double(kOriginalAspect) : drawn;
+}
+
 // The copy of a camera the renderer draws with; `view` starts with the camera's address.
 template <typename Original>
 void DrawnView(uint8_t* base, const GuestLayout& layout, uint32_t view, double scale, Original&& original) {
@@ -70,6 +78,11 @@ inline double MarkerScale(uint8_t* base, const GuestLayout& layout, double scale
     return 1.0;
   }
   return IsPlayerView(base, layout, guest::Load32(base, manager + kDrawnCamera)) ? scale : 1.0;
+}
+
+// The horizontal part of it that the picture's aspect adds.
+inline double MarkerAspectScale(uint8_t* base, const GuestLayout& layout, double drawn) {
+  return drawn / SimulatedAspect(base, layout, drawn);
 }
 
 }  // namespace fov

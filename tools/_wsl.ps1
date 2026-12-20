@@ -4,7 +4,7 @@
 #
 # CRACKDOWN_WSL_DISTRO (optional) names the distribution to use; it must still pass the checks below.
 
-$script:WslRequiredTools = @('clang-20', 'clang++-20', 'ld.lld-20', 'cmake', 'ninja', 'git', 'rsync', 'sha256sum', 'strip', 'readelf', 'objdump', 'ldd')
+$script:WslRequiredTools = @('clang-20', 'clang++-20', 'ld.lld-20', 'cmake', 'ninja', 'git', 'sha256sum', 'strip', 'readelf', 'objdump', 'ldd')
 # The packaged AppImage bundles what the build machine's glibc provides, so packaging needs the oldest supported one.
 $script:WslPackagingMaxGlibc = [version]'2.31'
 $script:WslExecutable = 'wsl.exe'
