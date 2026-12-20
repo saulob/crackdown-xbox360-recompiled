@@ -44,51 +44,14 @@ https://www.microsoft.com/en-us/wdsi/filesubmission, as a software developer).
 Never work around a detection by changing, packing or obfuscating a program for that purpose, by disabling a security
 product or by asking players to add an exclusion.
 
-## v1.1.0 investigation (2026-12-20)
+## Current release
 
-VirusTotal, read by the maintainer:
+The v1.1.0 release notes show the two published packages, each with its SHA-256 and VirusTotal link:
 
-| File | SHA-256 | Result |
+| File | SHA-256 | VirusTotal |
 | --- | --- | --- |
-| `Crackdown-v1.1.0-windows-x64.zip` | `bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7` | 0/63 (earlier analysis of the same file: 1/64, Microsoft Trojan:Script/Wacatac.B!ml) |
-| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9` | 0/64 |
-| `crackdown.exe` | `148e035a0614df62ed9f3cee0f7a69f263c5987ac786941b7a8bd4d474a16f10` | 0/66 |
-| `trg-updater.exe` | `158d0249261d6f19ed7b91a4fb88d6caafbbd791ff33518da286eea5432bbf7b` | 0/69 |
-| `rexapu-sdl3.dll` | `e9f45925f0ef120c7a898928b31b2c6ec9cfa1cc4d1d0f1bff66e758128db7c7` | 1/69 SecureAge Malicious |
-| `rexhid-xinput.dll` | `cfc22401d2577d0efa213143410e6d82a8c806708f1e09c6ebb1a26c7f2e9900` | 1/68 SecureAge Malicious |
-| `rexui-sdl3.dll` | `40b0a9f0dc38d0ff1b2b5896ed9233285ec626e32ee23b9307ec2dc876260ed7` | 1/69 SecureAge Malicious |
-| The other 16 DLLs | in the audit report | 0/69 (`rexgpu-xenos-vulkan.dll`: 0/68) |
+| `Crackdown-v1.1.0-windows-x64.zip` | `bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7` | [0/63](https://www.virustotal.com/gui/file/bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7?nocache=1) |
+| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9` | [0/64](https://www.virustotal.com/gui/file/e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9) |
 
-- **Two separate detections.** Microsoft flagged the ZIP (1/64) and none of its programs or DLLs; the latest analysis of the
-  same file reported 0/63, and the earlier result is kept in the scan record. SecureAge flags three DLLs and is not recorded
-  as flagging the ZIP. Nothing connects the two. The cause of neither is established, and the disappearance of the first
-  does not prove a false positive. The three DLL detections stay unresolved, so `-RequireScans` still fails.
-- **The three DLLs.** Each is one small SDK driver (SDL3 audio output, XInput gamepads, SDL3 window and dialogs) over
-  `rexbase.dll`. They share with the other SDK modules the logging headers, the allocator stub and the static part of the
-  Visual C++ library, and nothing is used by these three alone. `rexhid-xinput.dll` and `rexui-sdl3.dll` import nothing that the
-  official 0.15.0 files do not; `rexapu-sdl3.dll` adds the settings functions of `rexbase.dll`, a device name query and a mutex,
-  from patch 0120. None imports networking, process creation or registry functions. `rexhid-xinput.dll` has no patch of its own;
-  the others have two (`rexapu-sdl3.dll`: 0119, 0120; `rexui-sdl3.dll`: 0084, 0179).
-- **Source to binary.** The source tree is the pinned commit plus the 147 Windows patches with no other difference, and its
-  SDL3 is the official `release-3.4.14` commit plus the build-file patch 0164. Between 98.4% and 99.2% of the code of each DLL
-  was matched to its object files and the Visual C++ libraries; the rest is import stubs and library code beside them.
-- **Other projects.** The twelve other local ReXGlue projects use 0.10.0, whose runtime is a single `rexruntime.dll`, so none has
-  these DLLs to compare with.
-- **ZIP structure.** 34 entries with the same data in both headers, correct CRCs and no duplicate, comment, extra field or
-  unlisted byte. Its files are the staged ones, and the files that are not programs are the repository's.
-- **DLLs.** 18 ReXGlue libraries (0.15.0) and SDL3 (3.4.14), all unsigned, as in the stock SDK. Each matches the runtime stamp,
-  every imported function exists in the DLL that should export it, and the other imports are Windows or the Visual C++
-  Redistributable. `crackdown.exe` links to 7 of them, directly or through another one, and the SDK loads the
-  other 12 by name.
-- **Contents.** The same 34 files as v1.0.0, with no script and no unexpected file. Outside the programs and DLLs, only the
-  version lines of `README.txt` and the SDK and patch references of `THIRD-PARTY-LICENSES.txt` changed.
-- **Provenance.** Every DLL is the installed patched runtime, whose recorded inputs match the current patches. The SDK
-  archives match the digests GitHub publishes for ReXGlue v0.15.0, and the pinned commit is the one its tag names.
-  `crackdown.exe` and `trg-updater.exe` match the local Release build. The Visual Studio clang and LLD are signed by
-  Microsoft, and the MSYS2 compiler packages have no altered file.
-- **Programs.** No packer, hidden trailing data or section both writable and executable; ASLR and DEP on. `trg-updater.exe` ends with
-  its symbol table and 229 zero bytes of `llvm-objcopy` padding (149 in v1.0.0). The new Windows imports come from the crash handler, the LAN sockets, the updater's cache folder and the SDK's own changes.
-- **Updater.** HTTPS to GitHub hosts only, checked on every redirect; mandatory SHA-256; validated paths; verified
-  replacement with rollback. The test overrides are not in the Release program.
-- **Limits.** The builds are not reproducible bit by bit, because the linker records the link time, so this shows that the
-  files match the local build, not an independent one. The programs are not digitally signed.
+The per-file results, the earlier results and the audit evidence stay in the local `dist\Crackdown-v<version>-virustotal.json`
+and `dist\Crackdown-v<version>-release-audit.md`, and are not part of the player-facing notes.
