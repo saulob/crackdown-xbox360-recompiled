@@ -44,7 +44,8 @@ if(EXISTS "${CRACKDOWN_SDK_SRC_DIR}/CMakeLists.txt" AND EXISTS "${CRACKDOWN_SDK_
 endif()
 if(CRACKDOWN_SDK_SRC_READY)
     # Fragments register SDK-header tests by file presence; listing these folders reconfigures when a header appears.
-    foreach(_crackdown_sdk_dir include/rex include/rex/kernel include/rex/filesystem src/gpu/xenos src/hid)
+    foreach(_crackdown_sdk_dir include/rex include/rex/kernel include/rex/filesystem src/gpu/xenos
+            src/gpu/xenos/pipeline/shader src/hid)
         file(GLOB _crackdown_sdk_listing CONFIGURE_DEPENDS "${CRACKDOWN_SDK_SRC_DIR}/${_crackdown_sdk_dir}/*.h")
     endforeach()
 endif()
@@ -257,6 +258,52 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
         target_link_libraries(crackdown_lote8_sdl_input_tests PRIVATE SDL3::SDL3-shared)
     else()
         message(STATUS "crackdown_lote8_sdl_input_tests skipped: it compiles the private SDK hid sources")
+    endif()
+
+    # The SDK shader translators and draw state are compiled in: the GPU plugins export none of them.
+    if(CRACKDOWN_SDK_SRC_READY)
+        set(_xenos "${CRACKDOWN_SDK_SRC_DIR}/src/gpu/xenos")
+        set(_shader "${_xenos}/pipeline/shader")
+        set(_spirv "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/glslang/SPIRV")
+        set(_spirv_sources ${_spirv}/InReadableOrder.cpp ${_spirv}/Logger.cpp ${_spirv}/SpvBuilder.cpp
+            ${_spirv}/SpvPostProcess.cpp ${_spirv}/doc.cpp)
+        crackdown_add_runtime_exe(crackdown_texture_translation_tests
+            texture_translation_tests.cpp
+            ../src/setting_access.cpp
+            ${_xenos}/draw_state.cpp
+            ${_xenos}/host/fixed_point.cpp
+            ${_shader}/dxbc.cpp
+            ${_shader}/dxbc_translator.cpp
+            ${_shader}/dxbc_translator_alu.cpp
+            ${_shader}/dxbc_translator_fetch.cpp
+            ${_shader}/dxbc_translator_memexport.cpp
+            ${_shader}/dxbc_translator_om.cpp
+            ${_shader}/shader.cpp
+            ${_shader}/spirv.cpp
+            ${_shader}/spirv_builder.cpp
+            ${_shader}/spirv_translator.cpp
+            ${_shader}/spirv_translator_alu.cpp
+            ${_shader}/spirv_translator_fetch.cpp
+            ${_shader}/spirv_translator_memexport.cpp
+            ${_shader}/spirv_translator_rb.cpp
+            ${_shader}/translator.cpp
+            ${_shader}/translator_disasm.cpp
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/dxbc/DXBCChecksum.cpp"
+            ${_spirv_sources}
+        )
+        target_include_directories(crackdown_texture_translation_tests SYSTEM PRIVATE
+            "${CRACKDOWN_SDK_SRC_DIR}"
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/glslang"
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/renderdoc"
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/simde"
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/Vulkan-Headers/include"
+            "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/xxHash"
+        )
+        target_compile_definitions(crackdown_texture_translation_tests PRIVATE REX_GPU_XENOS_STATIC)
+        set_source_files_properties(${_spirv_sources} "${CRACKDOWN_SDK_SRC_DIR}/thirdparty/dxbc/DXBCChecksum.cpp"
+            PROPERTIES COMPILE_OPTIONS -w)
+    else()
+        message(STATUS "crackdown_texture_translation_tests skipped: it compiles the private SDK shader translators")
     endif()
 
     crackdown_add_runtime_exe(crackdown_lote11_runtime_tests

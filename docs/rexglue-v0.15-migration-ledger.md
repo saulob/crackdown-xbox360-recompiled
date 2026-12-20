@@ -8,8 +8,8 @@
   `D017BC343F212B590623A155C4ACEEC1E26A05D34E4F8667AE23F47C40425FC9`; both match the digests GitHub publishes for the
   release. Every runtime file hash in `baseline.env` comes from these two archives.
 - **Original inventory**: `151` patches (`145` Windows, `115` Linux)
-- **Final inventory**: `150` patches (`144` Windows, `114` Linux), 0191 included (see Patches added
-  during the migration)
+- **Final inventory**: `153` patches (`147` Windows, `117` Linux): 0191 (see Patches added during the migration) and
+  0192-0194 (see Patches added after the migration)
 - **Layout**: during the migration `patches/rexglue-sdk-stack.env` selected `rexglue-sdk-v0.15` and the earlier stacks
   stayed in the tree. The consolidation below removed the selector and the earlier stacks; the stack names in this ledger
   are historical.
@@ -207,6 +207,14 @@ pins did not change, and are copied unchanged.
 | Patch | Platform | Purpose |
 | :--- | :--- | :--- |
 | `0191-title-digest-follows-xex-patch.patch` | shared | v0.15 (f490093, 2737103) compares the section digest of `game:\<entry>` with the digest the recompiled code was built from and refuses to load on a difference. `ReadImageDigest` applied only an update beside the executable, while the loader applies `xex_patch` in its place. Crackdown TU6 sets `xex_patch` to `update:\Default.xexp`, so the TU6 code would have been compared with the base executable's digest and refused. The mount table overload takes the update path (empty: the sibling, as before) and `TitleState::Load` passes `xex_patch`. A unit test in the SDK covers the base digest, the applied update and a missing update; `IFileSystemFactory` stays at 5 |
+
+## Patches added after the migration
+
+| Patch | Platform | Purpose |
+| :--- | :--- | :--- |
+| `0192-terrain-texture-lod-bias.patch` | shared | Limits the authored LOD bias of the surface layers in Crackdown's two terrain blend pixel shaders to -0.5 (issue #41) |
+| `0193-spirv-stacked-texture-layer-filter.patch` | shared | The SPIR-V translator picks the minification filter between layers above one layer per pixel, as the DXBC one does |
+| `0194-vulkan-base-map-min-mip-level.patch` | shared | The Vulkan sampler gets the base map minimum level that 0143 gave only Direct3D 12 |
 
 ## API and ABI
 

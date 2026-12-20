@@ -104,6 +104,16 @@ try {
     Check ([bool]((Get-SdkWorkspaceSeriesProblem $layout $workspace) -match 'another platform'))  'a file changed after the stamp (the other platform'"'"'s series) is refused'
     [IO.File]::WriteAllText((Join-Path $checkout 'tracked.txt'), "one patched`n")
     Check ((Get-SdkWorkspaceSeriesProblem $layout $workspace) -eq '') 'and accepted again when it is back'
+    $fakeRoot = Join-Path $work 'fake-builder'
+    New-Item -ItemType Directory -Path (Join-Path $fakeRoot 'tools') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $fakeRoot 'tools\build-patched-rexruntime.ps1'),
+        "param([string]`$Config, [switch]`$PrepareSource)`nWrite-Host 'ReXGlue source: prepared'`n[IO.File]::WriteAllText('$(Join-Path $checkout 'tracked.txt')', `"one patched``n`")`n")
+    $fakeLayout = [ordered]@{}
+    foreach ($key in $layout.Keys) { $fakeLayout[$key] = $layout[$key] }
+    $fakeLayout['Root'] = $fakeRoot
+    [IO.File]::WriteAllText((Join-Path $checkout 'tracked.txt'), "one patched by the other platform`n")
+    $prepared = @(Update-SdkWorkspaceSeries $fakeLayout $workspace)
+    Check ($prepared.Count -eq 1 -and $prepared[0] -eq '') "the output of a successful preparation is not reported as a problem ($($prepared -join ' | '))"
     [IO.File]::WriteAllText((Join-Path $checkout 'added.txt'), "new`n")
     Check ((Get-SdkWorkspaceSeriesProblem $layout $workspace) -ne '') 'a file added after the stamp is refused'
     $linuxStamp = $series

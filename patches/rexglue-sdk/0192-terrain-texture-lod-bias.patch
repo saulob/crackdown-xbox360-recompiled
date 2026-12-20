@@ -1,0 +1,65 @@
+gpu: Crackdown terrain shimmered at distance and grazing angles (issue #41).
+
+The terrain blend pixel shaders sample their four surface layers with LOD biases of -2 and -1.125, so up to four texels
+fall between neighboring pixels at any resolution. The bias of those fetches is limited to -0.5 while the shader is
+translated, for both backends. Every other shader and fetch keeps the authored bias. Translations are not persisted, so
+the shader and pipeline stores stay valid.
+
+diff --git a/src/gpu/xenos/pipeline/shader/title_lod_bias.h b/src/gpu/xenos/pipeline/shader/title_lod_bias.h
+new file mode 100644
+index 0000000..537545e
+--- /dev/null
++++ b/src/gpu/xenos/pipeline/shader/title_lod_bias.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <algorithm>
++
++#include <rex/types.h>
++
++namespace rex::gpu {
++
++// Crackdown's two terrain blend pixel shaders (ucode data hashes) and the fetch constants of their four surface layers.
++// Their light map (3) and shadow map (15) keep the authored bias.
++inline constexpr u64 kTerrainPixelShaders[] = {0xDECE9F41F6DC20A1, 0x7E3433904A3C2D16};
++inline constexpr u32 kTerrainSurfaceFetchConstants = 1 << 1 | 1 << 4 | 1 << 6 | 1 << 7;
++
++// Keeps the contrast of an ideal area average and stays within 10% of its change between frames; -2 reaches 2 to 4 times it.
++inline constexpr f32 kTerrainMinLODBias = -0.5f;
++
++constexpr f32 TitleTextureLODBias(u64 ucode_data_hash, u32 fetch_constant, f32 authored_bias) {
++  if (fetch_constant >= 32 || !(kTerrainSurfaceFetchConstants >> fetch_constant & 1)) {
++    return authored_bias;
++  }
++  for (u64 shader : kTerrainPixelShaders) {
++    if (ucode_data_hash == shader) {
++      return std::max(authored_bias, kTerrainMinLODBias);
++    }
++  }
++  return authored_bias;
++}
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/pipeline/shader/translator.cpp b/src/gpu/xenos/pipeline/shader/translator.cpp
+index e73d4c8..675e577 100644
+--- a/src/gpu/xenos/pipeline/shader/translator.cpp
++++ b/src/gpu/xenos/pipeline/shader/translator.cpp
+@@ -17,6 +17,7 @@
+ #include <utility>
+ 
+ #include <rex/assert.h>
++#include "gpu/xenos/pipeline/shader/title_lod_bias.h"
+ #include "gpu/xenos/pipeline/shader/translator.h"
+ #include <rex/logging/log_category.h>
+ #include <rex/bit.h>
+@@ -862,6 +863,10 @@ void ShaderTranslator::TranslateExecInstructions(const ParsedExecInstruction& in
+       } else {
+         ParsedTextureFetchInstruction tfetch_instr;
+         if (ParseTextureFetchInstruction(op.GetTextureFetch(), tfetch_instr)) {
++          tfetch_instr.attributes.lod_bias =
++              TitleTextureLODBias(GetCurrentShader().GetUcodeDataHash(),
++                                  op.GetTextureFetch().GetFetchConstantIndex(),
++                                  tfetch_instr.attributes.lod_bias);
+           ProcessTextureFetchInstruction(tfetch_instr);
+         } else {
+           EmitTranslationError("Undefined fetch opcode");

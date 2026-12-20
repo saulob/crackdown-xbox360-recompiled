@@ -334,7 +334,7 @@ function Update-SdkWorkspaceSeries($Layout, $Workspace) {
     if (-not $problem) { return '' }
     Write-Host "Applying the $RexglueRuntimePlatform patch series to the SDK source workspace..."
     $builder = Join-Path $Layout.Root 'tools\build-patched-rexruntime.ps1'
-    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $builder -Config $Layout.Config -PrepareSource
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $builder -Config $Layout.Config -PrepareSource | Out-Host
     if ($LASTEXITCODE) { return "preparing the SDK source workspace failed ($LASTEXITCODE)" }
     return Get-SdkWorkspaceSeriesProblem $Layout $Workspace
 }

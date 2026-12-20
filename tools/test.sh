@@ -97,7 +97,7 @@ BASELINE="$(rexglue_patch_dir "$root")/baseline.env" || exit 1
 RUNTIME_TARGETS=()
 BLOCKED_GUESTS=()
 if [ "${CRACKDOWN_TEST_RUNTIME:-1}" != 0 ]; then
-  for target in crackdown_netwait_runtime_tests crackdown_log_abi_runtime_tests crackdown_title_thread_shutdown_tests crackdown_session_base_runtime_tests crackdown_session_tu6_runtime_tests; do
+  for target in crackdown_texture_translation_tests crackdown_netwait_runtime_tests crackdown_log_abi_runtime_tests crackdown_title_thread_shutdown_tests crackdown_session_base_runtime_tests crackdown_session_tu6_runtime_tests; do
     matches "$target" || continue
     case $target in
       crackdown_session_base_runtime_tests) [ -f "$root/generated/default/crackdown_pch.h" ] || { BLOCKED_GUESTS+=("$target|generated/default is missing: run tools\\codegen.ps1 on Windows and copy generated/ here"); continue; } ;;

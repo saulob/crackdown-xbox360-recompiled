@@ -1,0 +1,71 @@
+vulkan: the base map filter sampled the first level of the mip range instead of the base level.
+
+0143 keeps a separate base page when mip_min_level is nonzero and gave only the Direct3D 12 sampler the matching minimum
+level. Both backends now take it from SamplerMinLevel.
+
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index b98ee71..73aab2c 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -22,6 +22,7 @@
+ #include "gpu/xenos/d3d12/command_processor.h"
+ #include "gpu/xenos/d3d12/shared_memory.h"
+ #include "gpu/xenos/d3d12/texture_cache.h"
++#include "gpu/xenos/pipeline/texture/sampler_min_level.h"
+ #include <rex/xenos/texture.h>
+ #include <rex/xenos/fetch.h>
+ #include <rex/xenos/format.h>
+@@ -912,9 +913,7 @@ D3D12TextureCache::SamplerParameters D3D12TextureCache::GetSamplerParameters(
+   bool mip_filter_bilinear_or_trilinear =
+       mip_filter == xenos::TextureFilter::kPoint || mip_filter == xenos::TextureFilter::kLinear;
+   bool mip_base_map = mip_filter == xenos::TextureFilter::kBaseMap;
+-  if (mip_base_map && base_page != 0) {
+-    mip_min_level = 0;
+-  }
++  mip_min_level = SamplerMinLevel(mip_base_map, base_page, mip_min_level);
+   parameters.mip_min_level = mip_min_level;
+   bool has_mips = mip_max_level > mip_min_level;
+ 
+diff --git a/src/gpu/xenos/pipeline/texture/sampler_min_level.h b/src/gpu/xenos/pipeline/texture/sampler_min_level.h
+new file mode 100644
+index 0000000..4ff7667
+--- /dev/null
++++ b/src/gpu/xenos/pipeline/texture/sampler_min_level.h
+@@ -0,0 +1,12 @@
++#pragma once
++
++#include <rex/types.h>
++
++namespace rex::gpu {
++
++// The base map filter samples the level at base_address even when the fetch constant starts its mip range above it.
++constexpr u32 SamplerMinLevel(bool mip_base_map, u32 base_page, u32 mip_min_level) {
++  return mip_base_map && base_page != 0 ? 0 : mip_min_level;
++}
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
+index 1894451..01a3458 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -25,6 +25,7 @@
+ #include "gpu/xenos/vulkan/deferred_command_buffer.h"
+ #include "gpu/xenos/vulkan/shared_memory_descriptor.h"
+ #include "gpu/xenos/vulkan/texture_cache.h"
++#include "gpu/xenos/pipeline/texture/sampler_min_level.h"
+ #include <rex/math.h>
+ #include "gpu/xenos/host/vulkan/vulkan_mem_alloc.h"
+ #include "gpu/xenos/host/vulkan/ui_sampler.h"
+@@ -682,9 +683,10 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
+   bool mip_filter_bilinear_or_trilinear =
+       mip_filter == xenos::TextureFilter::kPoint || mip_filter == xenos::TextureFilter::kLinear;
+   parameters.mip_base_map = mip_filter == xenos::TextureFilter::kBaseMap;
+-  u32 mip_min_level, mip_max_level;
+-  xenos::GetSubresourcesFromFetchConstant(fetch, nullptr, nullptr, nullptr, nullptr, nullptr,
++  u32 base_page, mip_min_level, mip_max_level;
++  xenos::GetSubresourcesFromFetchConstant(fetch, nullptr, nullptr, nullptr, &base_page, nullptr,
+                                           &mip_min_level, &mip_max_level);
++  mip_min_level = SamplerMinLevel(parameters.mip_base_map, base_page, mip_min_level);
+   parameters.mip_min_level = mip_min_level;
+   bool has_mips = mip_max_level > mip_min_level;
+   i32 anisotropic_override = command_processor_.GetGraphicsDriver().GetAnisotropicOverride();

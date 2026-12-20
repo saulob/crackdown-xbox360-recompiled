@@ -138,7 +138,7 @@ if ($env:CRACKDOWN_VALIDATION_SUITES) {
     $env:CRACKDOWN_TEST_ANIMATE = '0'
 }
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual', 'logging', 'issue39', 'issue45')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual', 'logging', 'issue39', 'issue41', 'issue45')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
@@ -311,6 +311,7 @@ $pureGroupMap = @{
     readback_eviction_tests          = @('pure', 'graphics', 'gpu', 'patches', 'lote2')
     native_ui_layers_tests           = @('pure', 'graphics', 'display', 'guest')
     splash_backdrop_tests            = @('pure', 'graphics', 'display', 'guest')
+    texture_sampling_tests           = @('pure', 'graphics', 'gpu', 'issue41')
     ui_fit_tests                     = @('pure', 'graphics', 'gpu', 'display', 'guest', 'lote6', 'lote7')
     update_check_tests               = @('pure', 'updater')
     update_tests                     = @('pure', 'updater', 'lote12')
@@ -334,6 +335,7 @@ $conditionalHeaders = @{
     gpu_performance_summary_tests = 'src\gpu\xenos\performance_summary.h'
     render_target_host_sampling_tests = 'src\gpu\xenos\render_target_sampling.h'
     wheel_pulse_tests           = 'src\hid\wheel_pulse.h'
+    texture_sampling_tests      = 'src\gpu\xenos\pipeline\shader\title_lod_bias.h'
 }
 
 $script:SdkSourceDir = ''
@@ -539,6 +541,9 @@ function Build-TestCatalog {
         -Target 'crackdown_lote5_cpu_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'cpu', 'lote5', 'lote6', 'lote7') -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 8 SDL3 controller DB and InputSystem runtime tests (patches 0147, 0179)' -Exe 'crackdown_lote8_sdl_input_tests' `
         -Target 'crackdown_lote8_sdl_input_tests' -Kind 'runtime' -Groups @('runtime', 'input', 'lote8') -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'terrain LOD bias and stacked layer filter in the DXBC and SPIR-V translators (patches 0192, 0193)' `
+        -Exe 'crackdown_texture_translation_tests' -Target 'crackdown_texture_translation_tests' -Kind 'runtime' `
+        -Groups @('runtime', 'graphics', 'gpu', 'issue41') -Quiet -Nominal 3))
     $catalog.Add((Test-Step 'Lote 11 XDBF, AchievementManager and UserProfile runtime tests (patches 0148-0152)' -Exe 'crackdown_lote11_runtime_tests' `
         -Target 'crackdown_lote11_runtime_tests' -Kind 'runtime' -Groups @('runtime', 'save', 'content', 'lote11') -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'cache device, legacy save layout and filesystem containment (headless runtime)' -Exe 'crackdown_cache_device_tests' `

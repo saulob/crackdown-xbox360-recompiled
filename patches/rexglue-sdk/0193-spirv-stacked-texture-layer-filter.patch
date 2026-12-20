@@ -1,0 +1,19 @@
+gpu: SPIR-V picked the magnification filter for minified layers of stacked textures, and the reverse.
+
+The layer gradient is in layers per pixel, so above 1 is minification, as the DXBC translator has it.
+
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp b/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
+index d06b009..65077ca 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
+@@ -1452,8 +1452,9 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
+                 layer_max_gradient = builder_->CreateNoContractionBinOp(
+                     spv::OpFMul, type_float, layer_max_gradient, size[2]);
+               }
++              // A NaN gradient counts as magnification, as in the DXBC translator.
+               spv::Id is_minifying_z =
+-                  builder_->createBinOp(spv::OpFOrdLessThan, type_bool, layer_max_gradient,
++                  builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool, layer_max_gradient,
+                                         builder_->makeFloatConstant(1.0f));
+               spv::Id vol_mag_filter_is_linear_loaded =
+                   vol_mag_filter_is_fetch_const

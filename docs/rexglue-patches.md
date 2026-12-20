@@ -5,8 +5,8 @@ result is installed over the stock files in `tools/rexglue`. The game compiles a
 must not move virtual functions or data members of classes the generated game code uses.
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` only on Windows and `NNNN-name.linux.patch` only on
-Linux. Numbers are unique and patches apply in name order; gaps are fine. 108 patches are common, 36 are Windows only and
-6 are Linux only, so 144 apply on Windows and 114 apply on Linux. The Vulkan patches are common because the Windows
+Linux. Numbers are unique and patches apply in name order; gaps are fine. 111 patches are common, 36 are Windows only and
+6 are Linux only, so 147 apply on Windows and 117 apply on Linux. The Vulkan patches are common because the Windows
 runtime builds the same Vulkan backend; the launcher still offers only Direct3D 12 on Windows. Patches 0005, 0052, 0095, 0129, 0130, 0131 and 0132
 change the code generator and are the reason `tools\codegen.ps1` builds its own `rexglue.exe`; the rest change the runtime
 and the GPU plugin.
@@ -159,6 +159,9 @@ and the GPU plugin.
 | 0189 | all | a resolve or memory export readback buffer evicted over the 256 entry cap could still have its copy pending; eviction moves to `readback_eviction.h` and Vulkan releases the buffers behind the submission fence |
 | 0190 | windows | D3D12 side of 0189: evicted readback buffers go to `resources_for_deletion_` |
 | 0191 | all | the v0.15 section digest check at title load reads the title update named by `xex_patch`, which the loader applies, instead of only an update beside the executable; Title Update 6 sets `xex_patch` to `update:\Default.xexp` |
+| 0192 | all | the LOD bias of the four surface layers (fetch constants 1, 4, 6, 7) in Crackdown's two terrain blend pixel shaders (`DECE9F41F6DC20A1`, `7E3433904A3C2D16`) is limited to -0.5 while they are translated; the authored -2 and -1.125 made distant and inclined ground shimmer (issue #41). Every other shader and fetch keeps its bias, and no store version changes because translations are not persisted |
+| 0193 | all | SPIR-V: the filter between the layers of a stacked texture is the minification one above one layer per pixel, as in the DXBC translator; the comparison was reversed |
+| 0194 | all | Vulkan side of 0143: the base map filter samples the base level when the fetch constant starts its mip range above it; both backends use `SamplerMinLevel` |
 
 Patches 0054 to 0058, 0078 to 0083, 0095, 0096 and 0103 and the hooks in `src/audio_guest_sync.cpp` and
 `src/vehicle_action_step.cpp` are adapted from Unowa001/crackdown-recomp (BSD 3-Clause, notice in
