@@ -136,7 +136,9 @@ any more, so today it optimizes almost nothing; it needs a new recording on the 
     .\tools\build.ps1 -Target <names>        # build specific targets (e.g. crackdown_shutdown_order_tests for manual run)
     .\tools\test-release-check.ps1           # the release scanner accepts a clean folder and refuses player data and game files
     .\tools\package-release.ps1              # local Release build and dist\Crackdown-v<version>-windows-x64.zip
-    .\tools\stamp-release-hashes.ps1         # writes the artifacts' SHA-256 into the release notes
+    .\tools\stamp-release-hashes.ps1         # audits the released files: one report of every file, and the Security table of the release notes
+    .\tools\stamp-release-hashes.ps1 -Lookup        # also reads existing VirusTotal reports, with an API key in VT_API_KEY
+    .\tools\stamp-release-hashes.ps1 -RequireScans   # publication gate, see release-security.md
 
 `tools\test.ps1` compiles only the affected test targets incrementally (never triggering a full game build), scales
 compilation concurrency conservatively based on available physical RAM (`-Jobs` or `CRACKDOWN_TEST_JOBS` overrides it;

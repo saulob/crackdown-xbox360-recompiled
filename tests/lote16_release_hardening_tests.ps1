@@ -63,7 +63,7 @@ function Invoke-VerifyOnly([string]$Target) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $pkgScript -VerifyOnly $Target 2>&1
+        $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $pkgScript -VerifyOnly $Target -SkipBinaryChecks 2>&1
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -115,6 +115,7 @@ try {
             }
         } finally { $arch.Dispose() }
     } finally { $stream.Dispose() }
+    Write-Utf8 ($validZip -replace '\.zip$', '.sha256') "$((Get-FileSha256 $validZip).ToLowerInvariant())  Crackdown-v1.0.0-windows-x64.zip`n"
     $rZip = Invoke-VerifyOnly $validZip
     Check ($rZip.Code -eq 0) 'valid synthetic release ZIP passes'
 
@@ -187,6 +188,32 @@ try {
         [IO.File]::WriteAllBytes((Join-Path $dUtf16 'crackdown.exe'), [Text.Encoding]::Unicode.GetBytes("prefix $leakPath suffix"))
         Check ((Invoke-VerifyOnly $dUtf16).Code -ne 0) "UTF-16LE local path leak '$leakPath' is rejected"
     }
+
+    # 6b. Paths of any build machine, token shapes, links, and the strict check of placeholder programs
+    foreach ($leak in @('C:\Users\someone\x', 'D:/Users/someone/x', 'Q:\VisualStudio\repos\other\x', 'C:\msys64\clang64')) {
+        $d = New-ValidReleaseFixture ('build-path-' + ($leak -replace '\W', '_'))
+        [IO.File]::WriteAllBytes((Join-Path $d 'rexbase.dll'), [Text.Encoding]::Unicode.GetBytes("; $leak;"))
+        Check ((Invoke-VerifyOnly $d).Output -match 'build machine path') "the build path $leak is rejected"
+    }
+    foreach ($secret in @(('ghp' + '_' + 'a' * 36), ('github_pat' + '_' + 'a' * 40), ('-----BEGIN RSA ' + 'PRIVATE KEY-----'))) {
+        $d = New-ValidReleaseFixture ('secret-' + ($secret.Substring(0, 12) -replace '\W', '_'))
+        Write-Utf8 (Join-Path $d 'crackdown.exe') "x $secret x"
+        Check ((Invoke-VerifyOnly $d).Output -match 'secret or token') 'a token shape is rejected'
+    }
+    $dRedactor = New-ValidReleaseFixture 'redactor-markers'
+    Write-Utf8 (Join-Path $dRedactor 'crackdown.exe') 'Launcher 1.1.0:/Users/Crackdown-Updater/ :\Users\ github_pat_ ghp_'
+    Check ((Invoke-VerifyOnly $dRedactor).Code -eq 0) 'the markers of the privacy filter are not a leak'
+
+    $dLink = New-ValidReleaseFixture 'link'
+    $linkTarget = New-Item -ItemType Directory -Force (Join-Path $work 'link-target')
+    Remove-Item -LiteralPath (Join-Path $dLink 'glyphs') -Recurse -Force
+    $link = New-Item -ItemType Junction -Path (Join-Path $dLink 'glyphs') -Target $linkTarget.FullName
+    Check ((Invoke-VerifyOnly $dLink).Output -match 'link or reparse point: glyphs') 'a link in the release folder is rejected'
+    [IO.Directory]::Delete($link.FullName)
+
+    $null = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $pkgScript -VerifyOnly $validDir *> $null
+    Check ($LASTEXITCODE -ne 0) 'placeholder programs do not pass the normal check'
+    Check ($pkgWinText -match "config\\crackdown\.toml" -and $pkgWinText -match 'is not the current \$\(\$buildCopies') 'packaging refuses a stale file of the build folder'
 
     # 7. SHA-256 verification and transactional rollback when SHA-256 commit fails after archive swap
     $existingZip = Join-Path $work 'existing-release.zip'

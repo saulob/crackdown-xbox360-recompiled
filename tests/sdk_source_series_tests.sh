@@ -24,6 +24,12 @@ mkdir -p "$upstream/src" "$upstream/include"
 printf 'one\ntwo\n' >"$upstream/src/a.txt"
 printf 'alpha\nbeta\n' >"$upstream/include/b.h"
 git_t -C "$upstream" init -q
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+git_t init -q "$work/dependency"
+echo pinned >"$work/dependency/dep.h"
+git_t -C "$work/dependency" add -A
+git_t -C "$work/dependency" commit -q -m pinned
+git_t -C "$upstream" submodule --quiet add "file://$work/dependency" thirdparty/dep
 git_t -C "$upstream" add -A
 git_t -C "$upstream" commit -q -m base
 git_t -C "$upstream" tag v9.9.9
@@ -86,6 +92,34 @@ echo kept >"$ws/out/build/keep/object.o"
 printf 'stray\n' >>"$ws/include/b.h"
 prepare "$ws" >/dev/null
 check '[[ $(cat "$ws/out/build/keep/object.o") == kept ]]' 'the build tree under out is never touched'
+
+dep="$ws/thirdparty/dep"
+pinned_dep=$(git -C "$work/dependency" rev-parse HEAD)
+check '[[ $(git -C "$dep" rev-parse HEAD) == "$pinned_dep" ]]' 'the workspace holds the pinned dependency'
+echo other >"$dep/dep.h"
+git_t -C "$dep" commit -q -a -m other
+out=$(prepare "$ws")
+check '[[ $out == *"Applying 2"* && $(git -C "$dep" rev-parse HEAD) == "$pinned_dep" && $(cat "$dep/dep.h") == pinned ]]' 'a dependency at another commit goes back to the pinned one'
+echo planted >"$dep/planted.h"
+echo planted >"$ws/thirdparty/planted.h"
+prepare "$ws" >/dev/null
+check '[[ ! -e $dep/planted.h && ! -e $ws/thirdparty/planted.h ]]' 'files added to a dependency or beside it are removed'
+
+hand="$work/hand"
+git clone -q --recurse-submodules "$upstream" "$hand"
+echo mine >>"$hand/src/a.txt"
+out=$(prepare "$hand"); code=$?
+check '[[ $code != 0 && $out == *"was not prepared by this build"* && $(tail -n1 "$hand/src/a.txt") == mine && ! -e $hand/out ]]' 'a hand-edited checkout is refused and keeps its edit'
+git -C "$hand" checkout -q -- .
+echo hand >>"$hand/thirdparty/dep/dep.h"
+out=$(prepare "$hand"); code=$?
+check '[[ $code != 0 && $(tail -n1 "$hand/thirdparty/dep/dep.h") == hand ]]' 'and so is a hand-edited dependency'
+git -C "$hand/thirdparty/dep" checkout -q -- .
+out=$(prepare "$hand"); code=$?
+check '[[ $code == 0 && $out != *"Resetting"* ]]' 'a clean checkout is patched without a warning'
+echo late >>"$hand/include/b.h"
+out=$(prepare "$hand")
+check '[[ $out == *"Resetting the SDK workspace: "*" files differ from the pinned commit"* ]]' 'a reset of a prepared workspace says what it discards'
 
 # Refusals leave the folder as it is.
 other="$work/other"

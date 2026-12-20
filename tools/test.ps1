@@ -468,6 +468,10 @@ function Build-TestCatalog {
         -Script 'tests\build_staging_reconcile_tests.ps1' -Kind 'script' -Groups @('runner', 'patches', 'lote16') -Key 'build_staging_reconcile_tests' -Quiet -Nominal 6))
     $catalog.Add((Test-Step 'Lote 16 release scanner, SHA-256 and packaging transaction safety tests' `
         -Script 'tests\lote16_release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'lote16_release_hardening_tests' -Quiet -Nominal 5))
+    $catalog.Add((Test-Step 'release hash and VirusTotal gate tests on a synthetic release (tools\stamp-release-hashes.ps1)' `
+        -Script 'tests\release_stamp_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'release_stamp_tests' -Quiet -Nominal 12))
+    $catalog.Add((Test-Step 'release audit tests on synthetic programs and ZIP files (tools\release-audit.ps1)' `
+        -Script 'tests\release_audit_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'release_audit_tests' -Quiet -Nominal 5))
     $catalog.Add((Test-Step 'release hardening tests (no temporary diagnostics in shipped sources, permanent telemetry kept, Linux packaging reuses the Release build)' `
         -Script 'tests\release_hardening_tests.ps1' -Kind 'script' -Groups @('runner', 'content', 'lote16') -Key 'release_hardening_tests' -Quiet -Nominal 8))
     $catalog.Add((Test-Step 'SDK source workspace resolution and automatic runtime rebuild selection tests' `

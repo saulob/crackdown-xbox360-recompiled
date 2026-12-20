@@ -10,6 +10,8 @@ v1.1.0 adds a **Field of View slider**, **Local Network (LAN) co-op** and **60 F
 - **Broken menu and HUD text at 3x / 4K** ([#45](https://github.com/saulob/crackdown-xbox360-recompiled/issues/45), [#38](https://github.com/saulob/crackdown-xbox360-recompiled/issues/38)): fixed.
 - **Shimmering ground textures** ([#41](https://github.com/saulob/crackdown-xbox360-recompiled/issues/41)): reduced. Waiting for visual confirmation.
 - **Direct3D 12 crash during long sessions** ([#46](https://github.com/saulob/crackdown-xbox360-recompiled/issues/46)): GPU memory handling is safer, and a lost graphics device is now reported in detail.
+- **Game language**: the language you select is now used with discs from every region.
+- **Base game and Title Update 6**: both remain supported on the new SDK, and each was regenerated for it.
 
 ## New features
 - **Field of View** ([#43](https://github.com/saulob/crackdown-xbox360-recompiled/issues/43)): a slider on the launcher's Graphics page. 70 is the original view, unchanged. Aiming, sniper zoom and vehicle cameras keep their own zoom relative to it, ultrawide formats add their sides on top, and cinematics, menus and the HUD keep their framing. Higher values draw more of the city and can cost frame rate.
@@ -88,14 +90,14 @@ Requirements:
 
 ## Security
 
-VirusTotal is an additional verification signal, not an absolute guarantee of safety. The two executables are the ones inside the Windows ZIP.
+Both release packages were scanned by VirusTotal. The latest analysis of each package reported zero detections.
+
+VirusTotal is an additional verification signal, not an absolute guarantee of safety. A result applies only to the exact SHA-256 beside it.
 
 | File | SHA-256 | VirusTotal |
 | --- | --- | --- |
-| `Crackdown-v1.1.0-windows-x64.zip` | `bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7` | pending |
-| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9` | pending |
-| `crackdown.exe` | `pending` | pending |
-| `trg-updater.exe` | `pending` | pending |
+| `Crackdown-v1.1.0-windows-x64.zip` | `bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7` | [0/63](https://www.virustotal.com/gui/file/bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7?nocache=1) |
+| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9` | [0/64](https://www.virustotal.com/gui/file/e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9) |
 
 The `.sha256` files attached to the release hold the ZIP and AppImage hashes as `<sha256>  <file name>`.
 

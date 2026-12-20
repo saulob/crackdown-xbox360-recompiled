@@ -162,6 +162,46 @@ try {
     $null = Initialize-RexglueSource $layout $acquired $patches 6>&1
     Check ((Get-Content -LiteralPath (Join-Path $acquired.Path 'tracked.txt') -Raw).Trim() -eq 'pinned patched') 'a modified workspace is restored to the patched state'
     Check ((Get-SdkWorkspaceHead (Join-Path $out2 $olderName)) -eq $older2Commit) 'the older checkout is untouched by the acquisition'
+
+    $dependency = Join-Path $work 'dependency-upstream'
+    $dependencyCommit = New-GitCheckout $dependency 'pinned dependency'
+    $composite = Join-Path $work 'composite-upstream'
+    $null = New-GitCheckout $composite 'pinned checkout'
+    foreach ($setting in @(@('GIT_CONFIG_COUNT', '1'), @('GIT_CONFIG_KEY_0', 'protocol.file.allow'), @('GIT_CONFIG_VALUE_0', 'always'))) { [Environment]::SetEnvironmentVariable($setting[0], $setting[1]) }
+    & git -C $composite submodule --quiet add ([Uri]$dependency).AbsoluteUri thirdparty/dep
+    & git -C $composite -c user.name=test -c user.email=test@example.invalid commit -q -m 'add dependency'
+    & git -C $composite tag v0.15.0
+    $compositePin = [ordered]@{ SDK_VERSION = '0.15.0'; SDK_TAG = 'v0.15.0'; SDK_COMMIT = (Get-SdkWorkspaceHead $composite); SDK_REPO = ([Uri]$composite).AbsoluteUri }
+    $compositeLayout = [pscustomobject]@{ Baseline = $compositePin }
+    $compositePath = Join-Path $work 'composite'
+    $prepare = { $null = Initialize-RexglueSource $compositeLayout (Resolve-SdkWorkspace $root2 $compositePin $compositePath) $patches 6>&1 }
+    & $prepare
+    $compositeSeries = Get-SdkPatchSeriesStamp $compositePin $patches
+    $dep = Join-Path $compositePath 'thirdparty\dep'
+    Check ((Get-SdkWorkspaceHead $dep) -eq $dependencyCommit -and (Test-SdkWorkspacePatched $compositePath $compositeSeries)) 'a fetched workspace holds the pinned dependency'
+    Write-Utf8 (Join-Path $dep 'tracked.txt') 'another version'
+    & git -C $dep -c user.name=test -c user.email=test@example.invalid commit -q -a -m 'another version'
+    Check (-not (Test-SdkWorkspacePatched $compositePath $compositeSeries)) 'a dependency at another commit makes the workspace stale'
+    Write-Utf8 (Join-Path $dep 'planted.h') 'planted'
+    & $prepare
+    Check ((Get-SdkWorkspaceHead $dep) -eq $dependencyCommit -and (Get-Content -LiteralPath (Join-Path $dep 'tracked.txt') -Raw) -eq 'pinned dependency') 'the dependency goes back to the pinned commit'
+    Check (-not (Test-Path -LiteralPath (Join-Path $dep 'planted.h'))) 'a file added to a dependency is removed'
+    $hand = Join-Path $work 'hand'
+    & git clone -q --recurse-submodules ([Uri]$composite).AbsoluteUri $hand
+    Write-Utf8 (Join-Path $hand 'tracked.txt') 'mine'
+    $refused = $null
+    try { $null = Initialize-RexglueSource $compositeLayout (Resolve-SdkWorkspace $root2 $compositePin $hand) $patches 6>&1 } catch { $refused = $_.Exception.Message }
+    Check ($refused -match 'was not prepared by this build' -and (Get-Content -LiteralPath (Join-Path $hand 'tracked.txt') -Raw) -eq 'mine' -and -not (Test-Path -LiteralPath (Get-SdkWorkspaceStampPath $hand))) 'a hand-edited checkout is refused and keeps its edit'
+    & git -C $hand checkout -- .
+    Write-Utf8 (Join-Path $hand 'thirdparty\dep\tracked.txt') 'mine'
+    $refused = $null
+    try { $null = Initialize-RexglueSource $compositeLayout (Resolve-SdkWorkspace $root2 $compositePin $hand) $patches 6>&1 } catch { $refused = $_.Exception.Message }
+    Check ($refused -match 'was not prepared by this build') 'a hand-edited dependency is refused'
+    & git -C (Join-Path $hand 'thirdparty\dep') checkout -- .
+    Write-Utf8 (Join-Path $compositePath 'tracked.txt') 'late edit'
+    $said = (Initialize-RexglueSource $compositeLayout (Resolve-SdkWorkspace $root2 $compositePin $compositePath) $patches 6>&1 | Out-String)
+    Check ($said -match 'Resetting the SDK workspace: 1 files differ') 'a reset of a prepared workspace says what it discards'
+    foreach ($name in 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0') { [Environment]::SetEnvironmentVariable($name, $null) }
     $badPin = [ordered]@{ SDK_VERSION = '0.15.0'; SDK_TAG = 'v0.15.0'; SDK_COMMIT = ('c' * 40); SDK_REPO = $acquire.SDK_REPO }
     $badWorkspace = Resolve-SdkWorkspace $root2 $badPin
     Check (-not (Resolves { Initialize-RexglueSource ([pscustomobject]@{ Baseline = $badPin }) $badWorkspace $patches 6>&1 })) 'a fetch that does not land on the pinned commit fails'

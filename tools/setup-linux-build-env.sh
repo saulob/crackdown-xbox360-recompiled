@@ -13,6 +13,7 @@ fi
 CMAKE_VERSION=3.31.8
 CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
 MESON_VERSION=1.3.2
+MESON_SHA256=0ba4a71fbc060c44721c7b674807598c5af9ea51335073cae7a3e9a95b375c89
 LIBDECOR_TAG=0.2.2
 LIBDECOR_COMMIT=7807ae3480f5c6a37c5e8505d94af1e764aaf704
 PIPEWIRE_TAG=0.3.48
@@ -67,7 +68,10 @@ mkdir -p /opt/cmake
 tar -xzf "${TMPDIR:-/tmp}/$CMAKE_TAR" -C /opt/cmake --strip-components=1
 ln -sf /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack /usr/local/bin/
 rm -f "${TMPDIR:-/tmp}/$CMAKE_TAR"
-pip3 install --no-cache-dir "meson==$MESON_VERSION"
+MESON_REQUIREMENTS="$(mktemp)"
+echo "meson==$MESON_VERSION --hash=sha256:$MESON_SHA256" > "$MESON_REQUIREMENTS"
+pip3 install --no-cache-dir --no-deps --require-hashes -r "$MESON_REQUIREMENTS"
+rm -f "$MESON_REQUIREMENTS"
 
 build_from_git() {  # name url tag commit meson-options...
   local name="$1" url="$2" tag="$3" commit="$4" src

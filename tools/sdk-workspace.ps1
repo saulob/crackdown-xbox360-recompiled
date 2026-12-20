@@ -116,9 +116,29 @@ function Get-SdkPatchSeriesStamp($Baseline, $Patches) {
 
 function Get-SdkWorkspaceStampPath([string]$Src) { Join-Path $Src 'out\crackdown-patch-series.stamp' }
 
+# The submodules that are not at the commit the SDK pins. The diff stamp does not see a clean checkout of another commit.
+function Get-SdkSubmoduleDrift([string]$Src) {
+    $status = @(& git -C $Src submodule status --recursive 2>$null)
+    if ($LASTEXITCODE) { return 'the submodules cannot be read' }
+    return @($status | Where-Object { $_ -match '^[-+U]\S+ (\S+)' } | ForEach-Object { $Matches[1] })
+}
+
+# The reset discards local work, so it runs only on a workspace this tooling prepared (it leaves a stamp before it patches),
+# and it says what it discards.
+function Assert-SdkWorkspaceResettable([string]$Src) {
+    $changed = @(Get-SdkWorkspaceChangedFiles $Src)
+    $drift = @(Get-SdkSubmoduleDrift $Src)
+    if (-not ($changed.Count + $drift.Count)) { return }
+    if (-not (Test-Path -LiteralPath (Get-SdkWorkspaceStampPath $Src) -PathType Leaf)) {
+        throw "SDK workspace $Src has $($changed.Count) changed files and $($drift.Count) submodules at another commit, and was not prepared by this build. Nothing was changed. Move or remove it, or remove the -WorkDir or CRACKDOWN_SDK_SOURCE override."
+    }
+    Write-Host "Resetting the SDK workspace: $($changed.Count) files differ from the pinned commit and $($drift.Count) submodules are at another commit."
+}
+
 function Test-SdkWorkspacePatched([string]$Src, [string]$SeriesStamp) {
     $file = Get-SdkWorkspaceStampPath $Src
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    if (@(Get-SdkSubmoduleDrift $Src).Count) { return $false }
     return ([IO.File]::ReadAllText($file).Trim() -eq "$SeriesStamp $(Get-SdkWorkspaceDiffStamp $Src)")
 }
 

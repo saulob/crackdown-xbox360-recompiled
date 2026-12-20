@@ -392,7 +392,7 @@ SERIES_STAMP_NAME=crackdown-patch-series.linux.stamp
 series_sha() {
   { echo "$SDK_COMMIT"; local name; for name in "${PATCHES[@]}"; do echo "$name $(sha "$PATCH_DIR/$name")"; done; } | text_sha
 }
-workspace_changes_sha() {  # the files of SRC and its submodules that differ from the pinned commit, outside out/
+workspace_changed_files() {  # the files of SRC and its submodules that differ from the pinned commit, outside out/, with their hash
   local folder file
   {
     while IFS= read -r folder; do
@@ -401,10 +401,28 @@ workspace_changes_sha() {  # the files of SRC and its submodules that differ fro
         if [ -f "$folder/$file" ]; then echo "$folder/$file $(sha "$folder/$file")"; else echo "$folder/$file deleted"; fi
       done < <(git -C "$folder" ls-files -m -d -o --exclude-standard -z 2>/dev/null)
     done < <({ echo "$SRC"; git -C "$SRC" submodule foreach --quiet --recursive 'echo "$toplevel/$sm_path"' 2>/dev/null; })
-  } | LC_ALL=C sort | text_sha
+  } | LC_ALL=C sort
+}
+workspace_changes_sha() { workspace_changed_files | text_sha; }
+# The submodules that are not at the commit the SDK pins; workspace_changes_sha does not see a clean checkout of another one.
+submodule_drift() {
+  local status
+  status="$(git -C "$SRC" submodule status --recursive 2>/dev/null)" || { echo "the submodules cannot be read"; return 0; }
+  sed -nE 's/^[-+U][^ ]+ ([^ ]+).*/\1/p' <<<"$status"
+}
+# The reset discards local work, so it runs only on a workspace this script prepared (it leaves a stamp before it patches),
+# and it says what it discards.
+assert_resettable() {
+  local changed drift
+  changed="$(workspace_changed_files | wc -l)"
+  drift="$(submodule_drift | wc -l)"
+  [ $((changed + drift)) -gt 0 ] || return 0
+  [ -f "$SRC/out/$SERIES_STAMP_NAME" ] ||
+    fail "$SRC has $changed changed files and $drift submodules at another commit, and was not prepared by this build. Nothing was changed. Move or remove it, or remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override"
+  echo "Resetting the SDK workspace: $changed files differ from the pinned commit and $drift submodules are at another commit."
 }
 series_current() {
-  [ -f "$SRC/out/$SERIES_STAMP_NAME" ] && [ "$(cat "$SRC/out/$SERIES_STAMP_NAME")" = "$(series_sha) $(workspace_changes_sha)" ]
+  [ -z "$(submodule_drift)" ] && [ -f "$SRC/out/$SERIES_STAMP_NAME" ] && [ "$(cat "$SRC/out/$SERIES_STAMP_NAME")" = "$(series_sha) $(workspace_changes_sha)" ]
 }
 prepare_source() {  # SRC: fetch the pinned source when it is missing, then apply the patch series unless it is applied
   if [ -e "$SRC" ] && [ ! -d "$SRC/.git" ] && [ -n "$(ls -A "$SRC" 2>/dev/null)" ]; then
@@ -424,12 +442,18 @@ prepare_source() {  # SRC: fetch the pinned source when it is missing, then appl
     return 0
   fi
   echo "==> Applying ${#PATCHES[@]} ReXGlue patches"
+  assert_resettable
+  mkdir -p "$SRC/out"
+  echo incomplete >"$SRC/out/$SERIES_STAMP_NAME"
   # Another branch may have left other patches in the tree, in any tracked file.
   git -C "$SRC" checkout -- .
   # Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
-  git -C "$SRC" submodule foreach --quiet --recursive 'git checkout -- .'
-  git -C "$SRC" clean -fdq -- src include tests cmake
-  local name
+  git -C "$SRC" submodule --quiet update --init --recursive --force --depth 1
+  git -C "$SRC" submodule foreach --quiet --recursive 'git clean -fdq'
+  git -C "$SRC" clean -fdq -e out
+  local name drift
+  drift="$(submodule_drift)"
+  [ -z "$drift" ] || fail "$SRC does not hold the submodules ReXGlue $SDK_TAG pins: $(echo $drift)"
   for name in "${PATCHES[@]}"; do
     git -C "$SRC" apply --check "$PATCH_DIR/$name" || fail "$name no longer applies to ReXGlue $SDK_TAG"
     git -C "$SRC" apply "$PATCH_DIR/$name"

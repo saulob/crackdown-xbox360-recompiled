@@ -76,12 +76,18 @@ function Initialize-RexglueSource($Layout, $Workspace, $Patches) {
         Write-Host "ReXGlue source $Src already has the patch series applied"
         return
     }
+    Assert-SdkWorkspaceResettable $Src
     $times = Get-SdkWorkspaceFileTimes $Src
+    New-Item -ItemType Directory -Force (Split-Path (Get-SdkWorkspaceStampPath $Src)) | Out-Null
+    [IO.File]::WriteAllText((Get-SdkWorkspaceStampPath $Src), 'incomplete')
     # The build tree lives in out\ and is kept; everything else untracked or modified is reset to the pinned commit.
     Invoke-Native 'git checkout' { git -C $Src checkout -- . }
     # Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
-    Invoke-Native 'git submodule checkout' { git -C $Src submodule foreach --quiet --recursive 'git checkout -- .' }
+    Invoke-Native 'git submodule update' { git -C $Src submodule --quiet update --init --recursive --force --depth 1 }
+    Invoke-Native 'git submodule clean' { git -C $Src submodule foreach --quiet --recursive 'git clean -fdq' }
     Invoke-Native 'git clean' { git -C $Src clean -fdq -e out }
+    $drift = @(Get-SdkSubmoduleDrift $Src)
+    if ($drift.Count) { throw "$Src does not hold the submodules ReXGlue $($baseline['SDK_TAG']) pins: $($drift -join ', ')" }
     Repair-SymlinkCopies (Join-Path $Src 'thirdparty\libmspack')
     foreach ($patch in $Patches) {
         & git -C $Src apply --check $patch.Path

@@ -57,7 +57,7 @@ try {
             }
         }
         $global:LASTEXITCODE = 0
-        & $ReleaseCheck -VerifyOnly $stage *> $null
+        & $ReleaseCheck -VerifyOnly $stage -SkipBinaryChecks *> $null
         $accepted = $LASTEXITCODE -eq 0
         if ($accepted -ne ($null -eq $extra)) {
             Write-Host "  FAIL $case"

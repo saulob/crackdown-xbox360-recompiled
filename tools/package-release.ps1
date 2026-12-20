@@ -18,13 +18,14 @@
   .\tools\package-release.ps1              # incremental Release build, then package
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
-  .\tools\package-release.ps1 -VerifyOnly dist\Crackdown-v1.0.0-windows-x64.zip   # check a staged folder or a ZIP
+  .\tools\package-release.ps1 -VerifyOnly dist\Crackdown-v1.0.0-windows-x64.zip   # check a staged folder, or a ZIP and its .sha256
 #>
 [CmdletBinding()]
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
-    [string]$VerifyOnly  # only check a staged folder or a release ZIP for game or user files, then exit
+    [string]$VerifyOnly,  # only check a staged folder or a release ZIP for game or user files, then exit
+    [switch]$SkipBinaryChecks  # with -VerifyOnly: the programs and DLLs are placeholders (tests)
 )
 $ErrorActionPreference = 'Stop'
 
@@ -41,12 +42,12 @@ $UpdaterBuild = Join-Path $ReleaseBuild 'trg-updater-clang64'
 $Packaging = Join-Path $Root 'packaging'
 . (Join-Path $PSScriptRoot 'build-common.ps1')
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+. (Join-Path $PSScriptRoot 'release-audit.ps1')
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 # The Release runtime of the active ReXGlue stack: every library crackdown.exe loads, next to it.
 $RuntimeFiles = @(Get-RexglueStagedNames 'Release' (Get-RexglueLayout $Root 'Release'))
-$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe') + $RuntimeFiles + @('crackdown.toml', 'README.txt')
-$OptionalRootFiles = @('LICENSE')
+$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe') + $RuntimeFiles + @('crackdown.toml', 'README.txt', 'LICENSE')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $GlyphFiles = @('button_glyphs.dds', 'button_glyphs.toml')
 $FontFiles = @('LiberationSans-Regular.ttf', 'LICENSE-LiberationSans.txt', 'NotoSansCJKjp-Regular-Subset.otf', 'LICENSE-NotoSansCJK.txt')
@@ -61,6 +62,28 @@ $ForbiddenPatterns = @('*.xex', '*.xexp', '*.str', '*.header', '*.iso', '*.dvd',
     '*debug_saulo*', '*pipeline_cache*', '*shader_cache*', '.env.*', '*.profraw', '*.profdata')
 # First bytes of an Xbox 360 package or executable.
 $ForbiddenMagic = @('LIVE', 'PIRS', 'CON ', 'XEX2')
+# Shapes of values that must never ship; matched, never printed. Each is looked for by its literal start first, which is much faster.
+$SecretPatterns = [ordered]@{ 'ADMIN_TOKEN' = ''; 'CLOUDFLARE_API_TOKEN' = ''; 'CF_API_TOKEN' = ''
+    'ghp_' = '[A-Za-z0-9]{30,}'; 'gho_' = '[A-Za-z0-9]{30,}'; 'ghu_' = '[A-Za-z0-9]{30,}'; 'ghs_' = '[A-Za-z0-9]{30,}'; 'ghr_' = '[A-Za-z0-9]{30,}'
+    'github_pat_' = '[A-Za-z0-9_]{30,}'; '-----BEGIN ' = '[A-Z ]*PRIVATE KEY-----'; 'AKIA' = '[0-9A-Z]{16}'
+    'xoxb-' = '[A-Za-z0-9-]{10,}'; 'xoxp-' = '[A-Za-z0-9-]{10,}' }
+# Any build machine path; matched with the NUL bytes removed, so UTF-16 text is found too.
+$BuildPathPatterns = [ordered]@{ ':\Users\' = '\b[A-Za-z]:\\Users\\[^\\/\x00-\x1f"<>|*?]+'; ':/Users/' = '\b[A-Za-z]:/Users/[^\\/\x00-\x1f"<>|*?]+'
+    'VisualStudio\repos\' = ''; 'VisualStudio/repos/' = ''; ':\msys64' = '\b[A-Za-z]:\\msys64'; ':/msys64' = '\b[A-Za-z]:/msys64' }
+
+function Test-BuildPath([string]$Text) {
+    foreach ($literal in $BuildPathPatterns.Keys) {
+        if ($Text.IndexOf($literal, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $Text -match $BuildPathPatterns[$literal]) { return $true }
+    }
+    return $false
+}
+
+function Test-SecretShape([string]$Text) {
+    foreach ($literal in $SecretPatterns.Keys) {
+        if ($Text.IndexOf($literal, [StringComparison]::Ordinal) -ge 0 -and $Text -cmatch ([regex]::Escape($literal) + $SecretPatterns[$literal])) { return $true }
+    }
+    return $false
+}
 
 # The folders of this checkout and this user, and the Linux work folder, as ASCII or UTF-16LE, in either slash style.
 $Latin1 = [Text.Encoding]::GetEncoding(28591)
@@ -82,18 +105,20 @@ $LocalPaths = @(foreach ($path in ($KnownLeakPaths | Where-Object { $_ } | Selec
     }
 })
 
-function Test-ReleaseFolder([string]$Dir) {
+function Test-ReleaseFolder([string]$Dir, [string]$PackageVersion = '') {
     $problems = New-Object System.Collections.Generic.List[string]
     if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { throw "Not a folder: $Dir" }
     $base = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
-    $allowedRoot = $RequiredRootFiles + $OptionalRootFiles
     foreach ($item in Get-ChildItem -LiteralPath $base -Recurse -Force) {
         $relative = $item.FullName.Substring($base.Length + 1)
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problems.Add("link or reparse point: $relative"); continue }
         if (-not $item.PSIsContainer) {
             $text = $Latin1.GetString([IO.File]::ReadAllBytes($item.FullName))
             foreach ($path in $LocalPaths) {
                 if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems.Add("local path in file: $relative"); break }
             }
+            if (Test-BuildPath $text.Replace([string][char]0, '')) { $problems.Add("build machine path in file: $relative") }
+            if (Test-SecretShape $text) { $problems.Add("secret or token in file: $relative") }
             if ($DebugMarkers | Where-Object { $text.IndexOf($_, [StringComparison]::Ordinal) -ge 0 }) { $problems.Add("DEBUG_SAULO marker in file: $relative") }
             if ($text.IndexOf('.debug_info', [StringComparison]::Ordinal) -ge 0) { $problems.Add("unintentional DWARF debug section in file: $relative") }
             if ($item.Length -ge 4 -and ($ForbiddenMagic -contains $text.Substring(0, 4))) { $problems.Add("Xbox 360 package or executable: $relative") }
@@ -107,7 +132,7 @@ function Test-ReleaseFolder([string]$Dir) {
             if ($item.PSIsContainer) {
                 if (@('licenses', 'glyphs', 'fonts', 'assets') -notcontains $item.Name) { $problems.Add("unexpected folder: $relative") }
             }
-            elseif ($allowedRoot -notcontains $item.Name) { $problems.Add("unexpected file: $relative") }
+            elseif ($RequiredRootFiles -notcontains $item.Name) { $problems.Add("unexpected file: $relative") }
         } elseif ($parts[0] -eq 'assets') {
             if ($item.PSIsContainer) {
                 if ($relative -ne 'assets\launcher') { $problems.Add("unexpected folder: $relative") }
@@ -136,6 +161,16 @@ function Test-ReleaseFolder([string]$Dir) {
     foreach ($asset in $AssetFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base $asset) -PathType Leaf)) { $problems.Add("missing: $asset") }
     }
+    if (-not $SkipBinaryChecks) {
+        # The stamp describes the runtime of the current version only.
+        $runtimeHashes = @{}
+        if ($PackageVersion -eq $Version) {
+            $stamp = Read-RexglueStamp (Get-RexglueLayout $Root 'Release').StampFile
+            if (-not $stamp) { throw 'tools\rexglue has no runtime stamp to check the DLLs against' }
+            foreach ($leaf in $RuntimeFiles) { $runtimeHashes[$leaf] = $stamp.Files["bin/$leaf"] }
+        }
+        foreach ($problem in Get-ReleaseBinaryProblems $base $PackageVersion $runtimeHashes) { $problems.Add($problem) }
+    }
     return $problems
 }
 
@@ -162,29 +197,32 @@ function Expand-ReleaseZip([string]$Zip) {
     return $target
 }
 
-# The updater installs the files at the root or inside one top-level folder.
-function Get-ZipContentRoot([string]$Folder) {
-    $items = @(Get-ChildItem -LiteralPath $Folder -Force)
-    if ($items.Count -eq 1 -and $items[0].PSIsContainer) { return $items[0].FullName }
-    return $Folder
-}
+$cmake = Get-Content (Join-Path $Root 'CMakeLists.txt') -Raw
+if ($cmake -notmatch '(?m)^\s*project\(\s*crackdown\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'Project VERSION not found in CMakeLists.txt' }
+$Version = $Matches[1]
 
 if ($VerifyOnly) {
     $path = (Resolve-Path -LiteralPath $VerifyOnly).Path
+    $packageVersion = Get-ReleaseNameVersion (Split-Path $path -Leaf)
     if (Test-Path -LiteralPath $path -PathType Leaf) {
-        $folder = Expand-ReleaseZip $path
-        try { $problems = Test-ReleaseFolder (Get-ZipContentRoot $folder) } finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+        $problems = @(Get-ReleaseArchiveProblems $path)
+        if (-not $problems.Count) {
+            $folder = Expand-ReleaseZip $path
+            try {
+                $wrapper = $path -replace '\.zip$', ''
+                $content = Join-Path $folder (Split-Path $wrapper -Leaf)
+                $problems = @(Test-ReleaseFolder $content $packageVersion)
+                if (Test-Path -LiteralPath $wrapper -PathType Container) { $problems += @(Get-FolderDifferences $wrapper $content 'the staging folder beside the ZIP') }
+            } finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     } else {
-        $problems = Test-ReleaseFolder $path
+        $problems = @(Test-ReleaseFolder $path $packageVersion)
     }
     if ($problems.Count) { Write-Problems $problems; exit 1 }
     Write-Host "Release folder is clean: $VerifyOnly"
     return
 }
 
-$cmake = Get-Content (Join-Path $Root 'CMakeLists.txt') -Raw
-if ($cmake -notmatch '(?m)^\s*project\(\s*crackdown\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'Project VERSION not found in CMakeLists.txt' }
-$Version = $Matches[1]
 $Name = "Crackdown-v$Version-windows-x64"
 $Dist = Join-Path $Root 'dist'
 $Stage = Join-Path $Dist $Name
@@ -264,12 +302,17 @@ foreach ($leaf in $RuntimeFiles) {
         throw "$leaf is not the file installed in tools\rexglue"
     }
 }
-$RootLicense = Join-Path $Root 'LICENSE'
-if (Test-Path -LiteralPath $RootLicense -PathType Leaf) {
-    Copy-Item -LiteralPath $RootLicense $Stage
-} else {
-    Write-Warning 'The repository has no LICENSE file: the package carries none. Add one before publishing.'
+# The build folder keeps its own copies of these, which an older build may have left.
+$buildCopies = [ordered]@{ 'crackdown.toml' = 'config\crackdown.toml' }
+foreach ($leaf in $GlyphFiles) { $buildCopies["glyphs\$leaf"] = "packaging\glyphs\$leaf" }
+foreach ($leaf in $buildCopies.Keys) {
+    if ((Get-FileSha256 (Join-Path $Stage $leaf)) -ne (Get-FileSha256 (Join-Path $Root $buildCopies[$leaf]))) {
+        throw "build-release\$leaf is not the current $($buildCopies[$leaf]) (run without -SkipBuild)"
+    }
 }
+$RootLicense = Join-Path $Root 'LICENSE'
+if (-not (Test-Path -LiteralPath $RootLicense -PathType Leaf)) { throw "Missing project license: $RootLicense" }
+Copy-Item -LiteralPath $RootLicense $Stage
 foreach ($leaf in $LicenseFiles) {
     $source = Join-Path $Packaging "licenses\$leaf"
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing license file: $source" }
@@ -289,7 +332,7 @@ if ($helperText.IndexOf('.debug_', [StringComparison]::Ordinal) -ge 0 -or $helpe
     throw 'trg-updater.exe is not the build-updater.ps1 build without debug information (run without -SkipBuild)'
 }
 
-$problems = Test-ReleaseFolder $Stage
+$problems = @(Test-ReleaseFolder $Stage $Version)
 if ($problems.Count) { Write-Problems $problems; throw 'The staging folder holds files that must not be released' }
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -320,7 +363,7 @@ try {
             $relative = $entry.Replace('/', '\')
             if ((Get-FileSha256 (Join-Path $Stage $relative)) -ne (Get-FileSha256 (Join-Path $content $relative))) { throw "$entry in the ZIP differs from the staged file" }
         }
-        $problems = Test-ReleaseFolder $content
+        $problems = @(Test-ReleaseFolder $content $Version) + @(Get-ZipLayoutProblems $TempZip)
         if ($problems.Count) { Write-Problems $problems; throw 'The ZIP holds files that must not be released' }
     } finally { Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue }
 
