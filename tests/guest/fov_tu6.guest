@@ -1,0 +1,11 @@
+# Title Update 6 guest: kind role symbol
+hook camera_frustum sub_822BE448
+hook camera_projection sub_822BEE80
+hook camera_view sub_822ABDD0
+run render_view sub_822ABE88
+run sphere_visible sub_822BEDD0
+run world_to_frame sub_822BF120
+run invert_matrix sub_8214CFC8
+run transform_point sub_823B8358
+host guest_tan sub_82B3F680
+value kTitleUpdate6 1

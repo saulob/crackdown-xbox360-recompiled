@@ -2,6 +2,9 @@ kind,name,tu0,tu6,tu0_word,tu6_word,tu0_size,tu6_size,evidence
 fn,pad state,82743798,827CCB18,,,16,16,tail call of the XamInputGetState thunk; its caller maps; ratio 1.00
 fn,pad keystroke,827437C0,827CCB40,,,64,64,the only caller of the XamInputGetKeystrokeEx thunk; identical code; ratio 1.00
 fn,camera constructor,822846A0,822AB4D0,,,280,280,writes the camera aspect; one writer in both; ratio 1.00
+fn,camera frustum,82295D10,822BE448,,,2440,2440,planes and corners from the angle times the zoom; ratio 1.00
+fn,camera projection,82296748,822BEE80,,,560,560,projection matrix from the angle times the zoom; ratio 1.00
+fn,camera view,82284FA0,822ABDD0,,,184,184,copies the camera into the renderer's view record; ratio 1.00
 fn,xaudio rendezvous,82A50000,82AD8EB8,,,264,264,identical code; ratio 1.00
 fn,job reset event,82A4FA70,821512C0,,,16,16,folded body; 4/4 callers and the vtable slots map; ratio 1.00
 fn,audio mixer callback,82A4BEF8,82AD4E80,,,96,96,callees map (renderer and XAudio import); pointer slots map; ratio 1.00
@@ -126,6 +129,7 @@ return,gpu_wait_ring_progress_return,826BA6EC,82743A84,2C030000,2C030000,,,after
 return,gpu_wait_swap_throttle_return,826BD160,827464F8,2C030000,2C030000,,,after the poll call
 return,gpu_wait_resource_return,826CD9C0,82756D68,2C030000,2C030000,,,after the poll call
 data,camera_aspect,82BAA498,82C3ACB8,,,,,16 readers and one writer map one to one
+data,camera_manager,82DE2574,82E799C0,,,,,drawn camera at +272 and camera list at +260 in both; 5 aligned list readers
 data,time_scale,82C63578,82CF6C98,,,,,base plus +20 in the identical frame delta getter
 data,timing_object,82DE25C0,82E79A14,,,,,39 aligned references
 data,limiter_frame_rate,82BAA330,82C3A9A4,,,,,12 readers and writers map one to one
@@ -169,6 +173,8 @@ layout,controller_aim_0,5152,5760,,,,,aim update
 layout,controller_aim_1,5104,5728,,,,,aim update
 layout,action_character,260,252,,,,,jump action
 layout,sequence_state,136,140,,,,,intro sequence callback
+layout,camera_fov,6520,6552,,,,,camera frustum; set to 70 by the camera constructor
+layout,camera_zoom,6528,6560,,,,,camera frustum; multiplies the angle
 layout,camera_bytes,7152,7184,,,,,camera follow state moved by 32
 layout,camera_velocity,6336,6368,,,,,camera update
 layout,camera_target,6352,6384,,,,,camera update

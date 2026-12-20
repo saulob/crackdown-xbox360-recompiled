@@ -74,6 +74,7 @@
 #include "online_runtime.h"
 #include "invite_ui.h"
 #include "cheat_menu_rules.h"
+#include "field_of_view.h"
 #include "launcher_l10n.h"
 #include "notice_overlay.h"
 #include "ping_overlay.h"
@@ -521,6 +522,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
     (void)crackdown::ApplyRuntimeLanguage(GameRoot(), kLayer);
     crackdown::ApplyAspectRatio(kLayer);
+    crackdown::ApplyFieldOfView();
     crackdown::ApplyInternalRenderPath(kLayer);
     crackdown::ApplyResolutionScale(kLayer);
     crackdown::ApplyMultisampling(kLayer);

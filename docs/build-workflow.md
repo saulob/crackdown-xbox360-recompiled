@@ -60,7 +60,7 @@ filesystem, so the 18-minute first preparation of run_041 is mostly that. Withou
 
 Test selection: `-Group`, `-Filter` (`tools/test.sh [FILTER...]`). A filter is a regular expression on the group name;
 words and commas are alternatives (`crash_report_tests,crackdown_log_abi_runtime_tests`), so no pipe has to pass through
-a shell, PowerShell or `wsl.exe`. `test.ps1 -Linux` takes only `-Filter`. `-Group issue39` and `-Group issue45` select the regression suites of those issues.
+a shell, PowerShell or `wsl.exe`. `test.ps1 -Linux` takes only `-Filter`. `-Group issue39`, `-Group issue43` and `-Group issue45` select the regression suites of those issues.
 Benchmarks are separate: `.\tools\test.ps1 -Benchmark`, `bash tools/test.sh --benchmark`.
 
 ## Advanced

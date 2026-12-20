@@ -1,0 +1,11 @@
+# Base guest: kind role symbol
+hook camera_frustum sub_82295D10
+hook camera_projection sub_82296748
+hook camera_view sub_82284FA0
+run render_view sub_82285058
+run sphere_visible sub_82296698
+run world_to_frame sub_822969E8
+run invert_matrix sub_8213C980
+run transform_point sub_82378D10
+host guest_tan sub_82AB9998
+value kTitleUpdate6 0

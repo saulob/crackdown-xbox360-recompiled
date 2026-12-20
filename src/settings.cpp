@@ -20,6 +20,7 @@
 #include "cheat_online_lock.h"
 #include "cheats.h"
 #include "controller_glyphs.h"
+#include "field_of_view.h"
 #include "frame_timing.h"
 #include "free_aim_rules.h"
 #include "graphics_adapters.h"
@@ -63,6 +64,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "monitor",
       "crackdown_graphics_adapter",
       "crackdown_aspect_ratio",
+      fov::kSetting,
       kLanguageSetting,
       kLocalPlayerNameKey,
       kLetterboxSetting,
@@ -127,8 +129,8 @@ bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 // Settings the running session reads itself, so changing one never needs a new process.
 bool IsLiveKey(std::string_view key) {
   return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting ||
-         key == kLocalPlayerNameKey || key == kPcDrivingSetting || key.starts_with("crackdown_keybind_") ||
-         key.starts_with("crackdown_online_");
+         key == kLocalPlayerNameKey || key == fov::kSetting || key == kPcDrivingSetting ||
+         key.starts_with("crackdown_keybind_") || key.starts_with("crackdown_online_");
 }
 
 constexpr const char* kPlayerWindowKeys[] = {kFullscreenKey, "window_width", "window_height", "monitor"};
@@ -550,6 +552,7 @@ void GameSettings::Apply() const {
   const auto fullscreen = pending_.find(kFullscreenKey);
   ApplyAspectRatio(rex::SettingLayer::kRuntime,
                    fullscreen == pending_.end() ? std::nullopt : std::optional<bool>(fullscreen->second == "true"));
+  ApplyFieldOfView();
   ApplyInternalRenderPath();
   ApplyResolutionScale();
   ApplyMultisampling();

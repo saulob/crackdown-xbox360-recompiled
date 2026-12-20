@@ -12,6 +12,7 @@ namespace crackdown {
 // config/tu6/address-map.csv.
 struct GuestLayout {
   uint32_t camera_aspect;
+  uint32_t camera_manager;
   uint32_t time_scale;
   uint32_t timing_object;
   uint32_t limiter_frame_rate;
@@ -54,6 +55,9 @@ struct GuestLayout {
   uint32_t sequence_state;
 
   uint32_t camera_bytes;
+  // The horizontal angle of a 4:3 picture in degrees, and the zoom factor the title multiplies it by.
+  uint32_t camera_fov;
+  uint32_t camera_zoom;
   uint32_t camera_velocity;
   uint32_t camera_target;
   uint32_t camera_previous_target;
@@ -101,6 +105,7 @@ inline constexpr uint32_t kCharacterPositionOffset = 0x140;
 
 inline constexpr GuestLayout kLayoutBase = {
     .camera_aspect = 0x82BAA498,
+    .camera_manager = 0x82DE2574,
     .time_scale = 0x82C63578,
     .timing_object = 0x82DE25C0,
     .limiter_frame_rate = 0x82BAA330,
@@ -135,6 +140,8 @@ inline constexpr GuestLayout kLayoutBase = {
     .action_character = 260,
     .sequence_state = 136,
     .camera_bytes = 7152,
+    .camera_fov = 6520,
+    .camera_zoom = 6528,
     .camera_velocity = 6336,
     .camera_target = 6352,
     .camera_previous_target = 6368,
@@ -166,6 +173,7 @@ inline constexpr GuestLayout kLayoutBase = {
 
 inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .camera_aspect = 0x82C3ACB8,
+    .camera_manager = 0x82E799C0,
     .time_scale = 0x82CF6C98,
     .timing_object = 0x82E79A14,
     .limiter_frame_rate = 0x82C3A9A4,
@@ -200,6 +208,8 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .action_character = 252,
     .sequence_state = 140,
     .camera_bytes = 7184,
+    .camera_fov = 6552,
+    .camera_zoom = 6560,
     .camera_velocity = 6368,
     .camera_target = 6384,
     .camera_previous_target = 6400,

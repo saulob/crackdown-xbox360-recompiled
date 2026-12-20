@@ -126,6 +126,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     set(CRACKDOWN_SETTINGS_SOURCES
         ../src/setting_access.cpp
         ../src/settings.cpp
+        ../src/field_of_view_setting.cpp
         ../src/settings_file.cpp
         ../src/cheats.cpp
         ../src/mouse_look.cpp

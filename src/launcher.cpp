@@ -41,6 +41,7 @@
 #include "controller_glyphs.h"
 #include "decoded_image_probe.h"
 #include "dpi.h"
+#include "field_of_view_math.h"
 #include "frame_timing.h"
 #include "free_aim_rules.h"
 #include "game_files.h"
@@ -1487,6 +1488,31 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
   }
 
+  void FieldOfViewRow(trg::Ui& ui) {
+    ui.Row("Field of View",
+           "How much of the scene the game camera shows. 70\xC2\xB0 is the original view, measured across a 4:3 picture; "
+           "wider aspect ratios add to the sides on top of it. Aiming, sniper and vehicle views keep their zoom, and "
+           "cinematics keep the original framing. Higher values draw more of the city and can lower the frame rate.");
+    int degrees = ui.settings().GetInt(fov::kSetting, fov::kOriginalDegrees);
+    const bool original = degrees == fov::kOriginalDegrees;
+    const char* reset = Tr("Original (70\xC2\xB0)");
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float reset_width = ImGui::CalcTextSize(reset).x + style.FramePadding.x * 2.0f;
+    ImGui::PushID(fov::kSetting);
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - reset_width - style.ItemSpacing.x));
+    if (ImGui::SliderInt("##slider", &degrees, fov::kMinDegrees, fov::kMaxDegrees, "%d\xC2\xB0",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+      ui.settings().SetInt(fov::kSetting, degrees);
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(original);
+    if (ImGui::Button(reset)) {
+      ui.settings().SetInt(fov::kSetting, fov::kOriginalDegrees);
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+  }
+
   void PageGraphics(trg::Ui& ui) {
     const HardwareCacheSnapshot hw = hardware_cache_.Snapshot();
     if (hw.loading && !hw.has_valid_data) {
@@ -1526,6 +1552,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
              "Lower values improve GPU performance but reduce image sharpness.",
              "internal_render_scale", "100",
              {{"100", "100% Native"}, {"75", "75% Performance"}, {"50", "50% Low-end"}});
+    FieldOfViewRow(ui);
     ui.Choice("Anti-aliasing", "Smooths jagged edges after the frame is drawn. Extreme is softer but cleaner.",
               "swap_post_effect", "none", {{"none", "Off"}, {"fxaa", "FXAA"}, {"fxaa_extreme", "FXAA Extreme"}});
     ui.Combo("Multisampling",

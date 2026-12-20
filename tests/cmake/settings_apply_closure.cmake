@@ -1,0 +1,1 @@
+crackdown_add_test(settings_apply_closure_tests SOURCES settings_apply_closure_tests.cpp)

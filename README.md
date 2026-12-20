@@ -50,6 +50,7 @@ Controllers recognized by SDL3 work without additional configuration. See [Contr
 - **Native 4K Rendering**: render at 1x, 2x, 3x or 4x the original 1280x720 picture. 3x is 3840x2160 at 16:9.
 - **120 FPS and Beyond**: 30, 60, 90, 120, 144, 165, 240 or Unlimited, with game speed kept the same at every rate.
 - **True Ultrawide and Super Ultrawide Support**: 21:9 and 32:9, plus Auto. The game renders extra scene to the sides instead of stretching a 16:9 image.
+- **Field of View Slider**: 60 to 110 degrees through the game's own camera, with 70 as the original view. Zooms keep their magnification and cinematics keep their framing.
 - **Properly Scaled HUD and Menus**: the HUD, menus, text, circular minimap and markers keep their proportions, and backgrounds, videos and fades cover the full frame.
 - **Native HD Interface**: menus, HUD figures and text are drawn at the render resolution instead of being stretched up from 1280x720, and the game's font atlas follows the render height.
 - **Free Aim with Native Over-the-Shoulder Camera**: optional aiming without target lock-on, using the game's own aim camera. The original lock-on stays when Free Aim is off.
@@ -152,6 +153,7 @@ The translation needs further runtime validation after its latest corrections, s
 - **Native high-resolution rendering**: **Render resolution** Original (1280x720 at 16:9), 2x (2560x1440, recommended for 1440p), 3x (3840x2160) or 4x (5120x2880). This is the resolution the GPU draws, not a scaled-up image. 4x is above 4K, so it needs a strong GPU.
 - **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end. The GPU draws at that share of the render resolution and the picture is scaled up to it, for more speed on slower GPUs. This is presentation scaling, separate from the native render resolution above.
 - **Aspect ratio**: 16:9 Original, 16:10, **21:9 Ultrawide**, **32:9 Super Ultrawide**, 4:3, 5:4 or **Auto (match display)**. Wider formats use a true Hor+ view: the game renders more of the scene to the sides, and the 16:9 picture is not stretched. Auto follows the monitor in Borderless Fullscreen and the window in Windowed mode.
+- **Field of View**: 60 to 110 degrees, 70 by default, which is the game's original view unchanged. The number is the horizontal angle of a 4:3 picture, the way the game counts it: 70 shows about 86 degrees across at 16:9, and 110 about 125. Wider aspect ratios add their sides on top of it. Aiming, sniper zoom and vehicles keep their own zoom relative to the normal view; cinematics, the front end and the HUD do not change. The game's visibility tests follow the wider view, so higher values draw more of the city and can cost frame rate. In co-op it changes only your own picture, so players can use different values; at high values, characters near the edges of the picture may show less detail there.
 - **HUD, menus and videos**: the HUD, menus, text, circular minimap and markers keep their proportions in every format, and full-screen backgrounds, videos and fades cover the whole frame.
 - **Presentation**: Letterbox keeps the picture's proportions in a window of another shape; Stretch fills the window.
 - **Windowed or Borderless Fullscreen**, with **F11** to switch while playing, and monitor selection. The launcher and the game remember their own window position and size separately, and the port handles monitors with different DPI.
@@ -309,6 +311,7 @@ Window size, monitor, VSync and graphics card take effect when you press **PLAY*
 - **Graphics card**: the GPU that renders the game; the first detected one is the default
 - **Render resolution**: Original (1280x720 at 16:9), 2x (recommended for 1440p), 3x or 4x
 - **Internal render resolution**: 100% Native, 75% Performance or 50% Low-end
+- **Field of View**: 60 to 110 degrees; 70 (default) is the original view, and **Original (70°)** goes back to it
 - **Anti-aliasing**: Off, FXAA or FXAA Extreme
 - **Multisampling**: 2x MSAA (default), Off, or 4x MSAA (Compatibility). Applies at the next start
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x

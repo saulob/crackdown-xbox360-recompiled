@@ -16,6 +16,7 @@
 #include <rex/ppc/hook.h>
 
 #include "aspect_ratio.h"
+#include "field_of_view.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
@@ -39,6 +40,12 @@ struct PendingHudBatch {
 };
 
 thread_local PendingHudBatch g_hud_batch;
+
+double ActiveMarkerScale() {
+  const double scale = fov::ActiveScale();
+  uint8_t* base = scale == 1.0 ? nullptr : guest::Membase();
+  return base ? fov::MarkerScale(base, Layout(), scale) : 1.0;
+}
 
 struct PendingFontTransform {
   uint8_t* rows = nullptr;
@@ -132,6 +139,9 @@ void crackdown_hud_restore_vertices() {
 // f0, and the camera one where the lock-on reticle stores f0/f13): the marker is moved so the fit lands it back on its
 // world position.
 void crackdown_hud_marker_x(PPCRegister& x) {
+  if (const double scale = crackdown::ActiveMarkerScale(); scale != 1.0) {
+    x.f64 = double(float(crackdown::fov::RescaledPosition(x.f64, crackdown::kUiFrameWidth * 0.5, scale)));
+  }
   const crackdown::UiFit fit = crackdown::ActiveUiFit();
   if (fit.x != 1.0f) {
     x.f64 = double(crackdown::UnfitUiX(float(x.f64), fit));
@@ -139,6 +149,9 @@ void crackdown_hud_marker_x(PPCRegister& x) {
 }
 
 void crackdown_hud_marker_y(PPCRegister& y) {
+  if (const double scale = crackdown::ActiveMarkerScale(); scale != 1.0) {
+    y.f64 = double(float(crackdown::fov::RescaledPosition(y.f64, crackdown::kUiFrameHeight * 0.5, scale)));
+  }
   const crackdown::UiFit fit = crackdown::ActiveUiFit();
   if (fit.y != 1.0f) {
     y.f64 = double(crackdown::UnfitUiY(float(y.f64), fit));

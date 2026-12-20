@@ -40,6 +40,7 @@ inline constexpr auto kAliases = std::to_array<SettingAlias>({
     {"log_max_file_size_mb", "crackdown.log_max_file_size_mb"},
     {"crackdown_graphics_adapter", "crackdown.graphics_adapter"},
     {"crackdown_aspect_ratio", "crackdown.aspect_ratio"},
+    {"crackdown_field_of_view", "crackdown.field_of_view"},
     {"crackdown_language", "crackdown.language"},
     {"crackdown_launcher_x", "crackdown.launcher_x"},
     {"crackdown_launcher_y", "crackdown.launcher_y"},

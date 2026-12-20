@@ -152,6 +152,15 @@ const std::unordered_map<std::string_view, const char*>& PtBrTable() {
       {"100% Native", "100% Nativo"},
       {"75% Performance", "75% Desempenho"},
       {"50% Low-end", "50% Baixo consumo"},
+      {"Field of View", "Campo de vis\xC3\xA3o"},
+      {"How much of the scene the game camera shows. 70\xC2\xB0 is the original view, measured across a 4:3 picture; "
+       "wider aspect ratios add to the sides on top of it. Aiming, sniper and vehicle views keep their zoom, and "
+       "cinematics keep the original framing. Higher values draw more of the city and can lower the frame rate.",
+       "Quanto da cena a c\xC3\xA2mera do jogo mostra. 70\xC2\xB0 \xC3\xA9 a vis\xC3\xA3o original, medida em uma imagem 4:3; "
+       "propor\xC3\xA7\xC3\xB5""es mais largas acrescentam \xC3\xA0s laterais al\xC3\xA9m disso. Mira, sniper e ve\xC3\xAD""culos "
+       "mant\xC3\xAAm o zoom, e as cinem\xC3\xA1ticas mant\xC3\xAAm o enquadramento original. Valores maiores desenham mais "
+       "da cidade e podem reduzir a taxa de quadros."},
+      {"Original (70\xC2\xB0)", "Original (70\xC2\xB0)"},
       {"Anti-aliasing", "Anti-aliasing"},
       {"Smooths jagged edges after the frame is drawn. Extreme is softer but cleaner.",
        "Suaviza bordas serrilhadas ap\xC3\xB3s o quadro ser desenhado. Extremo \xC3\xA9 mais suave e limpo."},

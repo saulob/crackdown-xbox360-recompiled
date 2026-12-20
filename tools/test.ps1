@@ -138,7 +138,7 @@ if ($env:CRACKDOWN_VALIDATION_SUITES) {
     $env:CRACKDOWN_TEST_ANIMATE = '0'
 }
 
-$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual', 'logging', 'issue39', 'issue41', 'issue45')
+$script:ValidGroups = @('all', 'pure', 'runtime', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote9', 'lote10', 'lote11', 'lote12', 'lote13', 'lote14', 'lote15', 'lote16', 'lote17_5', 'cheats', 'cpu', 'gpu', 'display', 'timing', 'diagnostics', 'patches', 'runner', 'save', 'input', 'launcher', 'audio', 'graphics', 'guest', 'content', 'localization', 'updater', 'worker', 'online', 'manual', 'logging', 'issue39', 'issue41', 'issue43', 'issue45')
 
 # Resolves the effective group from shorthand switches and -Group.
 $requestedGroup = $Group
@@ -244,6 +244,9 @@ $pureGroupMap = @{
     entity_registry_tests            = @('pure', 'guest')
     expected_miss_tests              = @('pure', 'guest')
     font_atlas_tests                 = @('pure', 'graphics', 'issue45')
+    field_of_view_tests              = @('pure', 'graphics', 'display', 'launcher', 'localization', 'issue43')
+    field_of_view_guest_base_tests   = @('pure', 'graphics', 'display', 'guest', 'issue43')
+    field_of_view_guest_tu6_tests    = @('pure', 'graphics', 'display', 'guest', 'issue43')
     frame_timing_tests               = @('pure', 'graphics', 'gpu', 'cpu', 'timing', 'lote5', 'lote6', 'lote7', 'lote10')
     internal_render_scale_tests      = @('pure', 'graphics', 'gpu', 'display', 'cheats', 'lote6', 'lote7', 'lote15')
     multisampling_tests              = @('pure', 'graphics', 'gpu', 'launcher', 'display', 'lote6', 'lote7', 'lote9', 'lote15')
@@ -303,6 +306,7 @@ $pureGroupMap = @{
     presentation_setting_tests       = @('pure', 'launcher', 'display', 'lote7', 'lote9', 'lote10', 'lote15')
     relaunch_tests                   = @('pure', 'launcher', 'diagnostics', 'lote4', 'lote10', 'lote15')
     save_recovery_tests              = @('pure', 'save', 'lote1', 'lote11')
+    settings_apply_closure_tests     = @('pure', 'launcher', 'logging', 'diagnostics', 'issue43')
     sdk_patch_guards_tests           = @('pure', 'patches', 'cheats', 'lote1', 'lote2', 'lote3', 'lote4', 'lote5', 'lote6', 'lote7', 'lote8', 'lote11', 'lote15')
     settings_file_tests              = @('pure', 'launcher', 'lote4', 'lote8', 'lote9', 'lote10', 'lote11')
     retired_settings_tests           = @('pure', 'launcher', 'lote9', 'lote10')

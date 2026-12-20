@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "field_of_view_math.h"
 #include "getting_busy.h"
 #include "setting_access.h"
 #include "trg/settings.h"
@@ -52,6 +53,9 @@ class CrackdownSettings : public rex::SettingOwner {
               "Graphics card: the index the backend's adapter setting takes; anything else uses the first adapter");
   REX_SETTING(std::string, aspect_ratio, "16:9",
               "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3, 5:4, or auto for the display's shape");
+  REX_SETTING(rex::i32, field_of_view, fov::kOriginalDegrees,
+              "Field of view of the game camera: degrees across a 4:3 picture; 70 is the original view",
+              rex::Range{fov::kMinDegrees, fov::kMaxDegrees});
   REX_SETTING(std::string, language, "en-US",
               "Language of the game, the launcher and the overlays: en-US, pt-BR, fr-FR and so on");
   REX_SETTING(rex::i32, launcher_x, 0, "Launcher window left edge, written by the launcher");

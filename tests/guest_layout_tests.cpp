@@ -80,6 +80,7 @@ using Accessor = std::function<uint32_t(const GuestLayout&)>;
 std::map<std::string, Accessor> Accessors() {
   std::map<std::string, Accessor> a;
   a["camera_aspect"] = [](const GuestLayout& l) { return l.camera_aspect; };
+  a["camera_manager"] = [](const GuestLayout& l) { return l.camera_manager; };
   a["time_scale"] = [](const GuestLayout& l) { return l.time_scale; };
   a["timing_object"] = [](const GuestLayout& l) { return l.timing_object; };
   a["limiter_frame_rate"] = [](const GuestLayout& l) { return l.limiter_frame_rate; };
@@ -120,6 +121,8 @@ std::map<std::string, Accessor> Accessors() {
   a["action_character"] = [](const GuestLayout& l) { return l.action_character; };
   a["sequence_state"] = [](const GuestLayout& l) { return l.sequence_state; };
   a["camera_bytes"] = [](const GuestLayout& l) { return l.camera_bytes; };
+  a["camera_fov"] = [](const GuestLayout& l) { return l.camera_fov; };
+  a["camera_zoom"] = [](const GuestLayout& l) { return l.camera_zoom; };
   a["camera_velocity"] = [](const GuestLayout& l) { return l.camera_velocity; };
   a["camera_target"] = [](const GuestLayout& l) { return l.camera_target; };
   a["camera_previous_target"] = [](const GuestLayout& l) { return l.camera_previous_target; };

@@ -39,6 +39,8 @@ set(CRACKDOWN_SOURCES
     src/achievements_overlay.cpp
     src/active_log.cpp
     src/aspect_render.cpp
+    src/field_of_view.cpp
+    src/field_of_view_setting.cpp
     src/audio_mixer_priority.cpp
     src/audio_guest_sync.cpp
     src/audio_pcm_firewall.cpp
