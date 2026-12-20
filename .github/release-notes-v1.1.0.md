@@ -92,8 +92,8 @@ VirusTotal is an additional verification signal, not an absolute guarantee of sa
 
 | File | SHA-256 | VirusTotal |
 | --- | --- | --- |
-| `Crackdown-v1.1.0-windows-x64.zip` | `pending` | pending |
-| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `pending` | pending |
+| `Crackdown-v1.1.0-windows-x64.zip` | `bd46f3bee0c33af88c690f2e260bf8245cf06b0156f511deba158c158a690fc7` | pending |
+| `CrackdownRecompiled-v1.1.0-x86_64.AppImage` | `e4dbb4740fcbae1fe3a65c43d825f433e2fa523068492621b5875a1eb4413ff9` | pending |
 | `crackdown.exe` | `pending` | pending |
 | `trg-updater.exe` | `pending` | pending |
 
