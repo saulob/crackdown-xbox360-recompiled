@@ -24,6 +24,43 @@ function Get-InstalledRexglueVersion([string]$Root) {
     [regex]::Match([IO.File]::ReadAllText($file), 'set\(PACKAGE_VERSION "([^"]+)"\)').Groups[1].Value
 }
 
+# Makes tools\rexglue\win-amd64 the pinned SDK release and returns its codegen tool. Another release is set aside as
+# win-amd64-<version> (never deleted, so a rollback can reuse it); a missing or incomplete one is extracted from the
+# official archive, which is downloaded once and checked against the baseline's hash. Nothing else is touched.
+function Initialize-RexglueSdk([string]$Root, $Baseline,
+    [scriptblock]$ReadVersion = { param($Tool) ("$(& $Tool --version)".Trim() -split '\s+')[0] }) {
+    $sdkVersion = $Baseline['SDK_VERSION']
+    $sdkDir = Join-Path $Root 'tools\rexglue'
+    $installDir = Join-Path $sdkDir 'win-amd64'
+    $rexglue = Join-Path $installDir 'bin\rexglue.exe'
+    $installedSdk = Get-InstalledRexglueVersion $Root
+    if ((Test-Path -LiteralPath $installDir) -and $installedSdk -ne $sdkVersion) {
+        $label = if ($installedSdk) { $installedSdk } else { 'unknown' }
+        $aside = Join-Path $sdkDir "win-amd64-$label"
+        for ($n = 2; Test-Path -LiteralPath $aside; $n++) { $aside = Join-Path $sdkDir "win-amd64-$label-$n" }
+        Write-Host "tools\rexglue holds ReXGlue $label; moving it to $aside before installing $sdkVersion..."
+        try { Move-Item -LiteralPath $installDir -Destination $aside }
+        catch { throw "Could not move $installDir aside (is crackdown.exe or rexglue.exe still running?): $($_.Exception.Message)" }
+    }
+    if (-not (Test-Path -LiteralPath $rexglue)) {
+        $zip = Join-Path $sdkDir "rexglue-sdk-$sdkVersion-win-amd64.zip"
+        if (-not (Test-Path -LiteralPath $zip)) {
+            New-Item -ItemType Directory -Force $sdkDir | Out-Null
+            $url = "https://github.com/rexglue/rexglue-sdk/releases/download/v$sdkVersion/rexglue-sdk-$sdkVersion-win-amd64.zip"
+            Write-Host "Downloading ReXGlue SDK $sdkVersion..."
+            Invoke-WebRequest -Uri $url -OutFile $zip
+        }
+        if ((Get-FileSha256 $zip) -ne $Baseline['SDK_ZIP_SHA256']) { throw "$zip is not the official ReXGlue $sdkVersion release" }
+        Expand-Archive -Path $zip -DestinationPath $sdkDir -Force
+    }
+    $installed = & $ReadVersion $rexglue
+    if ($installed -ne $sdkVersion) { throw "tools\rexglue has ReXGlue $installed; expected $sdkVersion" }
+    if ((Get-FileSha256 $rexglue) -ne $Baseline['SHA256_bin/rexglue.exe']) {
+        throw "$rexglue is not the stock ReXGlue $sdkVersion codegen"
+    }
+    return $rexglue
+}
+
 # Quoted paths in the includes arrays of a TOML file. ReXGlue resolves them from that file's folder.
 function Get-TomlIncludes([string]$Text) {
     $paths = @()

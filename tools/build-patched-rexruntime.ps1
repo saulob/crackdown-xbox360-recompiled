@@ -15,6 +15,7 @@
   .\tools\build-patched-rexruntime.ps1 -Check -Staged build   # also require the DLLs in a build folder to be those files
   .\tools\build-patched-rexruntime.ps1 -Check -Staged "$PWD\build" -Reconcile   # first remove other configurations' DLLs and restage
   .\tools\build-patched-rexruntime.ps1 -Restore  # put the stock release files back
+  .\tools\build-patched-rexruntime.ps1 -PrepareSource   # reset the source workspace to the pinned commit and apply the Windows series, only when it is not that already
   .\tools\build-patched-rexruntime.ps1 -Codegen  # build the codegen tool from the codegen patches (tools\codegen.ps1 runs this)
 #>
 param(
@@ -24,6 +25,7 @@ param(
     [switch]$Reconcile,  # with -Check -Staged: first delete the other configurations' runtime DLLs there and restage the installed ones
     [switch]$Restore,
     [switch]$Codegen,
+    [switch]$PrepareSource,  # only make the source workspace this platform's patched tree; builds nothing, needs no compiler
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
     [string]$Config = 'RelWithDebInfo',
     [int]$Jobs = 0
@@ -206,6 +208,11 @@ $patches = @(Get-RexglueRuntimePatches $Layout.PatchDir)
 $workspace = Resolve-SdkWorkspace $Root $Layout.Baseline $WorkDir
 $src = $workspace.Path
 Write-Host "ReXGlue source: $src ($($workspace.Origin), $($workspace.State))"
+
+if ($PrepareSource) {
+    Initialize-RexglueSource $Layout $workspace $patches
+    exit 0
+}
 
 if ($Codegen) {
     $identity = Get-CodegenToolIdentity $Root

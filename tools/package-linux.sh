@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Builds the Linux x86_64 Release and packages dist/CrackdownRecompiled-v<version>-x86_64.AppImage.
+# Packages the Linux x86_64 Release as dist/CrackdownRecompiled-v<version>-x86_64.AppImage.
 # Local only: nothing is published, tagged or uploaded. Run on Linux or WSL.
 #
-#   tools/package-linux.sh            incremental Release build, then package
+#   tools/package-linux.sh            package the Release build (tools/build.sh makes it, or finds it current)
 #   tools/package-linux.sh --clean    clean Release build first
 #   tools/package-linux.sh --out-dir DIR    write the AppImage and its .sha256 to DIR instead of dist (test builds)
+#   tools/package-linux.sh --verbose        every line in the terminal instead of the progress area (CI=1 does the same)
 #
-# Needs clang-20, clang++-20, lld-20, cmake 3.25+, ninja, rsync, git, wget or curl, unzip or python3, binutils and the
+# By default the terminal shows one progress area and a report; the whole output is under out/logs/validation/run_NNN, with
+# one ZIP to share (also after a failure).
+#
+# The build is the one `tools/build.sh` (and `build.ps1 -Linux`) makes: the same SDK in tools/rexglue/linux-amd64, the same
+# patched Release runtime, the same build tree. Whatever is current there is not built again, and no other configuration
+# is built. The AppImage tools are prepared here.
+#
+# Needs clang-20, clang++-20, lld-20, cmake 3.25+, ninja, git, wget or curl, unzip or python3, binutils and the
 # GCC 13+ C++ runtime. Release builds are made on Ubuntu 20.04 (tools/setup-linux-build-env.sh prepares one): the AppImage
 # needs the build machine's glibc.
-# The ReXGlue runtime libraries (the libraries patches/rexglue-sdk/baseline.env lists) are built
-# from source with the project's patches
-# (tools/build-patched-rexruntime.sh) the first time and whenever the patches change, which also needs network
-# access and the packages tools/setup-linux-build-env.sh installs.
 # The AppImage runtime (the part that mounts the AppImage before AppRun runs) is built from the pinned AppImage/type2-runtime
 # source with the project's patch (tools/build-appimage-runtime.sh): that needs root or sudo, network access the first time,
 # and is skipped while the pins and patches are unchanged.
@@ -32,18 +36,22 @@ MAX_GLIBC=2.31
 . "$ROOT/tools/rexglue-stack.sh"
 BASELINE="$(rexglue_patch_dir "$ROOT")/baseline.env" || exit 1
 baseline() { rexglue_baseline "$BASELINE" "$1"; }
+SDK="$ROOT/tools/rexglue/linux-amd64"
+PATCHED="$ROOT/tools/build-patched-rexruntime.sh"
 # The Release runtime libraries that sit next to crackdown, and the ones in the AppImage.
 mapfile -t RUNTIME_LIBS < <(rexglue_staged_names "$BASELINE" Release)
 SDK_VERSION="$(baseline SDK_VERSION)"
-SDK_SHA256="$(baseline SDK_LINUX_ZIP_SHA256 | tr 'A-F' 'a-f')"
 APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 
 CLEAN=0
+VERBOSE=0
 OUT_DIR="$ROOT/dist"
+ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --clean) CLEAN=1 ;;
+    --verbose) VERBOSE=1 ;;
     --out-dir) [ $# -ge 2 ] || { echo "--out-dir needs a folder" >&2; exit 2; }; OUT_DIR="$(realpath -m "$2")"; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -52,17 +60,25 @@ done
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-download() {  # url file sha256
-  if [ ! -f "$2" ] || ! echo "$3  $2" | sha256sum -c --status -; then
-    rm -f "$2"
-    if [[ -n ${UB_DL_CACHE:-} && -f ${UB_DL_CACHE:-}/$3 ]] && echo "$3  $UB_DL_CACHE/$3" | sha256sum -c --status -; then cp -p "$UB_DL_CACHE/$3" "$2"
-    elif command -v wget >/dev/null; then wget -q -O "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
-  fi
-  echo "$3  $2" | sha256sum -c --status - || fail "$2 does not match its pinned SHA-256"
-  if [[ -n ${UB_DL_CACHE:-} && ! -f ${UB_DL_CACHE:-}/$3 ]]; then
-    { mkdir -p "$UB_DL_CACHE" && cp -p "$2" "$UB_DL_CACHE/$3.part.$$" && mv -f "$UB_DL_CACHE/$3.part.$$" "$UB_DL_CACHE/$3"; } || true
-  fi
-}
+download() { rexglue_download "$@" || fail "could not fetch $2"; }
+
+# By hand the script runs itself as one captured step: progress area, report and a ZIP of the logs, also after a failure.
+if [[ -z ${CRACKDOWN_VALIDATION_CHILD:-} && ( $VERBOSE = 1 || -z ${CI:-} ) ]]; then
+  root="$ROOT"
+  # shellcheck source=_validation.sh
+  . "$ROOT/tools/_validation.sh"
+  validation_verbose=$VERBOSE
+  trap validation_abort EXIT
+  trap 'exit 130' INT TERM HUP
+  code=0
+  child_args=()
+  for argument in ${ARGS[@]+"${ARGS[@]}"}; do [ "$argument" = --verbose ] || child_args+=("$argument"); done
+  validation_start 'Linux package' "tools/package-linux.sh${ARGS[*]:+ ${ARGS[*]}}"
+  validation_step LINUX 'Linux AppImage' 28800 package-linux.log bash "$0" ${child_args[@]+"${child_args[@]}"}
+  validation_finish || code=$?
+  trap - EXIT
+  exit "$code"
+fi
 
 VERSION="$(sed -nE 's/^[[:space:]]*project\([[:space:]]*crackdown[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$ROOT/CMakeLists.txt")"
 [ -n "$VERSION" ] || fail "project VERSION not found in CMakeLists.txt"
@@ -80,8 +96,8 @@ else
 fi
 echo "Source: $SOURCE"
 
-echo "== Tools"
-for tool in clang-20 clang++-20 ld.lld-20 cmake ninja rsync sha256sum strip readelf objdump ldd; do
+echo "==> Tools"
+for tool in clang-20 clang++-20 ld.lld-20 cmake ninja sha256sum strip readelf objdump ldd; do
   command -v "$tool" >/dev/null || fail "$tool not found"
 done
 command -v wget >/dev/null || command -v curl >/dev/null || fail "wget or curl not found"
@@ -93,61 +109,26 @@ echo "glibc $HOST_GLIBC"
 [ "$(printf '%s\n' "$MAX_GLIBC" "$HOST_GLIBC" | sort -V | tail -1)" = "$MAX_GLIBC" ] ||
   echo "WARNING: this AppImage will need glibc $HOST_GLIBC; release builds use Ubuntu 20.04 (glibc $MAX_GLIBC)" >&2
 
-echo "== Inputs"
+echo "==> Inputs"
 [ -f "$ROOT/third_party/trg-launcher/CMakeLists.txt" ] || fail "run: git submodule update --init third_party/trg-launcher"
 bash "$ROOT/tools/check-guest-code.sh" "$ROOT" || fail "generated/default is not current (run tools/codegen.ps1 on Windows first)"
 bash "$ROOT/tools/check-guest-code.sh" "$ROOT" tu6 ||
   fail "generated/tu6 is not current (run tools/codegen-tu6.ps1 on Windows first)"
 
-echo "== Source -> $WORK"
-mkdir -p "$WORK/third_party" "$WORK/tools"
-for f in CMakeLists.txt CMakePresets.json crackdown_manifest.toml LICENSE tools/build-patched-rexruntime.sh tools/rexglue-stack.sh; do
-  rsync -a "$ROOT/$f" "$WORK/$f"
-done
-for d in assets cmake config localization src tests generated packaging patches third_party/tomlplusplus third_party/trg-launcher tools/dump_image; do
-  mkdir -p "$WORK/$d"
-  rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
-done
-chmod -R a-x,a+X "$WORK/third_party/trg-launcher"
-
-echo "== ReXGlue SDK $SDK_VERSION (linux-amd64)"
-SDK="$WORK/tools/rexglue/linux-amd64"
-if [ ! -f "$SDK/lib/cmake/rexglue/rexglueConfigVersion.cmake" ]; then
-  mkdir -p "$WORK/tools/rexglue"
-  ZIP="$WORK/tools/rexglue/rexglue-sdk-$SDK_VERSION-linux-amd64.zip"
-  download "https://github.com/rexglue/rexglue-sdk/releases/download/v$SDK_VERSION/rexglue-sdk-$SDK_VERSION-linux-amd64.zip" \
-    "$ZIP" "$SDK_SHA256"
-  rm -rf "$SDK"
-  if command -v unzip >/dev/null; then
-    unzip -q -o "$ZIP" -d "$WORK/tools/rexglue"
-  else
-    python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$ZIP" "$WORK/tools/rexglue"
-  fi
-fi
-grep -qF "set(PACKAGE_VERSION \"$SDK_VERSION\")" "$SDK/lib/cmake/rexglue/rexglueConfigVersion.cmake" ||
-  fail "tools/rexglue/linux-amd64 is not ReXGlue $SDK_VERSION"
-
-echo "== Patched ReXGlue runtime"
-PATCHED="$ROOT/tools/build-patched-rexruntime.sh"
-if ! bash "$PATCHED" --check "$SDK" >/dev/null 2>&1; then
-  bash "$PATCHED" "$SDK" "${CRACKDOWN_SDK_SOURCE:-$WORK/$(rexglue_sdk_workspace_name "$BASELINE")}"
-fi
-bash "$PATCHED" --check "$SDK"
-
-echo "== Build ($PRESET)"
-BIN="$WORK/out/build/$PRESET"
+echo "==> Release build"
+BIN="$(rexglue_build_tree "$ROOT" "build/$PRESET")"
 [ "$CLEAN" = 1 ] && rm -rf "$BIN"
-(cd "$WORK" && cmake --preset "$PRESET" >/dev/null && cmake --build --preset "$PRESET")
+bash "$ROOT/tools/build.sh" release || fail "the Release build failed"
 for f in crackdown "${RUNTIME_LIBS[@]}" crackdown.toml assets/launcher/header-art.png assets/launcher/sponsor-heart.png; do
   [ -f "$BIN/$f" ] || fail "build output is missing $f"
 done
-bash "$PATCHED" --check "$SDK" --staged "$BIN" || fail "the build folder does not hold the patched ReXGlue libraries"
+bash "$PATCHED" --check "$SDK" --config Release --staged "$BIN" || fail "the build folder does not hold the patched ReXGlue libraries"
 
-echo "== AppDir"
+echo "==> AppDir"
 APPDIR="$WORK/AppDir"
 DOC="$APPDIR/usr/share/doc/crackdown"
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$DOC"
+mkdir -p "$WORK" "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$DOC"
 for f in "${RUNTIME_LIBS[@]}"; do cp -L "$BIN/$f" "$APPDIR/usr/bin/$f"; done
 cp "$BIN/crackdown" "$BIN/crackdown.toml" "$APPDIR/usr/bin/"
 mkdir -p "$APPDIR/usr/bin/glyphs"
@@ -166,8 +147,8 @@ for lib in libstdc++.so.6 libgcc_s.so.1; do
   cp -L "$src" "$APPDIR/usr/lib/$lib"
 done
 grep -q GLIBCXX_3.4.32 "$APPDIR/usr/lib/libstdc++.so.6" || fail "the build machine's libstdc++ is older than GCC 13"
-cp "$WORK/LICENSE" "$WORK/packaging/licenses/ReXGlue-LICENSE.txt" "$WORK/packaging/licenses/THIRD-PARTY-LICENSES.txt" \
-  "$WORK/packaging/licenses/THIRD-PARTY-LICENSES-LINUX.txt" "$DOC/"
+cp "$ROOT/LICENSE" "$ROOT/packaging/licenses/ReXGlue-LICENSE.txt" "$ROOT/packaging/licenses/THIRD-PARTY-LICENSES.txt" \
+  "$ROOT/packaging/licenses/THIRD-PARTY-LICENSES-LINUX.txt" "$DOC/"
 for component in type2-runtime libfuse squashfuse Zstandard zlib mimalloc musl libgcc; do
   grep -qF "AppImage runtime: $component" "$DOC/THIRD-PARTY-LICENSES-LINUX.txt" ||
     fail "THIRD-PARTY-LICENSES-LINUX.txt has no notice for the AppImage runtime component $component"
@@ -175,9 +156,9 @@ done
 CXX_COPYRIGHT=/usr/share/doc/libstdc++6/copyright
 [ -f "$CXX_COPYRIGHT" ] || fail "missing $CXX_COPYRIGHT (the license of the bundled C++ runtime)"
 cp "$CXX_COPYRIGHT" "$DOC/libstdc++-copyright.txt"
-cp "$WORK/packaging/linux/AppRun" "$WORK/packaging/linux/$APP_ID.desktop" "$APPDIR/"
+cp "$ROOT/packaging/linux/AppRun" "$ROOT/packaging/linux/$APP_ID.desktop" "$APPDIR/"
 # The icon is the root file the .desktop names, the .DirIcon file managers show, and the theme the desktop integrates.
-ICONS="$WORK/packaging/icons"
+ICONS="$ROOT/packaging/icons"
 THEME="$APPDIR/usr/share/icons/hicolor"
 for size in 16 24 32 48 64 128 256 512; do
   mkdir -p "$THEME/${size}x${size}/apps"
@@ -192,33 +173,15 @@ chmod 644 "$APPDIR/"*.desktop "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bi
   "$APPDIR/usr/bin/crackdown.toml" "$APPDIR/usr/bin/glyphs/"* "$APPDIR/usr/bin/fonts/"* "$APPDIR/usr/bin/assets/launcher/"* \
   "$APPDIR/usr/lib/"* "$DOC/"*
 find "$THEME" -type f -exec chmod 644 {} +
-bash "$PATCHED" --check "$SDK" --staged "$APPDIR/usr/bin" || fail "the AppDir does not hold the patched ReXGlue libraries"
+bash "$PATCHED" --check "$SDK" --config Release --staged "$APPDIR/usr/bin" || fail "the AppDir does not hold the patched ReXGlue libraries"
 
-echo "== Release check"
+echo "==> Release check"
+WINDOWS_ROOT=""
+if command -v wslpath >/dev/null 2>&1; then WINDOWS_ROOT="$(wslpath -m "$ROOT" 2>/dev/null || true)"; fi
 problems=0
 problem() { echo "  $*" >&2; problems=$((problems + 1)); }
-while IFS= read -r -d '' item; do
-  rel="${item#"$APPDIR"/}"
-  base="$(basename "$item")"
-  case "${base,,}" in
-    default.xex | default.xexp | gamestrings_dlc.str | crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* | title_update | dlc-install-temp | game | game-install-temp | game-install-backup | user_data | cache | logs | settings.toml | 4d5307dc | \
-      '$systemupdate' | test-history | timings.json | .env) problem "forbidden name: $rel" ;;
-    *.xex | *.xexp | *.str | *.header | *.iso | *.dvd | *.dff | *.xwb | *.xzp | *.bik | *.tpk | *.spk | *.log | *.dmp | *.pdb | *.xsh | *.xpso | *.vkcache | *.dxilcache | *.foz | \
-      *.bak | *.tmp | *.sav | *.invalid | settings.toml.* | bug_reports* | *.receipt* | *private_receipt* | *debug_saulo* | *pipeline_cache* | *shader_cache* | .env.* | *.profraw | *.profdata) problem "forbidden file type: $rel" ;;
-  esac
-  case "${base,,}" in
-    *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc or Vulkan layer file: $rel" ;;
-  esac
-  [ -L "$item" ] && problem "symbolic link: $rel"
-  if [ -f "$item" ]; then
-    case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON " | XEX2) problem "Xbox 360 package or executable: $rel" ;; esac
-    for path in "$ROOT" "$WORK" "$HOME" 'S:\VisualStudio\repos\' 'E:\ClaudeTemp\' '/mnt/s/VisualStudio/repos/' '/root/crackdown-linux-build/'; do
-      grep -qaF "$path" "$item" && problem "local path in file: $rel"
-    done
-    grep -qaF "DEBUG_SAULO" "$item" && problem "DEBUG_SAULO marker in file: $rel"
-    [ "$(head -c 2 "$item" | tr -d '\0')" = MZ ] && problem "Windows binary: $rel"
-  fi
-done < <(find "$APPDIR" -mindepth 1 -print0)
+bash "$ROOT/tools/check-appdir-files.sh" "$APPDIR" "$ROOT" "$WORK" "$HOME" "$(dirname "$ROOT")/" "${WINDOWS_ROOT:-}" '/crackdown-linux-build/' ||
+  problems=$((problems + 1))
 EXPECTED=".DirIcon
 AppRun
 crackdown.png
@@ -260,6 +223,8 @@ for f in "${RUNTIME_LIBS[@]}"; do
   readelf -d "$APPDIR/usr/bin/$f" | grep -q 'R.*PATH.*\[\$ORIGIN' || problem "$f lacks a relative \$ORIGIN RPATH/RUNPATH"
   if readelf -d "$APPDIR/usr/bin/$f" | grep -qE 'R.*PATH.*\[/'; then problem "$f carries an absolute RPATH/RUNPATH"; fi
 done
+bash "$ROOT/tools/check-elf-abi.sh" "$APPDIR/usr/bin/crackdown" "${RUNTIME_LIBS[@]/#/$APPDIR/usr/bin/}" ||
+  problem "crackdown and the ReXGlue libraries were compiled against different C++ library headers"
 readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.debug_info' && problem "crackdown still contains DWARF .debug_info section"
 readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.eh_frame' || problem "crackdown is missing .eh_frame unwind metadata"
 missing="$(ldd "$APPDIR/usr/bin/crackdown" | grep 'not found' || true)"
@@ -283,7 +248,7 @@ echo "  clean"
     done < <(readelf --dyn-syms -W "$APPDIR/$f" | awk '$7 == "UND"' | grep -oE '(GLIBCXX|CXXABI)_[0-9.]+' | sort -u)
   done
 
-echo "== AppImage"
+echo "==> AppImage"
 TOOLS="$WORK/tools/appimage"
 mkdir -p "$TOOLS"
 TOOL="$TOOLS/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
@@ -305,7 +270,7 @@ bash "$ROOT/tools/build-appimage-runtime.sh" --check "$OUT_TMP"
 bash "$ROOT/tools/build-appimage-runtime.sh" --check-image "$OUT_TMP"
 cp "$OUT_TMP" "$VERIFY/verify.AppImage"
 (cd "$VERIFY" && ./verify.AppImage --appimage-extract >/dev/null)
-bash "$PATCHED" --check "$SDK" --staged "$VERIFY/squashfs-root/usr/bin" ||
+bash "$PATCHED" --check "$SDK" --config Release --staged "$VERIFY/squashfs-root/usr/bin" ||
   fail "the extracted AppImage does not hold the patched ReXGlue libraries"
 # Prepare checksum from the verified temporary image, then swap both files with rollback on failure.
 printf '%s  %s\n' "$(sha256sum "$OUT_TMP" | cut -d' ' -f1)" "$NAME.AppImage" > "$SHA_TMP"
@@ -334,3 +299,7 @@ echo "  SHA-256:  $(cut -d' ' -f1 "$OUT_DIR/$NAME.sha256")"
 echo "  Source:   $SOURCE"
 echo "  Contents:"
 echo "$EXPECTED" | sed 's/^/    /'
+if [ -n "${CRACKDOWN_VALIDATION_CHILD:-}" ]; then
+  echo "@@crackdown-note|AppImage: $OUT"
+  echo "@@crackdown-note|SHA-256 file: $OUT_DIR/$NAME.sha256 ($(cut -d' ' -f1 "$OUT_DIR/$NAME.sha256"))"
+fi

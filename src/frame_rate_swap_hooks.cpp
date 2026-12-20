@@ -1,16 +1,22 @@
+#include <atomic>
+
 #include <rex/kernel/export.h>
 #include <rex/kernel/xboxkrnl.h>
 #include <rex/ppc/hook.h>
 
+#include "diagnostics.h"
 #include "frame_rate.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
+#include "lifecycle.h"
 #include "orb_map.h"
 
 namespace {
 
 // The D3D thread presents the last frame again after 30 ms without a swap; that swap is no new frame.
 thread_local bool t_repeat_present = false;
+
+std::atomic<bool> g_first_frame{false};
 
 }  // namespace
 
@@ -34,6 +40,10 @@ REX_HOOK_RAW(__imp__VdSwap) {
   }();
   if (original) {
     original(ctx, base);
+  }
+  if (!g_first_frame.load(std::memory_order_relaxed) && !g_first_frame.exchange(true)) {
+    crackdown::RecordStartupStep("first_guest_frame", "First guest frame submitted");
+    crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kRunning);
   }
   if (!t_repeat_present) {
     crackdown::CountGuestFrame();

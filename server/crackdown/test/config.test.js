@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { ADMIN_TOKEN_NAME, EDGE_LIMITS } from '../src/admin.js';
@@ -58,10 +62,32 @@ test('no Worker source needs Node: Workers have no Buffer or node: modules witho
   }
 });
 
+// The files of the repository under `folders` that exist now: tracked or new ones, never one the working tree deleted (a file
+// removed on purpose stays in `ls-files --cached` until the removal is staged).
+const sourceInventory = (repository, folders) => execFileSync('git', ['-C', repository, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...folders],
+  { encoding: 'utf8', maxBuffer: 1 << 26 })
+  .split('\0').filter((path) => path && existsSync(join(repository, path)));
+
+test('the source inventory lists existing files only', () => {
+  const repository = mkdtempSync(join(tmpdir(), 'crackdown-inventory-'));
+  try {
+    execFileSync('git', ['-C', repository, 'init', '-q'], { stdio: 'ignore' });
+    mkdirSync(join(repository, 'src'));
+    for (const name of ['kept.cpp', 'removed.cpp']) writeFileSync(join(repository, 'src', name), 'x\n');
+    writeFileSync(join(repository, '.gitignore'), 'src/ignored.cpp\n');
+    execFileSync('git', ['-C', repository, 'add', '--', 'src/kept.cpp', 'src/removed.cpp', '.gitignore'], { stdio: 'ignore' });
+    rmSync(join(repository, 'src', 'removed.cpp'));
+    writeFileSync(join(repository, 'src', 'new.cpp'), 'x\n');
+    writeFileSync(join(repository, 'src', 'ignored.cpp'), 'x\n');
+    assert.deepEqual(sourceInventory(repository, ['src']).sort(), ['src/kept.cpp', 'src/new.cpp']);
+  } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+});
+
 test('only the client\'s own ignore list names a retired Worker', () => {
-  const walk = (dir) => readdirSync(new URL(`../../../${dir}/`, import.meta.url), { withFileTypes: true })
-    .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
-  const named = [...walk('src'), ...walk('tools')]
+  const repository = fileURLToPath(new URL('../../../', import.meta.url));
+  const named = sourceInventory(repository, ['src', 'tools'])
     .filter((path) => /crackdown-(bug-reports|lobby)/.test(read(`../../${path}`)));
   assert.deepEqual(named, ['src/service_endpoints.h']);
 });

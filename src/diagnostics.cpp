@@ -14,6 +14,7 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #endif
 
@@ -28,7 +29,7 @@ uint32_t CurrentHostThreadId() noexcept {
 #if defined(_WIN32)
   return static_cast<uint32_t>(GetCurrentThreadId());
 #else
-  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pthread_self()) & 0xFFFFFFFFu);
+  return static_cast<uint32_t>(syscall(SYS_gettid));
 #endif
 }
 
@@ -171,6 +172,11 @@ DiagnosticHistory& GlobalDiagnosticHistory() noexcept {
 
 void RecordDiagnosticEvent(DiagnosticCategory category, const char* message) noexcept {
   GlobalDiagnosticHistory().Record(category, message);
+}
+
+void RecordStartupStep(const char* transition, const char* message) noexcept {
+  GlobalLifecycle().RecordSubsystemTransition(transition);
+  GlobalDiagnosticHistory().Record(DiagnosticCategory::kStartup, message);
 }
 
 void RecordGpuTimelineEvent(const char* message) noexcept {

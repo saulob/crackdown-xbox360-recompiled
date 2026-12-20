@@ -291,6 +291,23 @@ function Import-BuildEnvironment($Toolchain) {
     $env:CXX = $Toolchain.ClangXX
 }
 
+# rc.exe finds the Windows SDK headers only through INCLUDE (RC1015 otherwise); empty means Import-BuildEnvironment ran.
+function Get-ResourceCompilerEnvironmentProblems {
+    $folders = @("$env:INCLUDE" -split ';' | Where-Object { $_ })
+    if (-not $folders.Count) { return @('INCLUDE is empty: the Visual Studio environment is not loaded') }
+    $problems = @()
+    if (-not ($folders | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'winresrc.h') -PathType Leaf })) {
+        $problems += 'no folder in INCLUDE holds winresrc.h (the Windows SDK um headers)'
+    }
+    if (-not (Get-Command rc.exe -CommandType Application -ErrorAction SilentlyContinue)) { $problems += 'rc.exe is not on PATH' }
+    return $problems
+}
+
+# Tools a configure took from MSYS2 because it ran without Import-BuildEnvironment.
+function Get-CMakeCacheMsysEntries($Cache) {
+    return @($Cache.Keys | Sort-Object | Where-Object { "$($Cache[$_])" -match '(?i)[\\/]msys(32|64)[\\/]' } | ForEach-Object { "$_=$($Cache[$_])" })
+}
+
 function Read-CMakeCache([string]$BuildDir) {
     $entries = @{}
     $path = Join-Path $BuildDir 'CMakeCache.txt'

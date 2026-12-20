@@ -26,6 +26,12 @@
 #include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <dlfcn.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace {
@@ -280,6 +286,57 @@ void TestRuntimeAbortNamesGuestCallSite() {
   CHECK(Has(plain_text, "Windows unhandled exception"));
   CHECK(!Has(plain_text, "Executable:"));
   CHECK(!Has(plain_text, "guest="));
+
+  crackdown::CrashReport posix = BaseReport();
+  posix.signal_name = "SIGSEGV";
+  posix.code = 0xC0000005u;
+  const std::string posix_text = Format(posix);
+  CHECK(Has(posix_text, "Fatal signal SIGSEGV\n"));
+  CHECK(!Has(posix_text, "Windows unhandled exception"));
+  CHECK(Has(posix_text, "ACCESS_VIOLATION"));
+}
+
+void TestPlatformAndNativeFields() {
+  std::printf("platform, signal, memory region, build identity and modules are named when known\n");
+  const std::string bare = Format(BaseReport());
+  for (const char* absent : {"Platform:", "Signal:", "Memory at that address:", "SDK:", "Guest build:", "Modules:"}) {
+    CHECK(!Has(bare, absent));
+  }
+
+  crackdown::CrashReport report = BaseReport();
+  report.platform = "Linux";
+  report.signal_name = "SIGSEGV";
+  report.signal_number = 11;
+  report.signal_code = 2;
+  report.signal_reason = "SEGV_ACCERR, mapping does not allow the access";
+  report.sdk_version = "0.15.0";
+  report.guest_build = "TU6";
+  std::snprintf(report.thread_name, sizeof(report.thread_name), "GPU Commands");
+  report.fault_region_checked = true;
+  report.fault_region = {true, 0x1000, 0x3000, "r--p", "libstdc++.so.6"};
+  report.frames[0] = {0x1560, {"libstdc++.so.6", 0x1000, true}};
+  report.frame_count = 1;
+  report.frames_scanned = true;
+  report.modules[0] = {{"libstdc++.so.6", 0x1000, true}, "00ff"};
+  report.modules[1] = {{"librexkernel.so", 0x9000, true}, ""};
+  report.module_count = 2;
+  const std::string text = Format(report);
+  CHECK(Has(text, "Platform: Linux\n"));
+  CHECK(Has(text, "Signal: 11 (SIGSEGV), code 2 (SEGV_ACCERR, mapping does not allow the access)\n"));
+  CHECK(Has(text, "SDK: ReXGlue 0.15.0\n"));
+  CHECK(Has(text, "Guest build: TU6\n"));
+  CHECK(Has(text, " (GPU Commands)\n"));
+  CHECK(Has(text, "Memory at that address: r--p 0x0000000000001000-0x0000000000003000 libstdc++.so.6\n"));
+  CHECK(Has(text, "Stack trace: 1 frames (return addresses found on the stack"));
+  CHECK(Has(text, "  libstdc++.so.6 base 0x0000000000001000 build ID 00ff\n"));
+  CHECK(Has(text, "  librexkernel.so base 0x0000000000009000 build ID unavailable\n"));
+
+  report.signal_code = -6;
+  report.signal_reason = nullptr;
+  report.fault_region = {};
+  const std::string sent = Format(report);
+  CHECK(Has(sent, "Signal: 11 (SIGSEGV), code -6\n"));
+  CHECK(Has(sent, "Memory at that address: not mapped\n"));
 }
 
 void TestRecursionGuard() {
@@ -540,6 +597,141 @@ void TestIntentionalExitHasNoBlock() {
 
 #else
 
+// The children below die on a signal by design; a core dump would land outside the isolated folder.
+void DisableCoreDump() {
+#if defined(__linux__)
+  prctl(PR_SET_DUMPABLE, 0);
+  const rlimit none{0, 0};
+  setrlimit(RLIMIT_CORE, &none);
+#endif
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+struct ChildResult {
+  int status = 0;
+  std::string text;
+};
+
+// Runs `crash` in a child whose report goes to an isolated log, and requires that nothing else is left there.
+ChildResult RunCrashingChild(const char* name, void (*crash)()) {
+  ChildResult result;
+  auto iso = crackdown::test_isolation::IsolatedTempDir::Create(name, crackdown::test_isolation::RepoRootFromSrcDir());
+  CHECK(iso.ok());
+  if (!iso.ok()) return result;
+  const std::filesystem::path log = iso.ChildPath("session.log");
+  const pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    DisableCoreDump();
+    if (chdir(log.parent_path().c_str()) != 0) _exit(1);
+    crackdown::SetCrashBuildIdentity("0.15.0", "Base");
+    crackdown::InstallCrashReporting(log.c_str());
+    crash();
+    _exit(0);
+  }
+  if (pid > 0) {
+    pid_t done = 0;
+    for (int ms = 0; ms < 10000 && done == 0; ms += 10) {
+      done = waitpid(pid, &result.status, WNOHANG);
+      if (done == 0) usleep(10000);
+    }
+    if (done == 0) {
+      kill(pid, SIGKILL);
+      waitpid(pid, &result.status, 0);
+    }
+    CHECK(done == pid);
+    CHECK(!WIFSIGNALED(result.status) || !WCOREDUMP(result.status));
+    std::ifstream in(log, std::ios::binary);
+    result.text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    int files = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(log.parent_path())) ++files;
+    CHECK(files == 1);
+  }
+  CHECK(iso.SafeCleanup());
+  return result;
+}
+
+std::string LineWith(const std::string& text, const std::string& part) {
+  const size_t at = text.find(part);
+  return at == std::string::npos ? std::string() : text.substr(at, text.find('\n', at) - at);
+}
+
+// Where the missing std::format vtable slot of issue #39 led: __si_class_type_info's vtable, data inside libstdc++.
+void JumpIntoLibstdcxxData() {
+  void* library = dlopen("libstdc++.so.6", RTLD_NOW | RTLD_NOLOAD);
+  void* table = library ? dlsym(library, "_ZTVN10__cxxabiv120__si_class_type_infoE") : nullptr;
+  if (table == nullptr) _exit(1);
+  crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestExecution);
+  crackdown::RecordStartupStep("guest_launch", "Launching guest module");
+  std::thread([table] {
+    prctl(PR_SET_NAME, "Host worker");
+    crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kRuntime, "worker started");
+    auto* volatile target = reinterpret_cast<void (*)()>(static_cast<char*>(table) + 16);
+    target();
+    _exit(1);
+  }).join();
+}
+
+void JumpToUnmappedAddress() {
+  auto* volatile target = reinterpret_cast<void (*)()>(uintptr_t(0x10));
+  target();
+  _exit(1);
+}
+
+void FaultWithoutUsableStack() {
+  asm volatile("mov $0x10, %rsp\n\tud2");
+}
+
+void TestIssue39Signature() {
+  std::printf("a jump into libstdc++ data on a host thread names the module, the caller and the last steps\n");
+  const ChildResult child = RunCrashingChild("crackdown_posix_jump_data", &JumpIntoLibstdcxxData);
+  const std::string& text = child.text;
+  CHECK(WIFSIGNALED(child.status) && WTERMSIG(child.status) == SIGSEGV);
+  CHECK(Has(text, "Fatal signal SIGSEGV\n"));
+  CHECK(!Has(text, "Windows"));
+  CHECK(Has(text, "Platform: Linux\n"));
+  CHECK(Has(text, "Signal: 11 (SIGSEGV), code 2 (SEGV_ACCERR"));
+  CHECK(Has(text, "Fault domain: host\n"));
+  CHECK(Has(text, "Memory access: execute\n"));
+  const std::string region = LineWith(text, "Memory at that address: ");
+  CHECK(Has(region, ": r") && Has(region, "libstdc++.so") && !Has(region, "xp "));
+  CHECK(Has(LineWith(text, "Faulting module: "), "libstdc++.so"));
+  CHECK(Has(text, "Startup phase: guest_execution\n"));
+  CHECK(Has(text, "Last subsystem transition: guest_launch\n"));
+  CHECK(Has(text, "SDK: ReXGlue 0.15.0\n") && Has(text, "Guest build: Base\n"));
+  CHECK(Has(LineWith(text, "  #00 "), "libstdc++.so"));
+  CHECK(Has(LineWith(text, "  #01 "), "crash_report_tests + 0x"));
+  const std::string runtime = LineWith(text, "  libstdc++.so");
+  CHECK(Has(runtime, " build ID ") && !Has(runtime, "unavailable"));
+  CHECK(Has(text, "] Launching guest module\n"));
+  const std::string thread = LineWith(text, "Thread ID: ");
+  CHECK(Has(thread, " (Host worker)"));
+  const std::string id = thread.substr(11, thread.find(' ', 11) - 11);
+  CHECK(text.contains(" t" + id + "] worker started\n"));
+  if (g_failures > 0) std::printf("%s\n", text.c_str());
+}
+
+void TestReportWithoutModuleOrStack() {
+  std::printf("a jump to an unmapped address and an unusable stack still give a complete report\n");
+  const ChildResult jump = RunCrashingChild("crackdown_posix_jump_null", &JumpToUnmappedAddress);
+  CHECK(WIFSIGNALED(jump.status) && WTERMSIG(jump.status) == SIGSEGV);
+  CHECK(Has(jump.text, "code 1 (SEGV_MAPERR"));
+  CHECK(Has(jump.text, "Memory access: execute\n"));
+  CHECK(Has(jump.text, "Memory at that address: not mapped\n"));
+  CHECK(Has(jump.text, "Faulting module: unknown\n"));
+  CHECK(Has(LineWith(jump.text, "  #01 "), "crash_report_tests + 0x"));
+
+  const ChildResult stack = RunCrashingChild("crackdown_posix_bad_stack", &FaultWithoutUsableStack);
+  CHECK(WIFSIGNALED(stack.status) && WTERMSIG(stack.status) == SIGILL);
+  CHECK(Has(stack.text, "Fatal signal SIGILL\n"));
+  CHECK(Has(stack.text, "ILLEGAL_INSTRUCTION"));
+  CHECK(Has(stack.text, "Stack trace: unavailable\n"));
+  CHECK(Has(LineWith(stack.text, "Faulting module: "), "crash_report_tests"));
+  CHECK(Has(stack.text, "Modules: "));
+  CHECK(stack.text.ends_with("=\n"));
+}
+#endif
+
 void TestPosixFatalSignalSubprocess() {
   std::printf("POSIX fatal signal writes async-signal-safe crash block and terminates without hanging\n");
   auto iso = crackdown::test_isolation::IsolatedTempDir::Create(
@@ -555,6 +747,7 @@ void TestPosixFatalSignalSubprocess() {
   const pid_t pid = fork();
   CHECK(pid >= 0);
   if (pid == 0) {
+    DisableCoreDump();
     crackdown::SetCrashSessionContext("posix-test-session", "Test", "Vulkan");
     crackdown::InstallCrashReporting(log.string().c_str());
     volatile int* bad = reinterpret_cast<volatile int*>(static_cast<uintptr_t>(0x1234));
@@ -578,6 +771,8 @@ void TestPosixFatalSignalSubprocess() {
     std::ifstream in(log, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(Has(text, "CRASH REPORT"));
+    CHECK(Has(text, "Fatal signal SIGSEGV\n"));
+    CHECK(!Has(text, "Windows unhandled exception"));
     CHECK(Has(text, "ACCESS_VIOLATION"));
     CHECK(Has(text, "Instruction pointer: "));
     CHECK(Has(text, "Stack pointer: "));
@@ -599,6 +794,7 @@ void TestPosixGpuThreadAbort() {
   const pid_t pid = fork();
   CHECK(pid >= 0);
   if (pid == 0) {
+    DisableCoreDump();
     if (!std::freopen(errors.string().c_str(), "wb", stderr)) _exit(1);
     crackdown::InstallCrashReporting(log.string().c_str());
     std::thread([] {
@@ -650,6 +846,7 @@ int main() {
   TestParametersBounded();
   TestGuestAndHostContextFormatting();
   TestRuntimeAbortNamesGuestCallSite();
+  TestPlatformAndNativeFields();
   TestRecursionGuard();
   TestCriticalLine();
 #if defined(_WIN32)
@@ -663,6 +860,10 @@ int main() {
 #else
   TestPosixFatalSignalSubprocess();
   TestPosixGpuThreadAbort();
+#if defined(__linux__) && defined(__x86_64__)
+  TestIssue39Signature();
+  TestReportWithoutModuleOrStack();
+#endif
 #endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

@@ -72,15 +72,30 @@ function Invoke-VerifyOnly([string]$Target) {
 }
 
 try {
-    # 1. Canonical version source of truth (1.0.0)
+    # 1. Canonical version source of truth (1.1.0)
     $cmakeText = [IO.File]::ReadAllText((Join-Path $repoRoot 'CMakeLists.txt'))
-    Check ($cmakeText -match '(?m)^\s*project\(\s*crackdown\s+VERSION\s+1\.0\.0\b') 'CMakeLists.txt pins canonical version 1.0.0'
+    Check ($cmakeText -match '(?m)^\s*project\(\s*crackdown\s+VERSION\s+1\.1\.0\b') 'CMakeLists.txt pins canonical version 1.1.0'
     $pkgLinuxText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\package-linux.sh'))
     Check ($pkgLinuxText -match 'CrackdownRecompiled-v\$VERSION-x86_64') 'package-linux.sh derives AppImage name from canonical VERSION'
     Check ($pkgLinuxText -match 'OUT_TMP=' -and $pkgLinuxText -match 'OUT_BAK=' -and $pkgLinuxText -match 'mv -f "\$OUT_BAK" "\$OUT"') 'package-linux.sh uses transactional AppImage+SHA256 swap with rollback'
     $pkgWinText = [IO.File]::ReadAllText($pkgScript)
     Check ($pkgWinText -match 'Crackdown-v\$Version-windows-x64') 'package-release.ps1 derives ZIP name from canonical VERSION'
     Check ($pkgWinText -match '\$TempZip' -and $pkgWinText -match '\$BackupZip' -and $pkgWinText -match 'File\]::Replace\(\$BackupZip, \$Zip') 'package-release.ps1 uses transactional ZIP+SHA256 swap with rollback'
+
+    # 1b. The official scripts prepare their own inputs and report as one compact run with one share file
+    $buildLinuxText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\build.sh'))
+    $testLinuxText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\test.sh'))
+    foreach ($entry in @(@('package-linux.sh', $pkgLinuxText), @('build.sh', $buildLinuxText), @('test.sh', $testLinuxText))) {
+        Check ($entry[1] -match 'rexglue_prepare_linux_sdk|tools/build\.sh" release') "$($entry[0]) prepares the pinned Linux SDK itself or through build.sh"
+        Check ($entry[1] -match 'validation_start') "$($entry[0]) reports as a compact run with a share file"
+    }
+    Check ($pkgLinuxText -notmatch 'is not ReXGlue') 'package-linux.sh no longer stops on an SDK it can replace'
+    Check ($pkgWinText -match 'Invoke-CompactScript') 'package-release.ps1 reports as a compact run with a share file'
+    $buildWinText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\build.ps1'))
+    Check ($buildWinText -match 'Invoke-CompactScript' -and $buildWinText -match 'Initialize-RexglueSdk') 'build.ps1 prepares the SDK and reports as a compact run'
+    Check ($buildWinText -match '\$Config = ''Release''') 'build.ps1 builds Release by default'
+    $testWinText = [IO.File]::ReadAllText((Join-Path $repoRoot 'tools\test.ps1'))
+    Check ($testWinText -match 'else \{ \$requestedGroup = ''all'' \}') 'test.ps1 runs every automated group by default'
 
     # 2. Valid synthetic release folder passes
     $validDir = New-ValidReleaseFixture 'valid-folder'
@@ -144,11 +159,26 @@ try {
     Write-Utf8 (Join-Path $dSaulo 'crackdown.exe') 'BIN_DEBUG_SAULO_MARKER'
     Check ((Invoke-VerifyOnly $dSaulo).Code -ne 0) 'DEBUG_SAULO marker in binary is rejected'
 
+    $dSauloWide = New-ValidReleaseFixture 'leak-saulo-wide'
+    [IO.File]::WriteAllBytes((Join-Path $dSauloWide 'crackdown.exe'), [Text.Encoding]::Unicode.GetBytes('prefix DEBUG_SAULO suffix'))
+    Check ((Invoke-VerifyOnly $dSauloWide).Code -ne 0) 'DEBUG_SAULO marker as UTF-16 in binary is rejected'
+
+    $dSauloLib = New-ValidReleaseFixture 'leak-saulo-lib'
+    Write-Utf8 (Join-Path $dSauloLib $runtimeFiles[0]) 'LIB_DEBUG_SAULO_MARKER'
+    Check ((Invoke-VerifyOnly $dSauloLib).Code -ne 0) 'DEBUG_SAULO marker in a distributed library is rejected'
+
+    $dTelemetry = New-ValidReleaseFixture 'permanent-telemetry'
+    Write-Utf8 (Join-Path $dTelemetry 'crackdown.exe') 'BIN [GUEST_FAULT] crash report bug report'
+    Check ((Invoke-VerifyOnly $dTelemetry).Code -eq 0) 'the permanent crash and bug report text is not a marker'
+
     $dDwarf = New-ValidReleaseFixture 'leak-dwarf'
     Write-Utf8 (Join-Path $dDwarf 'crackdown.exe') 'ELF_.debug_info_SECTION'
     Check ((Invoke-VerifyOnly $dDwarf).Code -ne 0) 'unintentional DWARF .debug_info marker is rejected'
 
-    foreach ($leakPath in @('S:\VisualStudio\repos\crackdown-xbox360-recompiled', 'E:\ClaudeTemp\scratch', '/mnt/s/VisualStudio/repos/x', '/root/crackdown-linux-build/out')) {
+    $leakParent = (Split-Path $repoRoot -Parent).TrimEnd('\')
+    $leakPaths = @($repoRoot, (Join-Path $leakParent 'scratch'), '/crackdown-linux-build/out')
+    if ($leakParent -match '^([A-Za-z]):\\(.*)$') { $leakPaths += '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\', '/') + '/x' }
+    foreach ($leakPath in $leakPaths) {
         $dAscii = New-ValidReleaseFixture ('leak-ascii-' + [Math]::Abs($leakPath.GetHashCode()))
         Write-Utf8 (Join-Path $dAscii 'crackdown.exe') "prefix $leakPath suffix"
         Check ((Invoke-VerifyOnly $dAscii).Code -ne 0) "ASCII local path leak '$leakPath' is rejected"

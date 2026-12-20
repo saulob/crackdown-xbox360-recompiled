@@ -259,6 +259,27 @@ void TestBoundedDiagnosticHistoryAndGpuIntegration() {
   crackdown::GlobalLifecycle().Reset();
 }
 
+void TestStartupSteps() {
+  std::printf("startup steps set the last transition and stay in the event history in order\n");
+  auto& history = crackdown::GlobalDiagnosticHistory();
+  history.Clear();
+  crackdown::GlobalLifecycle().Reset();
+  const char* const steps[] = {"guest_selected", "launcher_ui", "guest_launch",     "title_loaded",
+                               "title_systems",  "guest_running", "first_guest_frame"};
+  for (const char* step : steps) {
+    crackdown::RecordStartupStep(step, step);
+    CHECK(std::string(crackdown::GlobalLifecycle().last_transition()) == step);
+  }
+  crackdown::DiagnosticEvent events[std::size(steps)]{};
+  CHECK(history.Snapshot(events, std::size(steps)) == std::size(steps));
+  for (size_t i = 0; i < std::size(steps); ++i) {
+    CHECK(events[i].category == crackdown::DiagnosticCategory::kStartup);
+    CHECK(std::string(events[i].message) == steps[i]);
+  }
+  history.Clear();
+  crackdown::GlobalLifecycle().Reset();
+}
+
 void TestLifecycleClassificationAndPriority() {
   std::printf("lifecycle classification, first-failure priority, and preservation policy\n");
   crackdown::LifecycleTracker lc;
@@ -622,6 +643,7 @@ int main() {
   TestSessionIdentityAndConcurrentCreation();
   TestHardwareAndSessionHeader();
   TestBoundedDiagnosticHistoryAndGpuIntegration();
+  TestStartupSteps();
   TestLifecycleClassificationAndPriority();
   TestUnsafePathRefusalAndIsolation();
   TestPrivacyRedaction();

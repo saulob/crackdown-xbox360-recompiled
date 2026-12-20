@@ -7,13 +7,23 @@
   -Build tu6 recompiles Title Update 6 instead, into generated\tu6 (tools\codegen-tu6.ps1 does that). Its input is
   Default.xex with Default.xexp applied, made in out\tu6\game: -UpdatePackage names the update's Xbox 360 package, and the
   patch is taken from it with the port's own installer. Without the parameter an earlier out\tu6\game\Default.xexp is used.
+
+  build.ps1 runs this itself when the guest code is stale. Run by hand it shows one progress area and a report, with the
+  whole output under out\logs\validation\run_NNN and one ZIP to share (-Verbose or CI=1 print every line).
 #>
+[CmdletBinding()]
 param(
     [ValidateSet('default', 'tu6')]
     [string]$Build = 'default',
     [string]$UpdatePackage = ''
 )
 $ErrorActionPreference = 'Stop'
+$showVerbose = [bool]($PSBoundParameters.ContainsKey('Verbose') -and $PSBoundParameters['Verbose'])
+$VerbosePreference = 'SilentlyContinue'
+if (-not $env:CRACKDOWN_VALIDATION_CHILD) {
+    . (Join-Path $PSScriptRoot '_validation.ps1')
+    exit (Invoke-CompactScript $PSCommandPath $PSBoundParameters "Codegen ($Build)" "Codegen $Build" 'WINDOWS' 'codegen.log' ($showVerbose -or [bool]$env:CI) (Get-BlockedValidationJudge))
+}
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'build-common.ps1')
 . (Join-Path $PSScriptRoot 'codegen-inputs.ps1')
@@ -23,41 +33,12 @@ $spec = $CodegenBuilds[$Build]
 $layout = Get-RexglueLayout $root 'Release'
 $baseline = $layout.Baseline
 $sdkVersion = $baseline['SDK_VERSION']
-$sdkDir = Join-Path $root 'tools\rexglue'
-$rexglue = Join-Path $sdkDir 'win-amd64\bin\rexglue.exe'
-$xex = Join-Path $root $CrackdownXexPath
+$xex =Join-Path $root $CrackdownXexPath
 $log = Join-Path $root $spec.Log
 $stamp = Join-Path $root $spec.Stamp
 if (Test-Path $stamp) { Remove-Item -LiteralPath $stamp }
 
-$installDir = Join-Path $sdkDir 'win-amd64'
-$installedSdk = Get-InstalledRexglueVersion $root
-if ((Test-Path -LiteralPath $installDir) -and $installedSdk -ne $sdkVersion) {
-    # Another SDK's files, with patched ones over them: kept beside the pinned install so a rollback can reuse them.
-    $label = if ($installedSdk) { $installedSdk } else { 'unknown' }
-    $aside = Join-Path $sdkDir "win-amd64-$label"
-    for ($n = 2; Test-Path -LiteralPath $aside; $n++) { $aside = Join-Path $sdkDir "win-amd64-$label-$n" }
-    Write-Host "tools\rexglue holds ReXGlue $label; moving it to $aside before installing $sdkVersion..."
-    try { Move-Item -LiteralPath $installDir -Destination $aside }
-    catch { throw "Could not move $installDir aside (is crackdown.exe or rexglue.exe still running?): $($_.Exception.Message)" }
-}
-
-if (-not (Test-Path $rexglue)) {
-    $zip = Join-Path $sdkDir "rexglue-sdk-$sdkVersion-win-amd64.zip"
-    if (-not (Test-Path $zip)) {
-        New-Item -ItemType Directory -Force $sdkDir | Out-Null
-        $url = "https://github.com/rexglue/rexglue-sdk/releases/download/v$sdkVersion/rexglue-sdk-$sdkVersion-win-amd64.zip"
-        Write-Host "Downloading ReXGlue SDK $sdkVersion..."
-        Invoke-WebRequest -Uri $url -OutFile $zip
-    }
-    if ((Get-FileSha256 $zip) -ne $baseline['SDK_ZIP_SHA256']) { throw "$zip is not the official ReXGlue $sdkVersion release" }
-    Expand-Archive -Path $zip -DestinationPath $sdkDir -Force
-}
-$installed = ("$(& $rexglue --version)".Trim() -split '\s+')[0]
-if ($installed -ne $sdkVersion) { throw "tools\rexglue has ReXGlue $installed; expected $sdkVersion (delete tools\rexglue to re-download)" }
-if ((Get-FileSha256 $rexglue) -ne $baseline['SHA256_bin/rexglue.exe']) {
-    throw "$rexglue is not the stock ReXGlue $sdkVersion codegen (delete tools\rexglue to re-download)"
-}
+$rexglue = Initialize-RexglueSdk $root $baseline
 $codegenTool = Get-CodegenToolIdentity $root
 if ($codegenTool -ne 'stock') {
     $rexglue = Get-PatchedCodegenPath $root $codegenTool

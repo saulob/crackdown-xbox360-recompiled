@@ -13,15 +13,17 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "be_bytes.h"
 #include "check.h"
 #include "coop_fps.h"
-#include "coop_sync_trace.h"
+#include "sync_checksum_dump.h"
 #include "guest/guest_world.h"
 #include "lockstep_monitor.h"
 #include "lockstep_timing.h"
+#include "sync_divergence.h"
 
 using namespace crackdown;
 using namespace guest_test;
@@ -99,7 +101,6 @@ struct Peer {
   // The checksum the game compares lives at one guest address; each peer keeps its own copy there while it runs.
   uint64_t checksum_bits = 0;
   WorldModel world;
-  coop::SyncTrace trace;
   std::vector<coop::SyncTick> ticks;
   std::deque<Timed> wire;
   double last_arrival = 0.0;
@@ -150,10 +151,10 @@ void Become(Peer& peer) {
   g.Store(kSessionGlobal, peer.session());
   g.Store(kNetworkGlobal, peer.network());
   g.Store(kLevelGlobal, peer.level());
-  StoreBE64(g.At(kLayout.sync_checksum_manager + coop::kChecksumValue), 0, peer.checksum_bits);
+  StoreBE64(g.At(kLayout.sync_checksum_manager + kSyncSum), 0, peer.checksum_bits);
 }
 
-void Leave(Peer& peer) { peer.checksum_bits = LoadBE64(g.At(kLayout.sync_checksum_manager + coop::kChecksumValue), 0); }
+void Leave(Peer& peer) { peer.checksum_bits = LoadBE64(g.At(kLayout.sync_checksum_manager + kSyncSum), 0); }
 
 uint32_t Frame(const Peer& peer) { return g.Load(peer.timing + lockstep::kLogicalTickOffset); }
 
@@ -416,7 +417,7 @@ void Send(Peer& to, Message&& message, double now, const Network& network) {
   to.wire.push_back({at, std::move(message)});
 }
 
-uint64_t ChecksumBits() { return LoadBE64(g.At(kLayout.sync_checksum_manager + coop::kChecksumValue), 0); }
+uint64_t ChecksumBits() { return LoadBE64(g.At(kLayout.sync_checksum_manager + kSyncSum), 0); }
 
 // The title's simulation update: it clears the hold and runs the lockstep gate; only a tick it may run steps the world
 // and leaves the checksum the game sends.
@@ -426,7 +427,7 @@ void TitleSimulation(Peer& peer, float step) {
   sync_gate(gate, g.base);
   if (lockstep::Suspended(g.base, kLayout)) return;
   peer.world.Step(Frame(peer), step);
-  StoreBE64(g.At(kLayout.sync_checksum_manager + coop::kChecksumValue), 0,
+  StoreBE64(g.At(kLayout.sync_checksum_manager + kSyncSum), 0,
             std::bit_cast<uint64_t>(peer.world.Checksum()));
 }
 
@@ -438,7 +439,6 @@ void RecordTick(Peer& peer, uint32_t tick, float step) {
   t.sum_bits = ChecksumBits();
   t.held_before = peer.held;
   peer.held = 0;
-  peer.trace.Record(t);
   peer.ticks.push_back(t);
 }
 
@@ -689,14 +689,8 @@ void TestWaitingFrameIsHeld() {
   Leave(peer);
 }
 
-void TestTraceRingAndCompare() {
-  std::printf("the sync trace keeps the last ticks and finds the first divergent one\n");
-  coop::SyncTrace trace;
-  for (uint32_t i = 0; i < coop::SyncTrace::kCapacity + 50; ++i) trace.Record(coop::SyncTick{.tick = i});
-  const std::vector<coop::SyncTick> recent = trace.Recent(10);
-  CHECK(recent.size() == 10 && recent.front().tick == coop::SyncTrace::kCapacity + 40 &&
-        recent.back().tick == coop::SyncTrace::kCapacity + 49);
-  CHECK(trace.Recent(100000).size() == coop::SyncTrace::kCapacity);
+void TestDivergenceFindsFirstDifferentTick() {
+  std::printf("the peer comparison finds the first divergent tick\n");
   std::vector<coop::SyncTick> a, b;
   for (uint32_t i = 0; i < 20; ++i) {
     a.push_back({.tick = i, .sum_bits = i});
@@ -704,23 +698,9 @@ void TestTraceRingAndCompare() {
   }
   const coop::Divergence d = coop::Compare(a, b);
   CHECK(d.last_equal == 12u && d.first_divergent == 13u);
-  CHECK(coop::SyncTickText(a[3]).find(" | held=0") != std::string::npos);
-  for (uint32_t i = 0; i < 20; ++i) {
-    a[i].water = b[i].water = coop::WaterState{i, i, i & 1};
-    b[i].sum_bits = i;
-  }
-  b[7].water->time_bits = 0x3F800000;
-  const coop::Divergence water = coop::Compare(a, b);
-  CHECK(water.last_equal == 6u && water.first_divergent == 7u);
-  CHECK(coop::SyncTickText(b[7]).find(" water=00000007,3F800000,1 |") != std::string::npos);
-  b[7].water = a[7].water;
-  a[9].delta_bits = 1;
+  b[13].sum_bits = 13;
+  a[9].frame_ms = 1;
   CHECK(coop::Compare(a, b).first_divergent == 9u);
-  a[9].delta_bits = 0;
-  b[11].water.reset();
-  CHECK(coop::Compare(a, b).first_divergent == 11u);
-  const auto pairs = coop::PairEntries({{5, 1}, {6, 2}}, {{5, 1}, {6, 3}});
-  CHECK(pairs.size() == 2 && pairs[0].remote == 1u && pairs[1].remote == 3u && pairs[1].local == 2u);
 }
 
 void TestMonitorReportsStartStallResumeEnd() {
@@ -812,7 +792,7 @@ int main() {
   TestTimingOutsideCoopIsUnchanged();
   TestInputDelayKeepsLockstep();
   TestWaitingFrameIsHeld();
-  TestTraceRingAndCompare();
+  TestDivergenceFindsFirstDifferentTick();
   TestWholeFramesStayDeterministic();
   TestRemovedMechanismsRaiseTheSyncError();
   TestMonitorReportsStartStallResumeEnd();

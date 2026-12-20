@@ -80,7 +80,7 @@ function Start-Validation([string]$Title, [string]$Command, [string[]]$Plan, [bo
     if (-not $Root) { $Root = $env:CRACKDOWN_VALIDATION_ROOT }
     if (-not $Root) { $Root = Join-Path $script:ValidationRepo 'out\logs\validation' }
     $directory = New-ValidationRunDirectory $Root
-    New-Item -ItemType Directory -Force -Path (Join-Path $directory 'suites') | Out-Null
+    foreach ($folder in 'suites', 'steps') { New-Item -ItemType Directory -Force -Path (Join-Path $directory $folder) | Out-Null }
     $encoding = [Console]::OutputEncoding
     try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ }
     $script:Validation = @{
@@ -104,13 +104,13 @@ function ConvertTo-ValidationFileName([string]$Name) { return ($Name -replace '[
 function New-ValidationStep([string]$Name, [string]$Group, [string]$LogName = '') {
     $v = $script:Validation
     $v.Group = $Group
-    if (-not $LogName) { $LogName = 'suites\' + (ConvertTo-ValidationFileName $Name) + '.log' }
+    if (-not $LogName) { $LogName = 'steps\' + (ConvertTo-ValidationFileName $Name) + '.log' }
     $log = Join-Path $v.Directory $LogName
     return [pscustomobject]@{
         Name = $Name; Group = $Group; Parent = ''; Status = 'running'; Code = $null; Seconds = 0.0; Detail = ''; Log = $log
         Failures = @(); Info = (New-Object System.Collections.Generic.List[string]); Writer = (Open-ValidationLog $log)
-        Clock = [Diagnostics.Stopwatch]::StartNew(); SubPlan = 0; SubDone = 0; Activity = ''; Phase = 'Prepare'; Running = ''
-        Ninja = ''; NinjaShare = 0.0; Eta = ''; Finish = ''; PhaseSeconds = 0.0; Alerts = 0; Command = ''; PhaseDone = 0
+        Clock = [Diagnostics.Stopwatch]::StartNew(); SubPlan = 0; SubDone = 0; Activity = ''; Phase = 'Prepare'; Running = ''; RunningSet = (New-Object System.Collections.Generic.List[string])
+        Ninja = ''; NinjaShare = 0.0; Eta = ''; Finish = ''; PhaseSeconds = 0.0; Alerts = 0; Command = ''; PhaseDone = 0; Beat = ''; BeatLogged = 0.0
     }
 }
 
@@ -132,16 +132,37 @@ function Write-ValidationAlert([string]$Text, [string]$Color = '') {
     } else { [Console]::WriteLine($Text) }
 }
 
+# Several groups can run at once: the first by name and how many more.
+function Format-ValidationRunning($Set) {
+    $names = @($Set)
+    if (-not $names.Count) { return '' }
+    if ($names.Count -eq 1) { return $names[0] }
+    return '{0} +{1} ({2} running)' -f $names[0], ($names.Count - 1), $names.Count
+}
+
+# The Linux side names its logs by WSL path; the report and the ZIP need the Windows one.
+function ConvertFrom-WslLogPath([string]$Platform, [string]$Path) {
+    if ($Platform -ne 'linux' -or $Path -notmatch '^/mnt/([A-Za-z])/(.*)$') { return $Path }
+    return ('{0}:\{1}' -f $Matches[1].ToUpperInvariant(), ($Matches[2] -replace '/', '\'))
+}
+
 # A marker of a child test run: @@crackdown-result|platform|status|seconds|name|log|detail.
 function Read-ValidationMarker($Step, [string]$Line) {
     $v = $script:Validation
     $parts = $Line.Split('|')
     switch ($parts[0]) {
         '@@crackdown-plan' { $Step.SubPlan = [int]$parts[1]; $Step.Phase = 'Tests'; $Step.Ninja = ''; return }
-        '@@crackdown-running' { $Step.Running = $parts[1]; $Step.Activity = ''; return }
+        '@@crackdown-heartbeat' {
+            $Step.Beat = $parts[1]
+            $spent = $Step.Clock.Elapsed.TotalSeconds
+            if ($spent - $Step.BeatLogged -ge 60) { $Step.BeatLogged = $spent; $v.Log.WriteLine("[heartbeat] $($Step.Beat) after $([int]$spent) s") }
+            return
+        }
+        '@@crackdown-running' { if (-not $Step.RunningSet.Contains($parts[1])) { $Step.RunningSet.Add($parts[1]) }; $Step.Running = Format-ValidationRunning $Step.RunningSet; $Step.Activity = ''; return }
         '@@crackdown-bench' { $Step.SubPlan = [int]$parts[1]; $Step.SubDone = 0; $Step.PhaseDone = 1; return }
         '@@crackdown-eta' { $Step.Eta = $parts[1]; if ($parts.Count -gt 2) { $Step.Finish = $parts[2] }; return }
         '@@crackdown-meta' { $text = ($parts[1..($parts.Count - 1)] -join '|'); $v.Meta.Add($text); $v.Log.WriteLine("[meta] $text"); return }
+        '@@crackdown-note' { Add-ValidationNote ($parts[1..($parts.Count - 1)] -join '|'); return }
         '@@crackdown-fact' { $v.Facts[$parts[1]] = ($parts[2..($parts.Count - 1)] -join '|'); $v.Log.WriteLine("[fact] $($parts[1]) = $($v.Facts[$parts[1]])"); return }
     }
     if ($parts[0] -ne '@@crackdown-result' -or $parts.Count -lt 7) { return }
@@ -150,11 +171,12 @@ function Read-ValidationMarker($Step, [string]$Line) {
         Name = $name; Group = $parts[1].ToUpperInvariant(); Parent = $Step.Name; Status = $parts[2]; Code = $null; Seconds = [double]$parts[3]
         Detail = ($parts[6..($parts.Count - 1)] -join '|'); Log = $parts[5]; Failures = @(); Info = (New-Object System.Collections.Generic.List[string])
     }
+    $result.Log = ConvertFrom-WslLogPath $parts[1] $result.Log
     if (-not $result.Log) { $result.Log = $Step.Log }
     if ($result.Status -in $script:ValidationBad) { $result.Failures = @(Get-ValidationFailures $result.Log) }
     $v.Results.Add($result)
     $Step.SubDone++
-    if ($Step.Running -eq $name) { $Step.Running = '' }
+    if ($Step.RunningSet.Remove($name)) { $Step.Running = Format-ValidationRunning $Step.RunningSet }
     $v.Log.WriteLine("[$name] $($result.Status.ToUpperInvariant()) after $($result.Seconds) s $($result.Detail)")
     if ($result.Status -in 'failed', 'crashed', 'timeout', 'blocked') {
         $note = if ($result.Detail) { " - $($result.Detail)" } else { '' }
@@ -184,8 +206,11 @@ function Add-ValidationLine($Step, [string]$Line) {
         if ($Step.PhaseDone) { $Step.SubDone = [Math]::Min($Step.SubDone + 1, $Step.SubPlan) }
     } elseif ($Line -match '^==> (.+)$') {
         $Step.Activity = $Matches[1] -replace ' in \S.*? \(-j', ' (-j'
+        $Step.Beat = ''
         if ($Step.Phase -ne 'Tests') {
-            if ($Step.Activity -like 'Configuring*') { Set-ValidationPhase $Step 'Configure'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
+            if ($Step.Activity -match '^(Installing|Preparing|Fetching|Downloading)') { Set-ValidationPhase $Step 'Prepare'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
+            elseif ($Step.Activity -like 'Applying*') { Set-ValidationPhase $Step 'Patch'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
+            elseif ($Step.Activity -like 'Configuring*') { Set-ValidationPhase $Step 'Configure'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
             elseif ($Step.Activity -like 'Building*') { Set-ValidationPhase $Step 'Compile'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
             elseif ($Step.Activity -like 'Benchmarking*') { Set-ValidationPhase $Step 'Benchmark'; $Step.Ninja = ''; $Step.NinjaShare = 0.0 }
         }
@@ -521,7 +546,7 @@ function Get-ValidationUnits {
         if ($result.Parent) { $result; continue }
         $children = @($all | Where-Object { $_.Parent -eq $result.Name })
         if (-not $children.Count) { $result; continue }
-        if ($result.Status -ne 'passed' -and -not @($children | Where-Object { $_.Status -in $script:ValidationBad }).Count) { $result }
+        if ($result.Status -notin 'passed', 'cached' -and -not @($children | Where-Object { $_.Status -in $script:ValidationBad }).Count) { $result }
     }
 }
 
@@ -539,10 +564,11 @@ function Get-ValidationTotals {
     $units = @(Get-ValidationCounted)
     return [ordered]@{
         total = $units.Count
-        passed = (Get-ValidationCount $units 'passed'); failed = (Get-ValidationCount $units 'failed')
+        passed = (Get-ValidationCount $units 'passed'); cached = (Get-ValidationCount $units 'cached'); failed = (Get-ValidationCount $units 'failed')
         crashed = (Get-ValidationCount $units 'crashed'); timedOut = (Get-ValidationCount $units 'timeout')
         interrupted = (Get-ValidationCount $units 'interrupted')
         skipped = (Get-ValidationCount $units 'skipped', 'not run'); blocked = (Get-ValidationCount $units 'blocked')
+        failedSteps = @(Get-ValidationUnits | Where-Object { -not $_.Parent -and $_.Status -in $script:ValidationBad }).Count
     }
 }
 
@@ -551,6 +577,7 @@ function Get-ValidationPercent {
     $step = $v.Current
     $percent = 0
     if ($step -and $step.Phase -eq 'Benchmark' -and $step.SubPlan -le 0) { return -1 }
+    if ($step -and $step.Phase -ne 'Tests' -and $step.SubPlan -le 0 -and $step.NinjaShare -le 0) { return -1 }
     if ($step -and $step.Phase -eq 'Benchmark') { return [int][Math]::Min(99, [Math]::Floor(100 * $step.SubDone / $step.SubPlan)) }
     if ($step -and $step.SubPlan -gt 0) { $percent = [int][Math]::Floor(100 * [Math]::Min(1.0, $step.SubDone / $step.SubPlan)) }
     elseif ($step) { $percent = [int][Math]::Floor(100 * $step.NinjaShare) }
@@ -563,6 +590,7 @@ function Get-ValidationCounters {
     $units = @(Get-ValidationCounted)
     return [pscustomobject]@{
         Pass = (Get-ValidationCount $units 'passed')
+        Cached = (Get-ValidationCount $units 'cached')
         Fail = (Get-ValidationCount $units 'failed', 'crashed', 'timeout', 'interrupted')
         Skipped = (Get-ValidationCount $units 'skipped', 'not run')
         Blocked = (Get-ValidationCount $units 'blocked')
@@ -589,6 +617,10 @@ function Get-ValidationProgressLines {
                        else { 'Running: starting the next group' }
         } else {
             $running = "$($step.Phase): " + $(if ($step.Activity) { $step.Activity } else { 'preparing the build' })
+            $phaseTime = Format-ValidationTime ($step.Clock.Elapsed.TotalSeconds - $step.PhaseSeconds)
+            $position = @($v.Plan).IndexOf($step.Name)
+            if (@($v.Plan).Count -gt 1 -and $position -ge 0) { $running = "[$($position + 1)/$(@($v.Plan).Count) $($step.Name)] $running" }
+            if ($step.Phase -ne 'Benchmark') { $running += " | $phaseTime in this phase" + $(if ($step.Beat) { " (still $($step.Beat))" } else { '' }) }
         }
         $eta = $step.Eta
         $finish = $step.Finish
@@ -607,7 +639,8 @@ function Get-ValidationProgressLines {
     $counters = Get-ValidationCounters
     $diagnostics = Get-ValidationDiagnostics
     return [pscustomobject]@{
-        Bar = ('{0,-9} [{1}{2}] {3}%{4}' -f $phase, ('=' * $fill), ('-' * (30 - $fill)), $percentText, $detail)
+        Bar = $(if ($percent -ge 0 -or ($step -and $step.Phase -eq 'Benchmark')) { ('{0,-9} [{1}{2}] {3}%{4}' -f $phase, ('=' * $fill), ('-' * (30 - $fill)), $percentText, $detail) }
+                else { $at = [int]($v.Clock.Elapsed.TotalSeconds * 2) % 27; ('{0,-9} [{1}{2}{3}] working{4}' -f $phase, ('-' * $at), '===', ('-' * (27 - $at)), $detail) })
         Running = $running
         Counters = $counters
         Warnings = ($diagnostics.compiler + $diagnostics.linker)
@@ -626,7 +659,9 @@ function Get-ValidationAreaText($Lines, [int]$Width) {
     $fit = { param([string]$Text) if ($Text.Length -gt $Width) { $Text.Substring(0, [Math]::Max(1, $Width - 3)) + '...' } else { $Text } }
     $c = $Lines.Counters
     $extra = if ($Lines.Diagnostics -gt 0) { ' | Diagnostics {0}' -f $Lines.Diagnostics } else { '' }
-    $counterText = 'PASS {0} | FAIL {1} | SKIPPED {2} | BLOCKED {3} | Warnings {4}{5}' -f $c.Pass, $c.Fail, $c.Skipped, $c.Blocked, $Lines.Warnings, $extra
+    $cachedCount = if ($c.PSObject.Properties['Cached']) { [int]$c.Cached } else { 0 }
+    $cachedText = if ($cachedCount -gt 0) { ' | CACHED PASS {0}' -f $cachedCount } else { '' }
+    $counterText = 'PASS {0}{6} | FAIL {1} | SKIPPED {2} | BLOCKED {3} | Warnings {4}{5}' -f $c.Pass, $c.Fail, $c.Skipped, $c.Blocked, $Lines.Warnings, $extra, $cachedText
     $result = New-Object System.Collections.Generic.List[string]
     $result.Add((& $paint (& $fit $Lines.Bar) '36'))
     $result.Add((& $fit $Lines.Running))
@@ -634,7 +669,7 @@ function Get-ValidationAreaText($Lines, [int]$Width) {
     else {
         $failCode = if ($c.Fail -gt 0) { '31' } else { '32' }
         $parts = @(
-            (& $paint ('PASS {0}' -f $c.Pass) '32'), (& $paint ('FAIL {0}' -f $c.Fail) $failCode),
+            (& $paint ('PASS {0}{1}' -f $c.Pass, $(if ($cachedCount -gt 0) { " (+$cachedCount CACHED)" } else { '' })) '32'), (& $paint ('FAIL {0}' -f $c.Fail) $failCode),
             (& $paint ('SKIPPED {0}' -f $c.Skipped) '33'), (& $paint ('BLOCKED {0}' -f $c.Blocked) '33'),
             (('Warnings {0}' -f $Lines.Warnings) + $extra))
         $result.Add($parts -join ' | ')
@@ -695,8 +730,10 @@ function Get-ValidationReport([string]$State, [int]$Shown = 100, [bool]$Full = $
     foreach ($line in $v.Meta) { "Setup:    $line" }
     $diagnostics = Get-ValidationDiagnostics
     ''
-    'Groups: {0} | PASS {1} | FAIL {2} | SKIPPED {3} | BLOCKED {4} | Compiler warnings: {5}' -f $totals.total, $totals.passed,
-        ($totals.failed + $totals.crashed + $totals.timedOut + $totals.interrupted), $totals.skipped, $totals.blocked, $diagnostics.compiler
+    'Groups: {0} | PASS {1}{6} | FAIL {2} | SKIPPED {3} | BLOCKED {4} | Compiler warnings: {5}' -f $totals.total, $totals.passed,
+        ($totals.failed + $totals.crashed + $totals.timedOut + $totals.interrupted), $totals.skipped, $totals.blocked, $diagnostics.compiler, $(if ($totals.cached -gt 0) { " | CACHED PASS $($totals.cached)" } else { '' })
+    $failedSteps = @($units | Where-Object { -not $_.Parent -and $_.Status -in $script:ValidationBad })
+    if ($failedSteps.Count -and $totals.total -gt 0 -and @($units | Where-Object { $_.Parent }).Count) { 'Failed build or setup steps (not counted as groups): {0} ({1})' -f $failedSteps.Count, (($failedSteps | ForEach-Object { $_.Name }) -join ', ') }
     'Diagnostics: linker warnings {0} | benchmark diagnostics {1} | runtime diagnostics {2} (all kept in the logs)' -f $diagnostics.linker, $diagnostics.benchmark, $diagnostics.runtime
     $total = $v.Clock.Elapsed.TotalSeconds
     $build = if ($v.Facts.ContainsKey('build_seconds')) { [double]::Parse($v.Facts['build_seconds'], [cultureinfo]::InvariantCulture) } else { $null }
@@ -711,21 +748,28 @@ function Get-ValidationReport([string]$State, [int]$Shown = 100, [bool]$Full = $
     foreach ($note in $v.Notes) { $note }
 
     $bad = @($units | Where-Object { $_.Status -in $script:ValidationBad })
+    $badGroups = @($bad | Where-Object { $_.Parent })
+    $badSteps = @($bad | Where-Object { -not $_.Parent })
     if ($bad.Count) {
         ''
-        "FAILED ($($bad.Count))"
-        foreach ($step in $bad) {
-            $note = if ($step.Detail) { " - $($step.Detail)" } else { '' }
-            "  $($step.Name): $($step.Status.ToUpperInvariant())$note ($(Format-ValidationDuration $step.Seconds))"
-            Get-ValidationErrorText $step $Shown
-            "    Log: $($step.Log)"
+        "FAILED ($($bad.Count)): $($badGroups.Count) test group(s), $($badSteps.Count) build or setup step(s)"
+        foreach ($section in @(@('Build or setup steps', $badSteps), @('Test groups', $badGroups))) {
+            if (-not $section[1].Count) { continue }
+            "  $($section[0]) ($($section[1].Count))"
+            foreach ($step in $section[1]) {
+                $note = if ($step.Detail) { " - $($step.Detail)" } else { '' }
+                $where = if ($step.Parent) { "[$($step.Group)] " } else { '' }
+                "  $where$($step.Name): $($step.Status.ToUpperInvariant())$note ($(Format-ValidationDuration $step.Seconds))"
+                Get-ValidationErrorText $step $Shown
+                "    Log: $($step.Log)"
+            }
         }
     }
     $blocked = @($units | Where-Object { $_.Status -eq 'blocked' })
     if ($blocked.Count) {
         ''
         "BLOCKED ($($blocked.Count))"
-        foreach ($step in $blocked) { "  $($step.Name): $($step.Detail)" }
+        foreach ($step in $blocked) { "  $(if ($step.Parent) { "[$($step.Group)] " })$($step.Name): $($step.Detail)" }
     }
     $skipped = @($units | Where-Object { $_.Status -in 'skipped', 'not run' })
     if ($skipped.Count) {
@@ -750,9 +794,9 @@ function Get-ValidationReport([string]$State, [int]$Shown = 100, [bool]$Full = $
         ''
         'ALL GROUPS'
         foreach ($result in @($v.Results | Where-Object { $_.Parent })) {
-            $label = @{ passed = 'PASS'; failed = 'FAIL'; crashed = 'CRASH'; timeout = 'TIMEOUT'; blocked = 'BLOCKED'; skipped = 'SKIPPED'; 'not run' = 'NOT RUN'; interrupted = 'INTERRUPTED' }[$result.Status]
+            $label = @{ passed = 'PASS'; cached = 'CACHED PASS'; failed = 'FAIL'; crashed = 'CRASH'; timeout = 'TIMEOUT'; blocked = 'BLOCKED'; skipped = 'SKIPPED'; 'not run' = 'NOT RUN'; interrupted = 'INTERRUPTED' }[$result.Status]
             $note = if ($result.Status -ne 'passed' -and $result.Detail) { " - $($result.Detail)" } else { '' }
-            '  {0,-52} {1,-8} {2,8}{3}' -f $result.Name, $label, (Format-ValidationDuration $result.Seconds), $note
+            '  {0,-9} {1,-52} {2,-11} {3,8}{4}' -f $result.Group, $result.Name, $label, (Format-ValidationDuration $result.Seconds), $note
         }
     }
     ''
@@ -877,6 +921,18 @@ function Get-BlockedValidationJudge {
         $line = @(Get-Content -LiteralPath $Step.Log -Encoding UTF8 | Where-Object { $_ -like 'BLOCKED:*' } | Select-Object -First 1)
         return @{ Status = 'blocked'; Detail = $(if ($line) { $line[0] -replace '^BLOCKED:\s*', '' } else { 'the run cannot be made here' }) }
     }
+}
+
+# A test run that reports blocked groups and a script that cannot start at all are both blocked, not failed.
+function Get-TestsValidationJudge {
+    $groups = Get-DefaultValidationJudge
+    $script = Get-BlockedValidationJudge
+    return {
+        param($Step, [string]$Status)
+        $verdict = & $groups $Step $Status
+        if ($verdict) { return $verdict }
+        return (& $script $Step $Status)
+    }.GetNewClosure()
 }
 
 # Runs a script of this repository as one captured step with its own run folder. Returns the run's exit code. $Finish runs

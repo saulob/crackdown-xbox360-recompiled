@@ -4,7 +4,7 @@
 # cmake/crackdown_guests.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(crackdown VERSION 1.0.0 LANGUAGES C CXX)
+project(crackdown VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,7 +62,6 @@ set(CRACKDOWN_SOURCES
     src/crash_report.cpp
     src/crt_native.cpp
     src/coop_ocean.cpp
-    src/coop_sync_trace.cpp
     src/diagnostics.cpp
     src/dlc.cpp
     src/entity_registry.cpp

@@ -407,12 +407,25 @@ In an existing clone, run `git submodule update --init --recursive`.
 
 1. Install Visual Studio with the C++ and LLVM/Clang components (Clang 22 or newer).
 2. Extract the files of your disc into `game\assets`, so that `game\assets\Default.xex` exists.
-3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.15.0, checks `Default.xex` and generates the base game's C++ into `generated\default`. For Title Update 6, run `.\tools\codegen-tu6.ps1` (it takes your Title Update 6 package with `-UpdatePackage`) to generate `generated\tu6`; without it the build carries the base game only.
-4. `.\tools\build.ps1` builds `build\crackdown.exe`, one executable with both guests. It first checks, by content hash, that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk`, pinned to ReXGlue 0.15.0 by its `baseline.env`) and rebuilds them from the SDK source when they were not (network access the first time). It rebuilds incrementally, does not regenerate the C++, and says when that is stale.
+3. `.\tools\build.ps1` builds `build\crackdown.exe` (Release), one executable with both guests. It prepares what it needs: it installs the pinned ReXGlue SDK 0.15.0 in `tools\rexglue` (another version is kept beside it as `win-amd64-<version>`), rebuilds ReXGlue's runtime and Xenos GPU plugin from this project's patches (`patches\rexglue-sdk`, pinned by its `baseline.env`) when their hashes do not match (network access the first time), and generates the base game's C++ into `generated\default` from your `game\assets\Default.xex` when it is stale. The same applies to `generated\tu6` once it exists. A missing input is named, with the folder where it goes.
+4. `.\tools\test.ps1` builds and runs every automated headless test: unit, runtime, patch, ABI, script and packaging tests. A group that cannot run is BLOCKED and says why; a run with a BLOCKED group is never a success.
 5. `.\tools\package-release.ps1` makes the release ZIP in `dist\`. It builds the same way, builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`), refuses to package a runtime that does not match the patches, and publishes nothing.
-6. `.\tools\test.ps1` builds and runs the tests that need no game files.
 
-The Linux AppImage is built on Linux or WSL (the shared `UbuntuBuild` distribution, work directory `/var/lib/ubuntu-build/work/crackdown/release`) with `tools/package-linux.sh`, after the steps above have generated the C++, and `tools/build.sh` makes a plain Linux build without packaging. The AppImage keeps a glibc 2.31 baseline. See [docs/linux.md](docs/linux.md), [docs/build-workflow.md](docs/build-workflow.md), [docs/title-update-6.md](docs/title-update-6.md) and [docs/rexglue-patches.md](docs/rexglue-patches.md).
+Each of them shows one progress area and a short report, and keeps the complete output under `out\logs\validation\run_NNN` with a single ZIP (`crackdown-validation.zip`) to share, also after a failure. `.\tools\build.ps1 -ValidateAll` builds and tests Windows and Linux in one run and one ZIP. For Title Update 6, run `.\tools\codegen-tu6.ps1 -UpdatePackage <package>` once: it makes `generated\tu6`, and without it the build carries the base game only.
+
+The Linux commands also run from PowerShell on Windows. They pick a WSL distribution that has the build tools (the oldest glibc, so the build matches what ships), convert the paths and pass the arguments through, so no `wsl.exe` command, distribution name, user or Linux path is needed:
+
+```powershell
+.\tools\build.ps1 -Linux            # Release build in out/build/linux-amd64-release
+.\tools\test.ps1 -Linux            # every automated Linux headless test
+.\tools\test.ps1 -Linux -Filter 'crash_report_tests elf_abi_tests'   # words or commas are alternatives
+.\tools\test.ps1 -Incremental        # a native test unchanged since it passed is CACHED PASS, not run (-Linux -Incremental too); -Fresh runs everything
+.\tools\package-linux.ps1          # the AppImage, in dist\
+```
+
+If no WSL distribution can run the step, the run is BLOCKED (exit code 2) and says why; it is never reported as a success. On Linux itself the same commands are `bash tools/build.sh`, `bash tools/test.sh` and `bash tools/package-linux.sh`. Codegen only runs on Windows: the Linux tree reads `generated/` from the same checkout, checks it and says what is stale.
+
+The Linux AppImage is packaged in a distribution with glibc 2.31 (Ubuntu 20.04) and keeps that baseline. See [docs/linux.md](docs/linux.md), [docs/build-workflow.md](docs/build-workflow.md), [docs/title-update-6.md](docs/title-update-6.md) and [docs/rexglue-patches.md](docs/rexglue-patches.md).
 
 Settings are in `user_data/settings.toml`, and logs in `logs/crackdown_NNN.log`, beside the program (a per-user folder is used if that folder is read-only).
 

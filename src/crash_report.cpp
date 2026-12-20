@@ -20,6 +20,9 @@
 #else
 #include <fcntl.h>
 #include <signal.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <sys/syscall.h>
 #include <time.h>
 #include <ucontext.h>
@@ -28,6 +31,9 @@
 
 #include "build_revision.h"
 #include "crash_dump.h"
+#if defined(__linux__)
+#include "crash_native_linux.h"
+#endif
 #include "lifecycle.h"
 #include "system_info.h"
 
@@ -46,6 +52,8 @@ constexpr char kHexDigits[] = "0123456789ABCDEF";
 char g_session_id[96]{};
 char g_build_config[32]{};
 char g_renderer[64]{};
+char g_sdk_version[32]{};
+char g_guest_build[32]{};
 std::atomic<CrashGuestContextProvider> g_guest_provider{nullptr};
 std::atomic<CrashGuestFunctionResolver> g_function_resolver{nullptr};
 
@@ -68,6 +76,7 @@ constexpr size_t kLogPathChars = 1024;
 constexpr const char* kGameVersion = CRACKDOWN_CRASH_GAME_VERSION;
 
 #if defined(_WIN32)
+constexpr const char* kPlatform = "Windows";
 constexpr const char* kArchitecture =
 #if defined(_M_ARM64)
     "arm64";
@@ -89,6 +98,12 @@ volatile LONG g_filter_installed = 0;
 volatile LONG g_abort_installed = 0;
 _crt_signal_t g_previous_abort = SIG_DFL;
 #else
+constexpr const char* kPlatform =
+#if defined(__linux__)
+    "Linux";
+#else
+    "POSIX";
+#endif
 constexpr const char* kArchitecture =
 #if defined(__aarch64__)
     "arm64";
@@ -102,6 +117,9 @@ constexpr int kFatalSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
 char g_log_path[kLogPathChars]{};
 char g_report_buffer[kReportBufferBytes]{};
 CrashReport g_report;
+#if defined(__linux__)
+constinit crash_native::ProcessMap g_process_map;
+#endif
 volatile int g_filter_installed = 0;
 uint64_t g_process_start_ms = 0;
 alignas(16) char g_signal_stack[1 << 16];
@@ -215,6 +233,23 @@ uint64_t ModuleOffset(uint64_t address, uint64_t base) {
   return address >= base ? address - base : 0;
 }
 
+void FillCommonFields(CrashReport& report) {
+  report.platform = kPlatform;
+  report.architecture = kArchitecture;
+  report.game_version = kGameVersion;
+  report.code_revision = CRACKDOWN_BUILD_REVISION;
+  report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.critical_line = LastCriticalLogLine();
+  report.sdk_version = g_sdk_version[0] != '\0' ? g_sdk_version : nullptr;
+  report.guest_build = g_guest_build[0] != '\0' ? g_guest_build : nullptr;
+  report.session_id = g_session_id[0] != '\0' ? g_session_id : nullptr;
+  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
+  const char* transition = GlobalLifecycle().last_transition();
+  if (transition && transition[0] != '\0') {
+    report.last_transition = transition;
+  }
+}
+
 uint32_t BoundedParameters(const CrashReport& report) {
   return report.parameter_count < kCrashReportMaxParameters
              ? report.parameter_count
@@ -326,24 +361,12 @@ void FillExecutableIdentity(CrashReport& report) {
 }
 
 void FillBuildFields(CrashReport& report) {
-  report.architecture = kArchitecture;
-  report.game_version = kGameVersion;
-  report.code_revision = CRACKDOWN_BUILD_REVISION;
-  report.runtime_fingerprint = RuntimePatchFingerprint();
-  report.critical_line = LastCriticalLogLine();
+  FillCommonFields(report);
   if (g_build_config[0] != '\0') {
     report.build_config = g_build_config;
   }
-  if (g_session_id[0] != '\0') {
-    report.session_id = g_session_id;
-  }
   if (g_renderer[0] != '\0') {
     report.renderer = g_renderer;
-  }
-  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
-  const char* transition = GlobalLifecycle().last_transition();
-  if (transition && transition[0] != '\0') {
-    report.last_transition = transition;
   }
   report.uptime_ms = ProcessUptimeMs();
   FillExecutableIdentity(report);
@@ -538,6 +561,11 @@ void SetCrashSessionContext(const char* session_id, const char* build_config, co
   CopyFixedText(g_renderer, sizeof(g_renderer), renderer);
 }
 
+void SetCrashBuildIdentity(const char* sdk_version, const char* guest_build) {
+  CopyFixedText(g_sdk_version, sizeof(g_sdk_version), sdk_version);
+  CopyFixedText(g_guest_build, sizeof(g_guest_build), guest_build);
+}
+
 void SetCrashGuestContextProvider(CrashGuestContextProvider provider) {
   g_guest_provider.store(provider, std::memory_order_release);
 }
@@ -599,7 +627,40 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   Separator(writer, report);
 
   Prefix(writer, report);
-  writer.Text(report.runtime_abort ? "Runtime abort (SIGABRT)\n" : "Windows unhandled exception\n");
+  if (report.runtime_abort) {
+    writer.Text("Runtime abort (SIGABRT)\n");
+  } else if (report.signal_name != nullptr) {
+    writer.Text("Fatal signal ");
+    writer.Text(report.signal_name);
+    writer.Char('\n');
+  } else {
+    writer.Text("Windows unhandled exception\n");
+  }
+
+  if (report.platform != nullptr) {
+    Prefix(writer, report);
+    writer.Text("Platform: ");
+    writer.Text(report.platform);
+    writer.Char('\n');
+  }
+  if (report.signal_number != 0 && report.signal_name != nullptr) {
+    Prefix(writer, report);
+    writer.Text("Signal: ");
+    writer.Dec(uint32_t(report.signal_number));
+    writer.Text(" (");
+    writer.Text(report.signal_name);
+    writer.Text("), code ");
+    if (report.signal_code < 0) {
+      writer.Char('-');
+    }
+    writer.Dec(report.signal_code < 0 ? 0u - uint32_t(report.signal_code) : uint32_t(report.signal_code));
+    if (report.signal_reason != nullptr) {
+      writer.Text(" (");
+      writer.Text(report.signal_reason);
+      writer.Char(')');
+    }
+    writer.Char('\n');
+  }
 
   if (report.session_id != nullptr && report.session_id[0] != '\0') {
     Prefix(writer, report);
@@ -665,6 +726,22 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
       writer.Char('\n');
     }
   }
+  if (report.fault_region_checked) {
+    Prefix(writer, report);
+    writer.Text("Memory at that address: ");
+    if (report.fault_region.known) {
+      writer.Text(report.fault_region.permissions);
+      writer.Char(' ');
+      writer.Hex(report.fault_region.start, 16);
+      writer.Char('-');
+      writer.Hex(report.fault_region.end, 16);
+      writer.Char(' ');
+      writer.Text(report.fault_region.name[0] != '\0' ? report.fault_region.name : "(anonymous)");
+    } else {
+      writer.Text("not mapped");
+    }
+    writer.Char('\n');
+  }
 
   Prefix(writer, report);
   writer.Text("Faulting module: ");
@@ -683,6 +760,11 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   Prefix(writer, report);
   writer.Text("Thread ID: ");
   writer.Dec(report.thread_id);
+  if (report.thread_name[0] != '\0') {
+    writer.Text(" (");
+    writer.Text(report.thread_name);
+    writer.Char(')');
+  }
   writer.Char('\n');
 
   Prefix(writer, report);
@@ -700,6 +782,18 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     Prefix(writer, report);
     writer.Text("Game version: ");
     writer.Text(report.game_version);
+    writer.Char('\n');
+  }
+  if (report.sdk_version != nullptr) {
+    Prefix(writer, report);
+    writer.Text("SDK: ReXGlue ");
+    writer.Text(report.sdk_version);
+    writer.Char('\n');
+  }
+  if (report.guest_build != nullptr) {
+    Prefix(writer, report);
+    writer.Text("Guest build: ");
+    writer.Text(report.guest_build);
     writer.Char('\n');
   }
   if (report.code_revision != nullptr && report.code_revision[0] != '\0') {
@@ -851,7 +945,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     Prefix(writer, report);
     writer.Text("Stack trace: ");
     writer.Dec(report.frame_count);
-    writer.Text(" frames\n");
+    writer.Text(report.frames_scanned ? " frames (return addresses found on the stack, stale ones possible)\n" : " frames\n");
     for (uint32_t i = 0; i < report.frame_count && i < kCrashReportMaxFrames; ++i) {
       const CrashFrame& frame = report.frames[i];
       Prefix(writer, report);
@@ -874,6 +968,24 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
         writer.Text(" guest=");
         writer.Hex(frame.guest_function, 8);
       }
+      writer.Char('\n');
+    }
+  }
+
+  if (report.module_count > 0) {
+    Prefix(writer, report);
+    writer.Text("Modules: ");
+    writer.Dec(report.module_count);
+    writer.Char('\n');
+    for (uint32_t i = 0; i < report.module_count && i < kCrashReportMaxModules; ++i) {
+      const CrashModule& module = report.modules[i];
+      Prefix(writer, report);
+      writer.Text("  ");
+      writer.Text(module.module.name);
+      writer.Text(" base ");
+      writer.Hex(module.module.base, 16);
+      writer.Text(" build ID ");
+      writer.Text(module.build_id[0] != '\0' ? module.build_id : "unavailable");
       writer.Char('\n');
     }
   }
@@ -952,28 +1064,141 @@ uint32_t CodeForSignal(int signal, int si_code) {
   }
 }
 
+const char* SignalName(int signal) {
+  switch (signal) {
+    case SIGSEGV:
+      return "SIGSEGV";
+    case SIGBUS:
+      return "SIGBUS";
+    case SIGILL:
+      return "SIGILL";
+    case SIGFPE:
+      return "SIGFPE";
+    case SIGABRT:
+      return "SIGABRT";
+    default:
+      return "(unknown)";
+  }
+}
+
+#if defined(__linux__)
+const char* SignalReason(int signal, int code) {
+  if (code == SI_USER || code == SI_TKILL || code == SI_QUEUE) {
+    return "sent by a process";
+  }
+  if (signal == SIGSEGV) {
+    switch (code) {
+      case SEGV_MAPERR:
+        return "SEGV_MAPERR, address not mapped";
+      case SEGV_ACCERR:
+        return "SEGV_ACCERR, mapping does not allow the access";
+      case SI_KERNEL:
+        return "SI_KERNEL, no address reported";
+    }
+  } else if (signal == SIGBUS) {
+    switch (code) {
+      case BUS_ADRALN:
+        return "BUS_ADRALN, misaligned address";
+      case BUS_ADRERR:
+        return "BUS_ADRERR, nonexistent physical address";
+    }
+  } else if (signal == SIGFPE) {
+    switch (code) {
+      case FPE_INTDIV:
+        return "FPE_INTDIV, integer division by zero";
+      case FPE_INTOVF:
+        return "FPE_INTOVF, integer overflow";
+    }
+  }
+  return nullptr;
+}
+
+void FillModule(CrashModuleRef& module, uint64_t address) {
+  const crash_native::Mapping* mapping = g_process_map.Find(address);
+  if (mapping == nullptr || mapping->name[0] == '\0') {
+    return;
+  }
+  module.known = true;
+  module.base = g_process_map.BaseOf(*mapping);
+  CopyFixedText(module.name, sizeof(module.name), mapping->name);
+}
+
+void AddModule(CrashReport& report, const CrashModuleRef& module) {
+  if (!module.known || report.module_count >= kCrashReportMaxModules) {
+    return;
+  }
+  for (uint32_t i = 0; i < report.module_count; ++i) {
+    if (report.modules[i].module.base == module.base) {
+      return;
+    }
+  }
+  CrashModule& added = report.modules[report.module_count++];
+  added.module = module;
+  crash_native::ReadBuildId(module.base, added.build_id, sizeof(added.build_id));
+}
+
+void FillNativeLocation(CrashReport& report, bool address_is_known) {
+  const uint64_t referenced = report.parameter_count >= 2 ? report.parameters[1] : report.instruction_pointer;
+  crash_native::Mapping region;
+  g_process_map.Load(&referenced, &region, 1);
+  if (address_is_known) {
+    report.fault_region_checked = true;
+    report.fault_region.known = region.known();
+    report.fault_region.start = region.start;
+    report.fault_region.end = region.end;
+    CopyFixedText(report.fault_region.permissions, sizeof(report.fault_region.permissions), region.permissions);
+    CopyFixedText(report.fault_region.name, sizeof(report.fault_region.name), region.name);
+  }
+  FillModule(report.faulting_module, report.instruction_pointer);
+
+#if defined(__x86_64__)
+  if (report.has_context) {
+    uint64_t addresses[kCrashReportMaxFrames - 1];
+    const size_t found =
+        crash_native::ScanStack(g_process_map, report.stack_pointer, addresses, kCrashReportMaxFrames - 1);
+    if (found > 0) {
+      report.frames_scanned = true;
+      report.frames[0].address = report.instruction_pointer;
+      report.frames[0].module = report.faulting_module;
+      for (size_t i = 0; i < found; ++i) {
+        report.frames[i + 1].address = addresses[i];
+        FillModule(report.frames[i + 1].module, addresses[i]);
+      }
+      report.frame_count = uint32_t(found) + 1;
+    }
+  }
+#endif
+
+  CrashModuleRef own;
+  FillModule(own, reinterpret_cast<uint64_t>(&FillNativeLocation));
+  AddModule(report, own);
+  AddModule(report, report.faulting_module);
+  if (const crash_native::Mapping* runtime = g_process_map.FindByName("libstdc++"); runtime != nullptr) {
+    CrashModuleRef module;
+    FillModule(module, runtime->start);
+    AddModule(report, module);
+  }
+  for (uint32_t i = 0; i < report.frame_count; ++i) {
+    AddModule(report, report.frames[i].module);
+  }
+}
+#endif
+
 void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, const void* context) {
   timespec wall{};
   clock_gettime(CLOCK_REALTIME, &wall);
   report.time = UtcTimeFromUnixSeconds(int64_t(wall.tv_sec), int(wall.tv_nsec / 1000000));
   report.runtime_abort = signal == SIGABRT;
+  report.signal_name = SignalName(signal);
+  report.signal_number = signal;
+  report.signal_code = info ? info->si_code : 0;
   report.code = CodeForSignal(signal, info ? info->si_code : 0);
   report.address = info ? reinterpret_cast<uint64_t>(info->si_addr) : 0;
   report.thread_id = static_cast<uint32_t>(syscall(SYS_gettid));
   report.process_id = static_cast<uint32_t>(getpid());
-  report.architecture = kArchitecture;
-  report.game_version = kGameVersion;
-  report.code_revision = CRACKDOWN_BUILD_REVISION;
-  report.runtime_fingerprint = RuntimePatchFingerprint();
-  report.critical_line = LastCriticalLogLine();
+  FillCommonFields(report);
   report.build_config = g_build_config[0] ? g_build_config : BuildConfigurationName();
-  report.session_id = g_session_id[0] ? g_session_id : nullptr;
   report.renderer = g_renderer[0] ? g_renderer : "Vulkan";
-  report.startup_phase = StartupPhaseName(GlobalLifecycle().startup_phase());
-  const char* transition = GlobalLifecycle().last_transition();
-  if (transition && transition[0] != '\0') {
-    report.last_transition = transition;
-  }
   report.uptime_ms = g_process_start_ms != 0 ? MonotonicMs() - g_process_start_ms : 0;
 #if defined(__x86_64__)
   if (const auto* user = static_cast<const ucontext_t*>(context); user != nullptr) {
@@ -982,7 +1207,9 @@ void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, con
     report.instruction_pointer = uint64_t(registers[REG_RIP]);
     report.stack_pointer = uint64_t(registers[REG_RSP]);
     report.frame_pointer = uint64_t(registers[REG_RBP]);
-    if (signal == SIGSEGV && info != nullptr) {
+    // Only a page fault carries an address and an access kind; a general protection fault reports zeros.
+    constexpr int kPageFaultTrap = 14;
+    if (signal == SIGSEGV && info != nullptr && info->si_code > 0 && registers[REG_TRAPNO] == kPageFaultTrap) {
       const uint64_t error = uint64_t(registers[REG_ERR]);
       report.parameter_count = 2;
       report.parameters[0] = (error & 0x10) != 0 ? 8 : ((error & 0x2) != 0 ? 1 : 0);
@@ -992,6 +1219,11 @@ void FillPosixReport(CrashReport& report, int signal, const siginfo_t* info, con
   }
 #else
   (void)context;
+#endif
+#if defined(__linux__)
+  report.signal_reason = SignalReason(signal, report.signal_code);
+  prctl(PR_GET_NAME, report.thread_name);
+  FillNativeLocation(report, report.parameter_count >= 2);
 #endif
   if (const CrashGuestContextProvider provider = g_guest_provider.load(std::memory_order_acquire);
       provider != nullptr) {

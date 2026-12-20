@@ -80,14 +80,16 @@ void TestAppImageCarriesOneExecutable() {
   CHECK(Has(script, "readelf -d \"$APPDIR/usr/bin/crackdown\" | grep -q 'R.*PATH"));
   CHECK(Has(script, "for f in usr/bin/crackdown \"${RUNTIME_LIBS[@]/#/usr/bin/}\""));
   // Nothing but the retired name is left of the second executable; the scanner refuses it.
-  CHECK(Has(script, "crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* |"));
+  CHECK(Has(Read("tools/check-appdir-files.sh"), "crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* |"));
   CHECK(!Has(script, "$BIN/crackdown_tu6"));
   CHECK(!Has(script, "usr/bin/crackdown_tu6\n"));
 }
 
 void TestAppImageScannerStillRefusesGameData() {
   std::printf("the AppImage scanner refuses the files the update and DLC installers write\n");
-  const std::string script = Read("tools/package-linux.sh");
+  const std::string script = Read("tools/check-appdir-files.sh");
+  CHECK(Has(Read("tools/package-linux.sh"), "bash \"$ROOT/tools/check-appdir-files.sh\" \"$APPDIR\""));
+  CHECK(!Has(Read("tools/package-linux.sh"), "forbidden name"));
   for (const char* name : {"default.xex", "default.xexp", "gamestrings_dlc.str", "title_update", "dlc-install-temp", "user_data",
                            "4d5307dc"}) {
     CHECK(Has(script, std::string(name) + " |"));
@@ -206,7 +208,7 @@ void TestLauncherFindsTheAppImageLicenses() {
   std::printf("the launcher's Licenses row finds the notices the AppImage ships in usr/share/doc/crackdown\n");
   const std::string package = Read("tools/package-linux.sh");
   CHECK(Has(package, "DOC=\"$APPDIR/usr/share/doc/crackdown\""));
-  CHECK(Has(package, "\"$WORK/packaging/licenses/THIRD-PARTY-LICENSES.txt\""));
+  CHECK(Has(package, "\"$ROOT/packaging/licenses/THIRD-PARTY-LICENSES.txt\""));
   const std::string launcher = Read("src/launcher.cpp");
   CHECK(Has(launcher, "exe_dir.parent_path() / \"share\" / \"doc\" / \"crackdown\" / \"THIRD-PARTY-LICENSES.txt\""));
 }

@@ -142,12 +142,8 @@ anything reaches the service.
   Every 10 seconds while a session runs, `Co-op pacing:` reports the negotiated rate, the frames, the ticks, the updates,
   real and game time, their ratio, the step and frame time, and the held frames: a speed below 1.000x on both PCs
   means the slower player sets the pace. The `GPU performance:` line next to it names what limits the frame.
-- **Sync error trace** (temporary, `src/coop_sync_trace.cpp`): the game's sync check compares a checksum of both
-  players' body positions (x + y + z of each, from frame 11 on). Each co-op tick records its step, frame time, that
-  checksum, both positions, the frame delta and the ocean's wave time and buffer (`water=next,current,buffer`); at the
-  first network error 8 the log gets the last 240 ticks (`[DEBUG_SAULO] sync tick=...`) and the game's own local and
-  received checksums by frame (`sync entry ... MISMATCH`). Comparing the two players' tick lines
-  (`tools/compare-coop-sync.ps1`) gives the last equal and the first divergent tick, overall and for each field.
+- **Sync error dump:** the game's sync check compares a checksum of both players' body positions. At the first network
+  error 8 of a run the log gets the checksum manager's own values (`[XSESSION]`), to compare between the two players' logs.
   `host aborts the network game` and `the host ended the network game (message 173)` mark the host's abort, which the
   other player reports as network error 0; `network screen leaves` names the frontend screen state that started it.
 - **Ocean in co-op:** below the wave band the game's water height adds two wave layers it reads from GPU-rendered

@@ -1,7 +1,9 @@
 // Headless tests for the player-facing Bug Report client logic: exact payload/preview parity, private receipts, the
 // local private history and crash dump validation. No network, no window. Run: crackdown_lote14_bug_report_client_tests
 
+#include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -368,17 +370,44 @@ void TestBugReportUiAvoidsGImGuiHelpers() {
   CHECK(ui_content.find("ImGui::GetCurrentContext()") != std::string::npos);
 }
 
-bool NodeJsAvailable() {
+// The Worker needs Node.js 22.13 or newer (server/crackdown/package.json). Empty when this Node.js can run the integration
+// test, otherwise why it cannot.
+std::string NodeJsProblem() {
 #if defined(_WIN32)
-  return std::system("node --version >NUL 2>&1") == 0;
+  FILE* pipe = _popen("node --version 2>NUL", "r");
 #else
-  return std::system("node --version >/dev/null 2>&1") == 0;
+  FILE* pipe = popen("node --version 2>/dev/null", "r");
 #endif
+  if (!pipe) {
+    return "node cannot be started";
+  }
+  char text[64] = {};
+  const bool read = std::fgets(text, sizeof(text), pipe) != nullptr;
+#if defined(_WIN32)
+  const int status = _pclose(pipe);
+#else
+  const int status = pclose(pipe);
+#endif
+  if (!read || status != 0) {
+    return "node is not on PATH";
+  }
+  int major = 0;
+  int minor = 0;
+  const char* const end = text + std::strlen(text);
+  const auto major_result = std::from_chars(text[0] == 'v' ? text + 1 : end, end, major);
+  const bool dotted = text[0] == 'v' && major_result.ec == std::errc() && major_result.ptr < end && *major_result.ptr == '.';
+  if (!dotted || std::from_chars(major_result.ptr + 1, end, minor).ec != std::errc()) {
+    return std::string("node reported an unreadable version: ") + text;
+  }
+  if (major < 22 || (major == 22 && minor < 13)) {
+    return "node " + std::string(text, text + std::strcspn(text, "\r\n")) + " is older than 22.13";
+  }
+  return {};
 }
 
 bool TestClientWorkerProtocolIntegration(const fs::path& temp_dir) {
-  if (!NodeJsAvailable()) {
-    std::printf("BLOCKED: Node.js is unavailable for Worker protocol integration test\n");
+  if (const std::string problem = NodeJsProblem(); !problem.empty()) {
+    std::printf("BLOCKED: the Worker protocol integration test needs Node.js 22.13 or newer: %s\n", problem.c_str());
     return false;
   }
   const fs::path repo = crackdown::test_isolation::RepoRootFromSrcDir();

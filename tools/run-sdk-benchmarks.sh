@@ -83,7 +83,7 @@ fi
 meta() { if [ -n "${CRACKDOWN_VALIDATION_CHILD:-}" ]; then echo "@@crackdown-meta|$1"; else echo "$1"; fi; }
 fact() { if [ -n "${CRACKDOWN_VALIDATION_CHILD:-}" ]; then echo "@@crackdown-fact|$1|$2"; fi; }
 
-SRC="$ROOT/out/$(rexglue_sdk_workspace_name "$BASELINE_FILE")"
+SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE")" || exit 1
 [ -d "$SRC/.git" ] && [ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null)" = "$SDK_COMMIT" ] ||
   blocked "$SRC is not a ReXGlue checkout at $SDK_COMMIT; tools/build-patched-rexruntime.sh fetches it"
 

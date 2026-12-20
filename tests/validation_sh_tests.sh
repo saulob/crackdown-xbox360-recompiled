@@ -45,7 +45,7 @@ flood_output() {
     printf 'src/a.cpp:1:1: error: use of undeclared identifier\n'
     return 1
 }
-clean_output() { printf '@@crackdown-plan|1\n@@crackdown-result|linux|passed|0.1|only_tests||\n'; }
+clean_output() { printf '@@crackdown-plan|1\n@@crackdown-result|linux|passed|0.1|only_tests||\n@@crackdown-note|Artifact: /out/app.AppImage (sha 1|2)\n'; }
 
 (
     export CRACKDOWN_FAKE_TOKEN=s3cr3t-value-123
@@ -100,6 +100,7 @@ check '! grep -q "flood2999" "$work/terminal3" && grep -q "flood3000" "$work/log
     echo "$code" >"$work/code4"
 )
 check '[[ $(cat "$work/code4") == 0 ]] && grep -q "^CRACKDOWN TESTS PASSED" "$summary"' 'a clean run passes'
+check 'grep -q "^Artifact: /out/app.AppImage (sha 1|2)" "$summary"' 'a note of the child (the artifact) reaches the report'
 check '[[ -f $work/logs/run_001/summary.txt && -f $work/logs/run_002/summary.txt && -f $work/logs/run_003/summary.txt ]]' 'earlier runs are kept'
 
 (
@@ -168,6 +169,36 @@ check 'grep -qx artifacts/benchmark.csv <<<"$names"' 'an artifact of the run is 
 check '! grep -q -e save.txt -e readme.txt -e binary.exe <<<"$names"' 'user data, game files and binaries are never shared'
 text=$(zip_text "$last/crackdown-validation.zip")
 check 'grep -q "user_data is never shared" <<<"$text" && grep -q "does not exist" <<<"$text"' 'the manifest says what was left out and why'
+
+parallel_output() {
+    printf '@@crackdown-plan|3\n@@crackdown-running|g_one\n@@crackdown-running|g_two\n@@crackdown-running|g_three\n'
+    printf '@@crackdown-result|linux|passed|0.5|g_one||\n@@crackdown-result|linux|cached|0.0|g_two||passed earlier\n@@crackdown-result|linux|passed|0.7|g_three||\n'
+}
+(
+    validation_start 'Crackdown tests' 'tools/test.sh --incremental' "$work/logs" >"$work/terminal9"
+    validation_step LINUX Tests 60 tests.log parallel_output >>"$work/terminal9"
+    code=0
+    validation_finish >>"$work/terminal9" || code=$?
+    echo "$code" >"$work/code9"
+)
+check '[[ $(cat "$work/code9") == 0 ]] && grep -q "^CRACKDOWN TESTS PASSED" "$summary"' 'a run with a reused group passes'
+check 'grep -q "Groups: 3 | PASS 2 | CACHED PASS 1 | FAIL 0" "$summary"' 'the groups line counts executed passes and CACHED PASS apart'
+check 'grep -q "g_two *CACHED PASS" "$summary"' 'the group list marks a reused group CACHED PASS'
+check '[[ $(cat "$work/code9") == 0 ]] && ! grep -q "g_two: " "$summary"' 'a reused group is not listed as a problem'
+(
+    validation_running_set=()
+    validation_running_set+=(a b c)
+    validation_running_text
+    echo "$validation_running" >"$work/running1"
+    validation_running_forget a
+    echo "$validation_running" >"$work/running2"
+    validation_running_forget b
+    validation_running_forget c
+    echo "[$validation_running]" >"$work/running3"
+)
+check '[[ $(cat "$work/running1") == "a +2 (3 running)" ]]' 'groups running at once are counted'
+check '[[ $(cat "$work/running2") == "b +1 (2 running)" ]]' 'a finished group leaves the running list'
+check '[[ $(cat "$work/running3") == "[]" ]]' 'an empty running list shows nothing'
 
 echo "validation_sh tests: $checks checks, $failures failed"
 ((failures == 0))

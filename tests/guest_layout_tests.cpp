@@ -89,7 +89,6 @@ std::map<std::string, Accessor> Accessors() {
   a["coop_session"] = [](const GuestLayout& l) { return l.coop_session; };
   a["sync_checksum_manager"] = [](const GuestLayout& l) { return l.sync_checksum_manager; };
   a["network_manager"] = [](const GuestLayout& l) { return l.network_manager; };
-  a["player_sync_body"] = [](const GuestLayout& l) { return l.player_sync_body; };
   a["network_session"] = [](const GuestLayout& l) { return l.network_session; };
   a["water_manager"] = [](const GuestLayout& l) { return l.water_manager; };
   a["entity_manager"] = [](const GuestLayout& l) { return l.entity_manager; };

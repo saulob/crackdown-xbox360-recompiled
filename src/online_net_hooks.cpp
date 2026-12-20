@@ -22,7 +22,6 @@
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "lockstep_monitor.h"
-#include "coop_sync_trace.h"
 #include "lockstep_timing.h"
 #include "online_bridge.h"
 #include "online_log.h"
@@ -568,11 +567,9 @@ void NoteLockstepFrame(bool active, uint32_t frame) {
 void hooks::NetworkErrorRaised(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   CRACKDOWN_ONLINE_EVENT("[XSESSION]", "game network error mode={} type={} frame={} {}", MultiplayerModeName(),
                          ctx.r4.u32, lockstep::LogicalTick(base, Layout()), TrafficText());
-  // Type 8 is the sync check: the players' checksums differ. The first one of a run is dumped so the two players'
-  // logs can be compared tick by tick.
+  // Type 8 is the sync check: the players' checksums differ. The first one of a run is dumped for both players' logs.
   static std::atomic<bool> dumped{false};
   if (ctx.r4.u32 == 8 && !dumped.exchange(true)) {
-    coop::LogSyncTrace(base);
     const guest::CheckedMemory memory = guest::CheckedMemory::ForGuestThread();
     const GuestBytes read = [&](uint32_t address, uint32_t length, uint8_t* out) {
       const uint8_t* view = memory ? memory.View(address, length, false) : nullptr;

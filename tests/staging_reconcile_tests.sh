@@ -98,5 +98,63 @@ mkdir -p "$TREE/dirbuild/librexbaserd.so"
 refused "a folder named like a runtime library is refused" "not a regular file" reconcile Release "$TREE/dirbuild"
 check "a refused entry deletes nothing else" "$([ -f "$TREE/dirbuild/crackdown" ]; echo $?)"
 
+# The work folder of the shared build runner (UB_WORK, on the Linux filesystem) is the one authorized place outside the repository.
+WS="$WORK/ubroot/work/crackdown/release"
+UB_ENV=(UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=release UB_WORK="$WS")
+mkdir -p "$WS"
+ws_folder() {  # DIR CONFIG [HOME]: a build folder of the workspace whose CMake cache belongs to the repository (or HOME)
+  folder "$1" "$2"
+  echo "CMAKE_HOME_DIRECTORY:INTERNAL=${3:-$TREE}" > "$1/CMakeCache.txt"
+}
+ws_reconcile() { env "${UB_ENV[@]}" bash "$TOOL" --reconcile-staged "$SDK" "$1" "$2" --root "$TREE"; }
+no_runner() { env -u UB_RUN_ID -u UB_WORK -u UB_PROJECT -u UB_CONFIG bash "$TOOL" --reconcile-staged "$SDK" "$1" "$2" --root "$TREE"; }
+
+WSB="$WS/build/linux-amd64-release"
+ws_folder "$WSB" Release
+ws_reconcile RelWithDebInfo "$WSB" > /dev/null
+check "a build folder in the build workspace is switched to RelWithDebInfo" "$(has "$WSB" librexbaserd.so && ! has "$WSB" librexbase.so; echo $?)"
+ws_reconcile Release "$WSB" > /dev/null
+check "and back to Release" "$(has "$WSB" librexbase.so && ! has "$WSB" librexbaserd.so; echo $?)"
+kept "$WSB" "the workspace switch keeps the program, settings, saves and logs"
+out="$(ws_reconcile Release "$WSB")"
+check "a second workspace reconcile changes nothing" "$([ -z "$out" ]; echo $?)"
+refused "the same folder is refused without the build runner" "outside the repository" no_runner Release "$WSB"
+refused "the same folder is refused for another project" "outside the repository" env \
+  UB_RUN_ID=1 UB_PROJECT=other UB_CONFIG=release UB_WORK="$WS" bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+refused "the same folder is refused when the work folder is not the configuration's" "outside the repository" \
+  env UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=debug UB_WORK="$WS" bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+refused "the same folder is refused without a run id" "outside the repository" \
+  env -u UB_RUN_ID UB_PROJECT=crackdown UB_CONFIG=release UB_WORK="$WS" bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+
+ws_folder "$WS/foreign" Release /somewhere/else
+echo VICTIM > "$WS/foreign/librexbaserd.so"
+refused "a workspace folder of another project's CMake cache is refused" "does not belong" ws_reconcile Release "$WS/foreign"
+check "and is left alone" "$([ "$(cat "$WS/foreign/librexbaserd.so")" = VICTIM ]; echo $?)"
+refused "the workspace itself is refused" "outside the repository" ws_reconcile Release "$WS"
+refused "the work root is refused" "outside the repository" ws_reconcile Release "$WORK/ubroot/work/crackdown"
+mkdir -p "$WORK/ubroot/work/crackdown/debug/build"; echo "CMAKE_HOME_DIRECTORY:INTERNAL=$TREE" > "$WORK/ubroot/work/crackdown/debug/build/CMakeCache.txt"
+echo VICTIM > "$WORK/ubroot/work/crackdown/debug/build/librexbaserd.so"
+refused "another configuration's work folder is refused" "outside the repository" ws_reconcile Release "$WORK/ubroot/work/crackdown/debug/build"
+refused "a path that climbs out of the workspace is refused" "outside the repository" ws_reconcile Release "$WS/build/../../debug/build"
+check "the folders refused above are left alone" "$([ "$(cat "$WORK/ubroot/work/crackdown/debug/build/librexbaserd.so")" = VICTIM ]; echo $?)"
+mkdir -p "$WS/.git/inner"; echo "CMAKE_HOME_DIRECTORY:INTERNAL=$TREE" > "$WS/.git/inner/CMakeCache.txt"
+refused "a .git folder in the workspace is refused" "protected folder" ws_reconcile Release "$WS/.git/inner"
+if ln -s "$WSB" "$WS/linked" 2> /dev/null && [ -L "$WS/linked" ]; then
+  refused "a workspace build folder that is a link is refused" "behind a link" ws_reconcile Release "$WS/linked"
+fi
+if ln -s "$WS" "$WORK/ubroot/linked-work" 2> /dev/null && [ -L "$WORK/ubroot/linked-work" ]; then
+  refused "a work folder that is a link is refused" "outside the repository" \
+    env UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=release UB_WORK="$WORK/ubroot/linked-work" bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+fi
+refused "the file system root as a work folder is refused" "outside the repository" \
+  env UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=release UB_WORK=/ bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+refused "a work folder inside the repository does not widen what is allowed" "outside the repository" \
+  env UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=release UB_WORK="$TREE/work/crackdown/release" bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+mkdir -p "$TREE/work/crackdown/release"
+refused "a relative work folder is refused" "outside the repository" \
+  env UB_RUN_ID=1 UB_PROJECT=crackdown UB_CONFIG=release UB_WORK=ubroot/work/crackdown/release bash "$TOOL" --reconcile-staged "$SDK" Release "$WSB" --root "$TREE"
+check "the repository still refuses its own root and an ancestor with the runner variables set" \
+  "$(! ws_reconcile Release "$TREE" > /dev/null 2>&1 && ! ws_reconcile Release "$WORK" > /dev/null 2>&1; echo $?)"
+
 if [ "$failures" -gt 0 ]; then echo "staging_reconcile_tests: FAILED ($checks checks, $failures failed)"; exit 1; fi
 echo "staging_reconcile_tests: passed ($checks checks)"

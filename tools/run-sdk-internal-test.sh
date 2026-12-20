@@ -47,7 +47,7 @@ fi
 # shellcheck source=_sdk_internal.sh
 . "$ROOT/tools/_sdk_internal.sh"
 PATCH_DIR="$(rexglue_patch_dir "$ROOT")"
-SRC="${CRACKDOWN_SDK_SOURCE:-$ROOT/out/$(rexglue_sdk_workspace_name "$PATCH_DIR/baseline.env")}"
+SRC="$(rexglue_sdk_workspace "$ROOT" "$PATCH_DIR/baseline.env")" || exit 1
 BUILD="$SRC/out/build/linux-amd64"
 if [ ! -f "$BUILD/CMakeCache.txt" ]; then
   echo "BLOCKED: the patched SDK build tree $BUILD does not exist (run tools/build.sh or tools/build-patched-rexruntime.sh first)"

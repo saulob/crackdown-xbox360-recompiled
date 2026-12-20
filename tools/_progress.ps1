@@ -116,6 +116,7 @@ function New-ProgressReporter($Groups, [double]$Now, [bool]$Interactive, [script
         Width = 0
         Write = $Write
         EtaSink = $null
+        Workers = 1
         LastEta = -10.0
     }
 }
@@ -150,6 +151,7 @@ function Get-GroupRemaining($R, $Group, [double]$Now) {
 
 function Get-ProgressEta($R, [double]$Now) {
     $lanes = @{}
+    $mainLongest = 0.0
     $late = 0.0
     $total = 0.0
     $known = 0.0
@@ -160,8 +162,10 @@ function Get-ProgressEta($R, [double]$Now) {
         if ($group.Lane -eq 'main' -and $group.Phase -gt 0) { $late += $left; continue }
         if (-not $lanes.ContainsKey($group.Lane)) { $lanes[$group.Lane] = 0.0 }
         $lanes[$group.Lane] += $left
+        if ($group.Lane -eq 'main') { $mainLongest = [Math]::Max($mainLongest, $left) }
     }
     $first = if ($lanes.ContainsKey('main')) { $lanes['main'] } else { 0.0 }
+    if ($R.Workers -gt 1) { $first = [Math]::Max($mainLongest, $first / $R.Workers) }
     $seconds = $first + $late
     foreach ($lane in $lanes.Keys) { $seconds = [Math]::Max($seconds, $lanes[$lane]) }
     return [pscustomobject]@{ Seconds = (ConvertTo-SafeSeconds $seconds); Confident = ($total -le 0 -or $known / $total -ge $script:ProgressConfidence) }
@@ -288,7 +292,7 @@ function Complete-ProgressRun($R, [double]$Now) {
 
 function Get-SlowestGroups($R, [int]$Count = 10) {
     $finished = Get-FinishedGroups $R
-    $ranked = @($finished | Where-Object { $_.State -ne 'SKIPPED' } | Sort-Object -Property @{ Expression = 'Seconds'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
+    $ranked = @($finished | Where-Object { $_.State -notin 'SKIPPED', 'CACHED' } | Sort-Object -Property @{ Expression = 'Seconds'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
     return , @($ranked | Select-Object -First $Count)
 }
 
@@ -322,8 +326,9 @@ function Format-TimingReport($R, [double]$Now, [int]$Blocked = 0, $PreviousRun =
     $lines += 'Total execution time: {0}' -f (Format-Elapsed $total)
     if ($finished.Count -lt $R.Total) { $lines += 'Incomplete: {0}/{1} groups finished' -f $finished.Count, $R.Total }
     $count = @{}
-    foreach ($state in 'PASS', 'FAIL', 'SKIPPED', 'BLOCKED') { $count[$state] = @($finished | Where-Object { $_.State -eq $state }).Count }
-    $lines += 'Groups: {0} PASS, {1} FAIL, {2} SKIPPED, {3} BLOCKED' -f $count['PASS'], $count['FAIL'], $count['SKIPPED'], ($count['BLOCKED'] + $Blocked)
+    foreach ($state in 'PASS', 'CACHED', 'FAIL', 'SKIPPED', 'BLOCKED') { $count[$state] = @($finished | Where-Object { $_.State -eq $state }).Count }
+    $cachedText = if ($count['CACHED'] -gt 0) { ', {0} CACHED PASS (not run now)' -f $count['CACHED'] } else { '' }
+    $lines += 'Groups: {0} PASS{4}, {1} FAIL, {2} SKIPPED, {3} BLOCKED' -f $count['PASS'], $count['FAIL'], $count['SKIPPED'], ($count['BLOCKED'] + $Blocked), $cachedText
     $slowest = Get-SlowestGroups $R 10
     if ($slowest.Count) {
         $lines += ''

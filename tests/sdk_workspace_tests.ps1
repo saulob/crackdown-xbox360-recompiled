@@ -254,7 +254,7 @@ try {
             return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ("$($text -join "`n")").Trim() }
         }
         $default = Invoke-Resolver '' ''
-        Check ($default.Code -eq 0 -and $default.Text -eq "$shRoot/out/$pinnedName") 'the Linux resolver picks the versioned folder'
+        Check ($default.Code -eq 0 -and $default.Text -eq "$shRoot/out/$pinnedName-linux") 'the Linux resolver picks its own versioned folder, never the one the Windows tools patch'
         $explicit = Invoke-Resolver "$($elsewhere.Replace('\', '/'))" ''
         Check ($explicit.Code -eq 0 -and $explicit.Text -eq $elsewhere.Replace('\', '/')) 'the Linux resolver keeps an explicit workspace'
         $viaEnv = Invoke-Resolver '' $elsewhere.Replace('\', '/')
@@ -263,7 +263,7 @@ try {
         Check ((Invoke-Resolver "$shRoot/../x/.git/y" '').Code -ne 0) 'the Linux resolver refuses a .git segment'
         Remove-Item -LiteralPath (Join-Path $out $pinnedName) -Recurse -Force
         $noAdoption = Invoke-Resolver '' ''
-        Check ($noAdoption.Text -eq "$shRoot/out/$pinnedName") 'the Linux resolver does not adopt an older checkout'
+        Check ($noAdoption.Text -eq "$shRoot/out/$pinnedName-linux") 'the Linux resolver does not adopt an older checkout'
     }
 
     # The series replay takes the commit from baseline.env and never from the workspace it is given.

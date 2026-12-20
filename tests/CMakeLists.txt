@@ -71,6 +71,9 @@ function(crackdown_add_test name)
         target_include_directories(${name} SYSTEM PRIVATE "${CRACKDOWN_SDK_DIR}/include")
     endif()
     add_test(NAME ${name} COMMAND ${name})
+    # 78 is the exit code of a test that could not run here (tests/test_isolation.h): CTest reports it as skipped, never as a
+    # failure or a pass, and tools/test.sh turns that into BLOCKED.
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 78)
     add_dependencies(crackdown_tests ${name})
 endfunction()
 
@@ -191,6 +194,9 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
     crackdown_add_headless_runtime_test(crackdown_lote5_cpu_runtime_tests lote5_cpu_runtime_live_tests.cpp)
     crackdown_add_headless_runtime_test(crackdown_netwait_runtime_tests netwait_runtime_tests.cpp)
     target_sources(crackdown_netwait_runtime_tests PRIVATE ../src/setting_access.cpp)
+    crackdown_add_headless_runtime_test(crackdown_log_abi_runtime_tests log_abi_runtime_tests.cpp)
+    target_sources(crackdown_log_abi_runtime_tests PRIVATE ../src/setting_access.cpp)
+    target_link_libraries(crackdown_log_abi_runtime_tests PRIVATE ${CMAKE_DL_LIBS})
 
     foreach(_guest base tu6)
         set(_generated "${CRACKDOWN_REPO_ROOT}/generated/default")
@@ -201,7 +207,7 @@ if(CRACKDOWN_BUILD_RUNTIME_TESTS)
             set(_target crackdown_session_${_guest}_runtime_tests)
             crackdown_add_headless_runtime_test(${_target} session_lifecycle_runtime_tests.cpp)
             target_sources(${_target} PRIVATE ../src/online_live_hooks.cpp ../src/online_net_hooks.cpp
-                ../src/coop_sync_trace.cpp ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
+                ../src/online_bridge.cpp ../src/live_calls.cpp ../src/title_storage.cpp ../src/player_match.cpp
                 ../src/player_match_net.cpp ../src/online_log.cpp ../src/setting_access.cpp
                 ../src/online_refusal_text.cpp ../src/launcher_l10n.cpp ../src/system_link.cpp
                 ${CRACKDOWN_ONLINE_TEST_SOURCES})

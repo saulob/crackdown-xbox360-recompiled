@@ -21,9 +21,7 @@ struct GuestLayout {
   uint32_t coop_session;
   // The checksum manager the co-op sync check sums (src/sync_checksum_dump.h).
   uint32_t sync_checksum_manager;
-  // The game's network manager, whose players' bodies make the co-op checksum (src/coop_sync_trace.cpp).
   uint32_t network_manager;
-  uint32_t player_sync_body;
   // The object whose failed flag makes every network pump fail (src/session_exit.h).
   uint32_t network_session;
   // The ocean: its wave time advances by the frame delta and the vehicles' water height reads its wave buffers.
@@ -112,7 +110,6 @@ inline constexpr GuestLayout kLayoutBase = {
     .coop_session = 0x82DE3EA8,
     .sync_checksum_manager = 0x82BAEB78,
     .network_manager = 0x82DE27E4,
-    .player_sync_body = 476,
     .network_session = 0x82DE3EA0,
     .water_manager = 0x82DE4338,
     .entity_manager = 0x82DE3F2C,
@@ -178,7 +175,6 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .coop_session = 0x82E7B344,
     .sync_checksum_manager = 0x82C3F4D8,
     .network_manager = 0x82E79C44,
-    .player_sync_body = 484,
     .network_session = 0x82E7B33C,
     .water_manager = 0x82E7B7F0,
     .entity_manager = 0x82E7B3CC,

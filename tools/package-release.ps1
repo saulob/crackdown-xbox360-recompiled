@@ -4,6 +4,8 @@
   Local only: nothing is published, tagged or uploaded.
 
 .DESCRIPTION
+  The terminal shows one progress area and a report; the whole output is under out\logs\validation\run_NNN with one ZIP to
+  share, also after a failure. -Verbose and CI=1 print every line instead.
   Builds into build-release\ (the normal build\ folder is not touched), stages the files the program needs, refuses
   to continue if the staging folder holds game or user files, then writes dist\Crackdown-v<version>-windows-x64.zip
   and its .sha256 file. The version is the project VERSION in CMakeLists.txt. The build rebuilds the patched ReXGlue
@@ -18,12 +20,20 @@
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
   .\tools\package-release.ps1 -VerifyOnly dist\Crackdown-v1.0.0-windows-x64.zip   # check a staged folder or a ZIP
 #>
+[CmdletBinding()]
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
     [string]$VerifyOnly  # only check a staged folder or a release ZIP for game or user files, then exit
 )
 $ErrorActionPreference = 'Stop'
+
+$showVerbose = [bool]($PSBoundParameters.ContainsKey('Verbose') -and $PSBoundParameters['Verbose'])
+$VerbosePreference = 'SilentlyContinue'
+if (-not ($env:CRACKDOWN_VALIDATION_CHILD -or $VerifyOnly)) {
+    . (Join-Path $PSScriptRoot '_validation.ps1')
+    exit (Invoke-CompactScript $PSCommandPath $PSBoundParameters 'Windows package' 'Windows release package' 'WINDOWS' 'windows-package.log' ($showVerbose -or [bool]$env:CI) (Get-BlockedValidationJudge))
+}
 
 $Root = Split-Path $PSScriptRoot -Parent
 $ReleaseBuild = Join-Path $Root 'build-release'
@@ -52,15 +62,18 @@ $ForbiddenPatterns = @('*.xex', '*.xexp', '*.str', '*.header', '*.iso', '*.dvd',
 # First bytes of an Xbox 360 package or executable.
 $ForbiddenMagic = @('LIVE', 'PIRS', 'CON ', 'XEX2')
 
-# This machine's folders and known build-machine paths, as ASCII or UTF-16LE, in either slash style.
+# The folders of this checkout and this user, and the Linux work folder, as ASCII or UTF-16LE, in either slash style.
 $Latin1 = [Text.Encoding]::GetEncoding(28591)
+$RootParent = (Split-Path $Root -Parent).TrimEnd('\') + '\'
+$WslRootParent = if ($RootParent -match '^([A-Za-z]):\\(.*)$') { '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\', '/') } else { '' }
+$DebugMarkers = @('DEBUG_SAULO', $Latin1.GetString([Text.Encoding]::Unicode.GetBytes('DEBUG_SAULO')))
 $KnownLeakPaths = @(
     $Root,
     $env:USERPROFILE,
-    'S:\VisualStudio\repos\',
-    'E:\ClaudeTemp\',
-    '/mnt/s/VisualStudio/repos/',
-    '/root/crackdown-linux-build/'
+    $RootParent,
+    $WslRootParent,
+    [IO.Path]::GetTempPath(),
+    '/crackdown-linux-build/'
 )
 $LocalPaths = @(foreach ($path in ($KnownLeakPaths | Where-Object { $_ } | Select-Object -Unique)) {
     foreach ($style in @($path, $path.Replace('\', '/')) | Select-Object -Unique) {
@@ -81,7 +94,7 @@ function Test-ReleaseFolder([string]$Dir) {
             foreach ($path in $LocalPaths) {
                 if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems.Add("local path in file: $relative"); break }
             }
-            if ($text.IndexOf('DEBUG_SAULO', [StringComparison]::Ordinal) -ge 0) { $problems.Add("DEBUG_SAULO marker in file: $relative") }
+            if ($DebugMarkers | Where-Object { $text.IndexOf($_, [StringComparison]::Ordinal) -ge 0 }) { $problems.Add("DEBUG_SAULO marker in file: $relative") }
             if ($text.IndexOf('.debug_info', [StringComparison]::Ordinal) -ge 0) { $problems.Add("unintentional DWARF debug section in file: $relative") }
             if ($item.Length -ge 4 -and ($ForbiddenMagic -contains $text.Substring(0, 4))) { $problems.Add("Xbox 360 package or executable: $relative") }
         }
@@ -185,7 +198,11 @@ Write-Host "Crackdown $Version - Windows release package (local only)"
 if (-not $SkipBuild) {
     $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild }
     if ($Clean) { $build.Clean = $true }
-    & (Join-Path $PSScriptRoot 'build.ps1') @build
+    # Part of this run: the build reports into it instead of starting a run of its own.
+    $outerChild = $env:CRACKDOWN_VALIDATION_CHILD
+    $env:CRACKDOWN_VALIDATION_CHILD = '1'
+    try { & (Join-Path $PSScriptRoot 'build.ps1') @build }
+    finally { if ($null -eq $outerChild) { Remove-Item Env:\CRACKDOWN_VALIDATION_CHILD } else { $env:CRACKDOWN_VALIDATION_CHILD = $outerChild } }
     if ($LASTEXITCODE) { throw "The Release build failed ($LASTEXITCODE)" }
     & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $UpdaterBuild
 }
@@ -343,6 +360,10 @@ Write-Host '===================================================='
 Write-Host "  ZIP:     $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1)) MB)"
 Write-Host "  SHA-256: $hash"
 Write-Host "  Hash file: $ShaFile"
+if ($env:CRACKDOWN_VALIDATION_CHILD) {
+    Write-Host "@@crackdown-note|Package: $Zip"
+    Write-Host "@@crackdown-note|SHA-256: $hash ($ShaFile)"
+}
 Write-Host "  Symbols: $Symbols (not in the package)"
 Write-Host "  Contents (inside $Name/):"
 foreach ($entry in $entries) { Write-Host "    $entry" }

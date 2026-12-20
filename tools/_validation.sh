@@ -11,7 +11,7 @@ validation_results=()
 validation_dir='' validation_latest='' validation_title='' validation_command='' validation_root_dir=''
 validation_closed=1 validation_verbose=0 validation_began=0 validation_sent=0 validation_drawn=0 validation_drawn_at=-1
 validation_current='' validation_pid='' validation_log='' validation_stage='' validation_step_begin=0
-validation_phase=Prepare validation_activity='' validation_running='' validation_ninja='' validation_ninja_done=0 validation_ninja_total=0
+validation_phase=Prepare validation_activity='' validation_running='' validation_running_set=() validation_ninja='' validation_ninja_done=0 validation_ninja_total=0
 validation_sub_plan=0 validation_sub_done=0 validation_diag_compiler=0 validation_diag_linker=0 validation_diag_benchmark=0 validation_diag_runtime=0
 validation_last_heartbeat=0 validation_alerts=0
 validation_meta=() validation_facts=() validation_notes=()
@@ -92,7 +92,7 @@ validation_units() {
             children=1
             case $o_status in failed|crashed|timeout|interrupted) bad=1 ;; esac
         done
-        if ((!children)) || { [[ $status != passed ]] && ((!bad)); }; then echo "$entry"; fi
+        if ((!children)) || { [[ $status != passed && $status != cached ]] && ((!bad)); }; then echo "$entry"; fi
     done
 }
 
@@ -143,7 +143,7 @@ validation_eta() {
 validation_exec_begin=0 validation_bench_known=0
 
 validation_progress_lines() {
-    local percent fill bar rest units pass fail skipped blocked running='' detail='' phase=$validation_phase eta finish time_line
+    local percent fill bar rest units pass cached fail skipped blocked running='' detail='' phase=$validation_phase eta finish time_line
     local percent_text
     percent=$(validation_percent)
     fill=$((percent > 0 ? percent * 30 / 100 : 0))
@@ -161,6 +161,7 @@ validation_progress_lines() {
     else phase=Done; fi
     units=$(validation_counted)
     pass=$(validation_count "$units" passed)
+    cached=$(validation_count "$units" cached)
     fail=$(validation_count "$units" 'failed crashed timeout interrupted')
     skipped=$(validation_count "$units" 'skipped')
     blocked=$(validation_count "$units" blocked)
@@ -170,7 +171,9 @@ validation_progress_lines() {
     local diagnostics extra=''
     diagnostics=$((validation_diag_benchmark + validation_diag_runtime))
     ((diagnostics == 0)) || extra=" | Diagnostics $diagnostics"
-    printf 'PASS %d | FAIL %d | SKIPPED %d | BLOCKED %d | Warnings %d%s\n' "$pass" "$fail" "$skipped" "$blocked" "$((validation_diag_compiler + validation_diag_linker))" "$extra"
+    local cached_text=''
+    ((cached == 0)) || cached_text=" (+$cached CACHED)"
+    printf 'PASS %d%s | FAIL %d | SKIPPED %d | BLOCKED %d | Warnings %d%s\n' "$pass" "$cached_text" "$fail" "$skipped" "$blocked" "$((validation_diag_compiler + validation_diag_linker))" "$extra"
     [[ $validation_phase != Benchmark || $eta != calculating ]] || eta=unknown
     printf 'Elapsed %s | ETA %s | Finish %s\n' "$(validation_time $((SECONDS - validation_began)))" "$eta" "$finish"
 }
@@ -226,6 +229,21 @@ validation_fact_value() {
     return 1
 }
 
+# Several groups can run at once: the first by name and how many more.
+validation_running_text() {
+    local count=${#validation_running_set[@]}
+    if ((count == 0)); then validation_running=''
+    elif ((count == 1)); then validation_running=${validation_running_set[0]}
+    else validation_running="${validation_running_set[0]} +$((count - 1)) ($count running)"; fi
+}
+
+validation_running_forget() {
+    local kept=() entry
+    for entry in ${validation_running_set[@]+"${validation_running_set[@]}"}; do [[ $entry == "$1" ]] || kept+=("$entry"); done
+    validation_running_set=(${kept[@]+"${kept[@]}"})
+    validation_running_text
+}
+
 # A marker of a child test run: @@crackdown-result|platform|status|seconds|name|log|detail.
 validation_marker() {
     local line=$1 kind platform status seconds name log detail word
@@ -233,13 +251,16 @@ validation_marker() {
     case $kind in
         @@crackdown-plan) validation_sub_plan=$platform validation_phase=Tests validation_ninja='' validation_ninja_total=0
             validation_exec_begin=$SECONDS ;;
-        @@crackdown-running) validation_running=$platform ;;
+        @@crackdown-running)
+            validation_running_set+=("$platform")
+            validation_running_text ;;
         @@crackdown-bench) validation_sub_plan=$platform validation_sub_done=0 validation_exec_begin=$SECONDS validation_bench_known=1 ;;
         @@crackdown-meta) validation_meta+=("${line#*|}"); printf '[meta] %s\n' "${line#*|}" >>"$validation_dir/validation.log" ;;
+        @@crackdown-note) validation_note "${line#*|}" ;;
         @@crackdown-fact) validation_fact "$platform" "${line#*|*|}"; printf '[fact] %s\n' "${line#*|}" >>"$validation_dir/validation.log" ;;
         @@crackdown-result)
             ((validation_sub_done += 1))
-            [[ $validation_running != "$name" ]] || validation_running=''
+            validation_running_forget "$name"
             validation_results+=("${name//|//}|$status|${seconds%.*}|${detail//|//}|${platform^^}|${log}|$validation_current")
             printf '[%s] %s after %s s %s\n' "$name" "${status^^}" "$seconds" "$detail" >>"$validation_dir/validation.log"
             case $status in
@@ -320,7 +341,7 @@ validation_step() {
     validation_stage=$stage
     : >"$log"
     validation_current=$name validation_log=$log validation_sent=0 validation_step_begin=$SECONDS
-    validation_phase=Prepare validation_activity='' validation_running='' validation_ninja='' validation_sub_plan=0 validation_sub_done=0 validation_alerts=0
+    validation_phase=Prepare validation_activity='' validation_running='' validation_running_set=() validation_ninja='' validation_sub_plan=0 validation_sub_done=0 validation_alerts=0
     validation_bench_known=0
     (set -o pipefail; CRACKDOWN_VALIDATION_CHILD=1 CRACKDOWN_VALIDATION_SUITES="$validation_dir/suites" "$@" </dev/null 2>&1 | validation_redact >>"$log") 2>/dev/null &
     validation_pid=$!
@@ -376,11 +397,12 @@ validation_failure_lines() {
 # validation_report <state> [full]
 validation_report() {
     local state=$1 full=${2:-1} entry name status seconds detail stage log parent word units counted bad=() blocked=() skipped=() lines
-    local total pass fail skip blk warn build exec previous word_title ran
+    local total pass cached fail skip blk warn build exec previous word_title ran
     counted=$(validation_counted)
     units=$(validation_units)
     total=$(printf '%s\n' "$counted" | awk 'NF' | wc -l)
     pass=$(validation_count "$counted" passed)
+    cached=$(validation_count "$counted" cached)
     fail=$(validation_count "$counted" 'failed crashed timeout interrupted')
     skip=$(validation_count "$counted" 'skipped')
     blk=$(validation_count "$counted" blocked)
@@ -388,7 +410,9 @@ validation_report() {
     word_title=${validation_title^^}
     printf '%s %s\n\nCommand:  %s\n' "$word_title" "$state" "$validation_command"
     for entry in ${validation_meta[@]+"${validation_meta[@]}"}; do printf 'Setup:    %s\n' "$entry"; done
-    printf '\nGroups: %d | PASS %d | FAIL %d | SKIPPED %d | BLOCKED %d | Compiler warnings: %s\n' "$total" "$pass" "$fail" "$skip" "$blk" "$warn"
+    local cached_text=''
+    ((cached == 0)) || cached_text=" | CACHED PASS $cached"
+    printf '\nGroups: %d | PASS %d%s | FAIL %d | SKIPPED %d | BLOCKED %d | Compiler warnings: %s\n' "$total" "$pass" "$cached_text" "$fail" "$skip" "$blk" "$warn"
     printf 'Diagnostics: linker warnings %d | benchmark diagnostics %d | runtime diagnostics %d (all kept in the logs)\n' \
         "$validation_diag_linker" "$validation_diag_benchmark" "$validation_diag_runtime"
     build=$(validation_fact_value build_seconds) || build=''
@@ -431,8 +455,8 @@ validation_report() {
         printf '\nALL GROUPS\n'
         while IFS='|' read -r name status seconds detail stage log parent; do
             [[ -n $name ]] || continue
-            case $status in passed) word=PASS ;; failed) word=FAIL ;; *) word=${status^^} ;; esac
-            printf '  %-52s %-8s %7ss%s\n' "$name" "$word" "$seconds" "${detail:+ - $detail}"
+            case $status in passed) word=PASS ;; cached) word='CACHED PASS' ;; failed) word=FAIL ;; *) word=${status^^} ;; esac
+            printf '  %-52s %-11s %7ss%s\n' "$name" "$word" "$seconds" "${detail:+ - $detail}"
         done <<<"$counted"
     fi
     printf '\nRun folder: %s (summary.txt, validation.log)\n' "$validation_dir"
@@ -587,7 +611,11 @@ validation_share_lines() {
     [[ -n $validation_share ]] || return 0
     if [[ $validation_share_state == failed ]]; then
         printf '\nThe share file could not be created (%s); the logs are in %s\n' "$validation_share_error" "$validation_dir"
-    else printf '\nShare this file:\n%s\n' "$validation_share"; fi
+    else
+        printf '\nShare this file:\n'
+        [[ -z ${WSL_DISTRO_NAME:-} ]] || ! command -v wslpath >/dev/null 2>&1 || printf '%s\n' "$(wslpath -w "$validation_share" 2>/dev/null)"
+        printf '%s\n' "$validation_share"
+    fi
 }
 
 # Writes the final report and returns 0 passed, 1 failed or interrupted, 2 blocked or incomplete.

@@ -66,6 +66,7 @@ try {
 '@@crackdown-fact|warnings|0'
 '@@crackdown-fact|build_seconds|4.0'
 '@@crackdown-fact|exec_seconds|2.0'
+'@@crackdown-note|Package: C:\out\app.zip (sha 1|2)'
 [Console]::Error.WriteLine('only on stderr')
 "@
     Check ((Get-ValidationPercent) -eq 100) 'a finished step is 100 percent only when the run is closed or complete'
@@ -78,10 +79,11 @@ try {
     Check ($summary.Contains('Groups: 3 | PASS 2 | FAIL 0 | SKIPPED 1 | BLOCKED 0 | Compiler warnings: 0')) 'the counters count groups, not steps'
     Check ($summary.Contains('configure+build 4.0s | execution 2.0s') -and $summary.Contains('Setup:    Selection: group all, 3 groups')) 'times and setup come from the child'
     Check ($summary.Contains('manual_tests: manual/graphical test')) 'a skipped group says why'
+    Check ($summary.Contains('Package: C:\out\app.zip (sha 1|2)')) 'a note of the child (the artifact) reaches the report'
     Check ((Read-Text (Join-Path $run 'validation.log')).Contains('[Tests] [4/4] Linking CXX executable b.exe')) 'the whole step output is in the full log'
     Check ((Read-Text $one.Log).Contains('only on stderr')) 'standard error is captured'
     Check (-not $text.Contains('Linking CXX') -and -not $text.Contains('PASS     alpha_tests') -and -not $text.Contains($esc)) 'a redirected terminal gets no step output, no passing group and no ANSI codes'
-    Check ($text.Contains('CRACKDOWN TESTS PASSED') -and $text.Split("`n").Count -lt 25) 'the final report stays short'
+    Check ($text.Contains('CRACKDOWN TESTS PASSED') -and $text.Split("`n").Count -lt 28) 'the final report stays short'
     $json = (Read-Text (Join-Path $logs 'latest\summary.json')) | ConvertFrom-Json
     Check ($json.result -eq 'PASSED' -and @($json.steps).Count -eq 4 -and $json.facts.warnings -eq '0') 'summary.json lists the step and the groups'
 
@@ -160,6 +162,30 @@ exit 1
     $null = Stop-Capture
     Check ($code -eq 2 -and (Read-Text (Join-Path $logs 'latest\summary.txt')).StartsWith('CRACKDOWN TESTS BLOCKED')) 'blocked groups exit 2 and are never passed'
 
+    # Windows and Linux report groups of the same name: both stay in the run with their own platform, counts and log.
+    Start-Capture
+    Start-Validation 'Crackdown validation' 'build.ps1 -ValidateAll' @('Windows tests', 'Linux build', 'Linux tests') $false $logs
+    $winLog = Join-Path $work 'suites-win-twin.log'
+    $linLog = Join-Path $work 'suites-lin-twin.log'
+    [IO.File]::WriteAllText($winLog, "twin_tests: ok`n")
+    [IO.File]::WriteAllText($linLog, "tests/twin_tests.cpp:9: CHECK failed: linux only`n")
+    $winLogLiteral = $winLog.Replace("'", "''")
+    $linLogLiteral = $linLog.Replace("'", "''")
+    $null = Invoke-Synthetic 'Windows tests' "'@@crackdown-plan|1'; '@@crackdown-result|windows|passed|1|twin_tests|$winLogLiteral|'" 120 'WINDOWS' (Get-TestsValidationJudge)
+    $null = Invoke-Synthetic 'Linux build' "'ninja: build stopped: subcommand failed.'; exit 1" 120 'LINUX' (Get-BlockedValidationJudge)
+    $null = Invoke-Synthetic 'Linux tests' "'@@crackdown-plan|1'; '@@crackdown-result|linux|failed|1|twin_tests|$linLogLiteral|exit code 1'; exit 1" 120 'LINUX' (Get-TestsValidationJudge)
+    $code = Complete-Validation
+    $null = Stop-Capture
+    $summary = Read-Text (Join-Path $logs 'latest\summary.txt')
+    $json = Get-Content -Raw -LiteralPath (Join-Path $logs 'latest\summary.json') | ConvertFrom-Json
+    $twins = @($json.steps | Where-Object { $_.name -eq 'twin_tests' })
+    Check ($twins.Count -eq 2 -and $twins[0].stage -eq 'WINDOWS' -and $twins[1].stage -eq 'LINUX' -and $twins[0].log -ne $twins[1].log) 'a group of the same name keeps one result and one log per platform'
+    Check ($twins[0].status -eq 'passed' -and $twins[1].status -eq 'failed' -and $twins[1].failures.Count -ge 1) 'the Linux failure does not hide behind the Windows pass'
+    Check ($summary.Contains('Groups: 2 | PASS 1 | FAIL 1') -and $json.totals.failedSteps -eq 1) 'groups and failed steps are counted apart'
+    Check ($summary.Contains('FAILED (2): 1 test group(s), 1 build or setup step(s)') -and $summary.Contains('Build or setup steps (1)') -and $summary.Contains('Test groups (1)')) 'the failed list tells test groups from build steps'
+    Check ($summary.Contains('[LINUX] twin_tests: FAILED') -and $summary.Contains('Failed build or setup steps (not counted as groups): 1 (Linux build)')) 'the platform and the build failure are named'
+    Check ((ConvertFrom-WslLogPath 'linux' '/mnt/s/out/logs/run_001/suites/linux/a_tests.log') -eq 'S:\out\logs\run_001\suites\linux\a_tests.log') 'a WSL log path becomes the Windows path'
+    Check ((ConvertFrom-WslLogPath 'windows' 'C:\a\b.log') -eq 'C:\a\b.log' -and (ConvertFrom-WslLogPath 'linux' '') -eq '') 'other log paths are kept'
     # A script that dies before its groups: the step is the failure and its errors are shown.
     Start-Capture
     Start-Validation 'Crackdown tests' 'test.ps1' @('Tests') $false $logs
@@ -195,10 +221,24 @@ exit 1
     Start-Validation 'Crackdown tests' 'test.ps1' @('Tests') $false $logs
     $step = New-ValidationStep 'Tests' 'WINDOWS'
     $script:Validation.Current = $step
-    Check ((Get-ValidationPercent) -eq 0) 'no percentage is invented before there are counts'
+    Check ((Get-ValidationPercent) -eq -1 -and (Get-ValidationProgressLines).Bar.Contains('working')) 'no percentage is invented before there are counts: an activity bar shows instead'
     Add-ValidationLine $step '==> Building 1 test target(s) in X (-j 4)'
     Add-ValidationLine $step '[134/200] Building CXX object a.obj'
     Check ((Get-ValidationPercent) -eq 67 -and $step.Phase -eq 'Compile') 'ninja task counts give a real percentage during the compile'
+    $prepare = New-ValidationStep 'Prepare check' 'LINUX'
+    $script:Validation.Current = $prepare
+    Add-ValidationLine $prepare '==> Installing ReXGlue SDK 0.15.0 (linux-amd64)'
+    Check ($prepare.Phase -eq 'Prepare' -and (Get-ValidationPercent) -eq -1) 'the preparation of the SDK is a phase without an invented percentage'
+    Add-ValidationLine $prepare '@@crackdown-heartbeat|extracting the SDK archive'
+    $beat = (Get-ValidationProgressLines).Running
+    Check ($beat -like '*extracting the SDK archive*' -and $beat -like '*in this phase*') 'a heartbeat names what the silent operation is doing and for how long'
+    Add-ValidationLine $prepare '==> Applying 144 ReXGlue patches'
+    Check ($prepare.Phase -eq 'Patch' -and $prepare.Beat -eq '') 'the patch phase follows and clears the heartbeat'
+    Add-ValidationLine $prepare '==> Configuring the ReXGlue runtime'
+    Add-ValidationLine $prepare '[10/40] Building CXX object b.o'
+    Check ((Get-ValidationPercent) -eq 25 -and $prepare.Phase -eq 'Compile') 'the Ninja count of the Linux build gives a real percentage'
+    $prepare.Writer.Dispose()
+    $script:Validation.Current = $step
     Add-ValidationLine $step '[200/200] Running every benchmark'
     Add-ValidationLine $step 'Fetch gather batch      100      5      1.2 ms'
     $lines = Get-ValidationProgressLines
@@ -218,6 +258,15 @@ exit 1
     Check ($lines.Bar.Contains('Tests') -and $lines.Bar.Contains('20%') -and $lines.Bar.Contains('2/10 groups')) 'the area shows phase, percent and groups done'
     Check ($lines.Running -eq 'Running: alpha_tests' -and $lines.Time.Contains('ETA 5m 00s') -and $lines.Time.Contains('Finish 16:55')) 'the area shows the running group, ETA and finish'
     Check ($lines.Counters.Pass -eq 1 -and $lines.Counters.Fail -eq 1) 'the area counts passed and failed groups'
+    Add-ValidationLine $step '@@crackdown-running|beta_tests'
+    Add-ValidationLine $step '@@crackdown-running|gamma_tests'
+    $lines = Get-ValidationProgressLines
+    Check ($lines.Running -eq 'Running: alpha_tests +2 (3 running)') 'the area counts the groups running at once'
+    Add-ValidationLine $step '@@crackdown-result|windows|passed|1|alpha_tests||'
+    Add-ValidationLine $step '@@crackdown-result|windows|passed|1|beta_tests||'
+    $lines = Get-ValidationProgressLines
+    Check ($lines.Running -eq 'Running: gamma_tests') 'a finished group leaves the running list'
+    Add-ValidationLine $step '@@crackdown-result|windows|passed|1|gamma_tests||'
     $script:Validation.Current = $null
     Complete-ValidationStep $step 'failed' 'exit code 1' 1
     $null = Complete-Validation
@@ -319,9 +368,9 @@ exit 1
     Check (@($markers | Where-Object { $_ -like '@@crackdown-result|windows|skipped|*|group manual|*|manual/graphical test' }).Count -eq 1) 'a manual group is reported skipped with its reason'
     Check (@($markers | Where-Object { $_ -like '*|forged|*' }).Count -eq 0) 'a suite cannot forge a result line'
     Check (@($markers | Where-Object { $_ -like '@@crackdown-eta|*' }).Count -ge 1) 'the estimate is sent for the parent'
-    Check ((Read-Text (Join-Path $work 'suites\group_fails.log')).Contains('FAIL: value')) 'each group has its own log'
-    Check ((Read-Text (Join-Path $work 'suites\group_hangs.log')).Contains('TIMEOUT: no result within 4 s')) 'a timeout is in the group log'
-    Check ((Split-Path (Get-SuiteLogPath '..\..\evil name') -Parent) -eq (Join-Path $work 'suites')) 'a group name cannot leave the suite folder'
+    Check ((Read-Text (Join-Path $work 'suites\windows\group_fails.log')).Contains('FAIL: value')) 'each group has its own log'
+    Check ((Read-Text (Join-Path $work 'suites\windows\group_hangs.log')).Contains('TIMEOUT: no result within 4 s')) 'a timeout is in the group log'
+    Check ((Split-Path (Get-SuiteLogPath '..\..\evil name') -Parent) -eq (Join-Path $work 'suites\windows')) 'a group name cannot leave the Windows suite folder'
 
     # The share file: one ZIP in the run folder for every end of a run, with the logs and the facts of the environment, and
     # without secrets or anything of the game or the player.

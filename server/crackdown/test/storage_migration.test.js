@@ -103,6 +103,7 @@ test('a database written by a newer Worker is refused instead of being changed',
 
 test('bans and the audit trail persist across restarts; the audit keeps its newest rows only', () => withFolder((file) => {
   const env = makeHub({ db: file });
+  env.host.sql.run('PRAGMA synchronous = OFF');
   const a = greeted(env, 1);
   env.hub.adminSetBanned(a.who.player, true);
   for (let i = 0; i < 510; i++) env.hub.audit('session_end', 'abcdef012345');

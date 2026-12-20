@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Builds the ReXGlue Linux runtime from the pinned source with this project's patches and installs it into an extracted
-# linux-amd64 SDK folder: the libraries baseline.env lists (Release and RelWithDebInfo). The patches and baseline.env are
-# in patches/rexglue-sdk (tools/rexglue-stack.sh).
+# linux-amd64 SDK folder: the libraries baseline.env lists, of the one configuration asked for (Release by default, or
+# RelWithDebInfo); the other configuration stays as it was and is built when something asks for it. The patches and
+# baseline.env are in patches/rexglue-sdk (tools/rexglue-stack.sh).
 # tools/build.sh and tools/package-linux.sh run this themselves, and the CMake build checks the SDK with --check; see
 # docs/build-workflow.md.
 #
-#   tools/build-patched-rexruntime.sh SDK_DIR [WORK_DIR]    build and install (network needed the first time)
+#   tools/build-patched-rexruntime.sh SDK_DIR [WORK_DIR] [--config CONFIG]   build and install one configuration (network needed the first time)
 #   tools/build-patched-rexruntime.sh --check SDK_DIR [--config CONFIG] [--staged DIR]   verify only
 #   tools/build-patched-rexruntime.sh --reconcile-staged SDK_DIR CONFIG DIR [--root ROOT]   remove other configurations' libraries, restage
 #   tools/build-patched-rexruntime.sh --list                print the patches applied here, in order, and the fingerprint
+#   tools/build-patched-rexruntime.sh --layout              print the libraries of each configuration and the patched headers
+#   tools/build-patched-rexruntime.sh --record SDK_DIR CONFIG   record the CONFIG libraries now in SDK_DIR (the installer's last step, for tests)
 #   tools/build-patched-rexruntime.sh --stress SDK_DIR BUILD_DIR   run the allocator stress test (see below)
 #   tools/build-patched-rexruntime.sh --loader-test SDK_DIR BUILD_DIR   run the RenderDoc detection test (see below)
 #
@@ -34,6 +37,11 @@ CC=clang-20
 CXX=clang++-20
 BUILD_FLAGS=-march=x86-64-v2
 LINK_RPATH='$ORIGIN:$ORIGIN/../lib'
+# The libstdc++ release the stock package records (lib/cmake/rexglue/rexglueConfig.cmake). Its find_package pins the
+# project to it, so the rebuilt libraries must use the same headers: clang would otherwise take the newest GCC install
+# and the executable and the libraries would carry different std::format vtables (issue #39).
+LIBSTDCXX_RELEASE=13
+GCC_INSTALL_DIR="/usr/lib/gcc/x86_64-linux-gnu/$LIBSTDCXX_RELEASE"
 BUILD_CONFIGS=(RelWithDebInfo Release)
 # Libraries a ReXGlue library may need besides the ones this script manages.
 SYSTEM_NEEDED=(libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1
@@ -121,6 +129,7 @@ inputs_sha() {  # everything the installed files are built from
     echo "compiler=$(compiler)"
     echo "build_flags=$BUILD_FLAGS"
     echo "link_rpath=$LINK_RPATH"
+    echo "libstdcxx=$LIBSTDCXX_RELEASE"
     echo "stock_files=$(grep -E '^SHA256_lib/lib' "$BASELINE_FILE" | tr -d '\r' | LC_ALL=C sort | text_sha)"
     echo "build_targets=$(join_by , "${BUILD_TARGETS[@]}")"
     echo "build_configs=$(join_by , "${BUILD_CONFIGS[@]}")"
@@ -150,6 +159,12 @@ lib_config() {  # lib
   esac
 }
 built_lib() { echo "$SRC/out/linux-amd64/$(lib_config "$1")/$(basename "$1")"; }
+config_libs() {  # CONFIG: the managed libraries of one configuration
+  local lib
+  for lib in "${LIBS[@]}"; do
+    [ "$(lib_config "$lib")" != "$1" ] || echo "$lib"
+  done
+}
 
 inputs_change() {  # stamp: which inputs differ from the ones the stamp was written for
   local old current added removed name
@@ -180,14 +195,23 @@ sdk_identity_problems() {  # SDK_DIR
   elif [ -n "$versions" ] && [ "$versions" != "$SDK_VERSION" ]; then
     echo "  wrong ReXGlue baseline: $sdk holds ReXGlue $versions; patches/rexglue-sdk pins $SDK_VERSION"
   fi
+  local recorded
+  recorded="$(libstdcxx_release_of "$sdk/lib/cmake/rexglue/rexglueConfig.cmake")"
+  [ "$recorded" = "$LIBSTDCXX_RELEASE" ] ||
+    echo "  $sdk records libstdc++ '${recorded}', but the runtime is built against libstdc++ $LIBSTDCXX_RELEASE (LIBSTDCXX_RELEASE in tools/build-patched-rexruntime.sh)"
+}
+libstdcxx_release_of() {  # CONFIG_FILE: the libstdc++ release a rexglueConfig.cmake records, empty when none
+  [ -f "$1" ] || return 0
+  tr -d '\r' < "$1" | sed -n 's/^set(REXGLUE_LIBSTDCXX_RELEASE "\([0-9]*\)")$/\1/p' | head -n 1 || true
 }
 
 # The imported SDL3::SDL3-shared target links the versioned file, and the stock archive holds that name and libSDL3.so as
 # copies of libSDL3.so.0, not links. They stay stock unless they follow the rebuilt libSDL3.so.0, and a stock one needs a
 # newer glibc than the one the runtime is built on.
-sdl3_aliases() {  # SDK_DIR: "ALIAS_PATH MAIN_LEAF" for every other name the SDK's SDL3 files carry
+sdl3_aliases() {  # SDK_DIR [CONFIG]: "ALIAS_PATH MAIN_LEAF" for every other name the SDK's SDL3 files carry
   local sdk="$1" suffix path
   for suffix in "" rd; do
+    case "${2:-}:$suffix" in Release:rd | RelWithDebInfo:) continue ;; esac
     [ -f "$sdk/lib/libSDL3$suffix.so.0" ] || continue
     for path in "$sdk/lib/libSDL3$suffix.so" "$sdk"/lib/libSDL3$suffix.so.[0-9]*.[0-9]*.[0-9]*; do
       { [ -e "$path" ] || [ -L "$path" ]; } && echo "$path libSDL3$suffix.so.0"
@@ -196,13 +220,13 @@ sdl3_aliases() {  # SDK_DIR: "ALIAS_PATH MAIN_LEAF" for every other name the SDK
   return 0
 }
 
-check_stamp() {  # SDK_DIR
-  local sdk="$1" stamp="$1/$STAMP_NAME" problems=0 lib actual line identity listed leaf
+check_stamp() {  # SDK_DIR [CONFIG]: the libraries of CONFIG (Release by default) are the patched build; the other configuration is not looked at
+  local sdk="$1" config="${2:-Release}" stamp="$1/$STAMP_NAME" problems=0 lib actual line identity listed leaf parts
   command -v "$CXX" >/dev/null || { echo "  $CXX not found" >&2; return 1; }
   identity="$(sdk_identity_problems "$sdk")"
   if [ -n "$identity" ]; then echo "$identity" >&2; return 1; fi
   if [ ! -f "$stamp" ]; then
-    echo "  ReXGlue $SDK_VERSION patched runtime is not built yet: $STAMP_NAME is missing in $sdk (run tools/build-patched-rexruntime.sh $sdk)" >&2
+    echo "  ReXGlue $SDK_VERSION patched runtime is not built yet: $STAMP_NAME is missing in $sdk (run tools/build-patched-rexruntime.sh $sdk --config $config)" >&2
     return 1
   fi
   while IFS= read -r line; do
@@ -215,8 +239,8 @@ check_stamp() {  # SDK_DIR
     { echo "  libraries were not built from ReXGlue $SDK_TAG ($SDK_COMMIT)" >&2; problems=1; }
   [ "$(sed -n 's/^inputs_sha256=//p' "$stamp")" = "$(inputs_sha)" ] ||
     { echo "  libraries were built from other inputs than the current ones ($(inputs_change "$stamp"))" >&2; problems=1; }
-  for lib in "${LIBS[@]}"; do
-    grep -q "^[0-9a-f]\{64\}  $lib\$" "$stamp" || { echo "  $lib is not in $STAMP_NAME" >&2; problems=1; continue; }
+  for lib in $(config_libs "$config"); do
+    grep -q "^[0-9a-f]\{64\}  $lib\$" "$stamp" || { echo "  $lib is not in $STAMP_NAME: the $config runtime is not built yet" >&2; problems=1; continue; }
     [ -f "$sdk/$lib" ] || { echo "  missing: $lib" >&2; problems=1; continue; }
     actual="$(sha "$sdk/$lib")"
     grep -qx "$actual  $lib" "$stamp" || { echo "  $lib does not match the patched build" >&2; problems=1; }
@@ -227,21 +251,48 @@ check_stamp() {  # SDK_DIR
   while read -r alias main; do
     [ -n "$alias" ] || continue
     [ "$(sha "$alias")" = "$(sha "$sdk/lib/$main")" ] ||
-      { echo "  ${alias#"$sdk"/} is not the rebuilt $main (run tools/build-patched-rexruntime.sh $sdk)" >&2; problems=1; }
-  done < <(sdl3_aliases "$sdk")
+      { echo "  ${alias#"$sdk"/} is not the rebuilt $main (run tools/build-patched-rexruntime.sh $sdk --config $config)" >&2; problems=1; }
+  done < <(sdl3_aliases "$sdk" "$config")
   for leaf in $(header_leaves); do
     grep -q "^[0-9a-f]\{64\}  $leaf\$" "$stamp" || { echo "  header $leaf is not in $STAMP_NAME" >&2; problems=1; continue; }
     [ -f "$sdk/$leaf" ] || { echo "  missing header: $leaf" >&2; problems=1; continue; }
     grep -qx "$(sha "$sdk/$leaf")  $leaf" "$stamp" || { echo "  header $leaf does not match the patched build" >&2; problems=1; }
   done
   listed="$(sed -n 's/^[0-9a-f]\{64\}  //p' "$stamp" | LC_ALL=C sort)"
+  parts=" ${LIBS[*]} $(header_leaves | tr '\n' ' ')"
   for leaf in $listed; do
-    case " ${LIBS[*]} $(header_leaves | tr '\n' ' ')" in
+    case "$parts" in
       *" $leaf "*) ;;
       *) echo "  $STAMP_NAME lists $leaf, which is not part of this runtime" >&2; problems=1 ;;
     esac
   done
   return "$problems"
+}
+
+# The recorded lines of the other configuration's libraries, while their files are still the ones built from these inputs.
+kept_stamp_lines() {  # SDK_DIR CONFIG
+  local sdk="$1" lib recorded
+  [ -f "$sdk/$STAMP_NAME" ] && [ "$(sed -n 's/^inputs_sha256=//p' "$sdk/$STAMP_NAME")" = "$(inputs_sha)" ] || return 0
+  for lib in "${LIBS[@]}"; do
+    [ "$(lib_config "$lib")" != "$2" ] || continue
+    recorded="$(awk -v lib="$lib" '$2 == lib { print $1 }' "$sdk/$STAMP_NAME")"
+    if [ -n "$recorded" ] && [ -f "$sdk/$lib" ] && [ "$(sha "$sdk/$lib")" = "$recorded" ]; then echo "$recorded  $lib"; fi
+  done
+}
+write_stamp() {  # SDK_DIR CONFIG KEPT_LINES: the libraries of CONFIG as they are in SDK_DIR, then the kept lines
+  local sdk="$1" lib leaf
+  {
+    echo "sdk_version=$SDK_VERSION"
+    echo "sdk_commit=$SDK_COMMIT"
+    echo "inputs_sha256=$(inputs_sha)"
+    echo "compiler=$(compiler)"
+    echo "patch_sha256=$(patch_set_sha)"
+    echo "patches=$(patch_names)"
+    echo "layout=modular"
+    for lib in $(config_libs "$2"); do echo "$(sha "$sdk/$lib")  $lib"; done
+    [ -z "$3" ] || echo "$3"
+    for leaf in $(header_leaves); do echo "$(sha "$sdk/$leaf")  $leaf"; done
+  } > "$sdk/$STAMP_NAME"
 }
 
 check_staged() {  # SDK_DIR CONFIG DIR: DIR holds the SDK's runtime libraries of CONFIG, and none of another configuration
@@ -266,16 +317,51 @@ check_staged() {  # SDK_DIR CONFIG DIR: DIR holds the SDK's runtime libraries of
   return "$problems"
 }
 
+# Prints the canonical <UB_WORK root>/crackdown/<UB_CONFIG> folder of the ub-run that started this process; refuses any other
+# (symlinks, another owner, the repository or its ancestors).
+authorized_build_workspace() {
+  local realroot="$1" work real owner
+  [ -n "${UB_RUN_ID:-}" ] && [ -n "${UB_WORK:-}" ] || { echo "no build workspace is authorized: this is not a build runner run" >&2; return 1; }
+  [ "${UB_PROJECT:-}" = crackdown ] && [ -n "${UB_CONFIG:-}" ] || { echo "the build workspace does not belong to crackdown" >&2; return 1; }
+  work="$UB_WORK"
+  case "$work" in /*) ;; *) echo "the build workspace path is not absolute: $work" >&2; return 1 ;; esac
+  real="$(realpath -e -- "$work" 2>/dev/null)" || { echo "the build workspace is missing: $work" >&2; return 1; }
+  [ "$real" = "$(realpath -sm -- "$work")" ] || { echo "the build workspace is behind a link: $work" >&2; return 1; }
+  case "$real" in */.git | */.git/* | */.claude | */.claude/*) echo "the build workspace is a protected folder: $real" >&2; return 1 ;; esac
+  [ "$(basename "$real")" = "$UB_CONFIG" ] && [ "$(basename "$(dirname "$real")")" = crackdown ] ||
+    { echo "the build workspace is not <work root>/crackdown/$UB_CONFIG: $real" >&2; return 1; }
+  [ "$(dirname "$(dirname "$real")")" != / ] || { echo "the build workspace has no work root: $real" >&2; return 1; }
+  owner="$(stat -c %u -- "$real" 2>/dev/null)" || return 1
+  [ "$owner" = "$(id -u)" ] || { echo "the build workspace belongs to another user: $real" >&2; return 1; }
+  case "$real/" in "$realroot"/*) echo "the build workspace is inside the repository: $real" >&2; return 1 ;; esac
+  case "$realroot/" in "$real"/*) echo "the build workspace is an ancestor of the repository: $real" >&2; return 1 ;; esac
+  echo "$real"
+}
+
 reconcile_staged() {  # SDK_DIR CONFIG DIR ROOT: DIR keeps the program and its settings; only the runtime libraries change
-  local sdk="$1" config="$2" dir="$3" root="$4" real realroot realsdk rel expected other name
+  local sdk="$1" config="$2" dir="$3" root="$4" real realroot realsdk base workspace home rel expected other name
   [ -n "$dir" ] || fail "refusing to reconcile the staging folder: the path is empty"
   case "$dir" in /*) ;; *) fail "refusing to reconcile the staging folder: the path is not absolute: $dir" ;; esac
   real="$(realpath -e -- "$dir" 2>/dev/null)" || fail "refusing to reconcile a missing folder: $dir"
   [ "$real" = "$(realpath -sm -- "$dir")" ] || fail "refusing to reconcile a folder behind a link: $dir"
   realroot="$(realpath -e -- "$root" 2>/dev/null)" || fail "refusing to reconcile: the repository root is missing: $root"
   [ "$realroot" != / ] || fail "refusing to reconcile: the repository root is /"
-  case "$real/" in "$realroot"/?*) ;; *) fail "refusing to reconcile the staging folder outside the repository: $real" ;; esac
-  rel="${real#"$realroot"/}"
+  base="$realroot"
+  case "$real/" in
+    "$realroot"/?*) ;;
+    *)
+      workspace="$(authorized_build_workspace "$realroot" 2>&1)" ||
+        fail "refusing to reconcile the staging folder outside the repository ($workspace): $real"
+      case "$real/" in
+        "$workspace"/?*) ;;
+        *) fail "refusing to reconcile the staging folder outside the repository and its build workspace $workspace: $real" ;;
+      esac
+      home="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$real/CMakeCache.txt" 2>/dev/null | head -n 1)"
+      { [ -n "$home" ] && [ "$(realpath -e -- "$home" 2>/dev/null)" = "$realroot" ]; } ||
+        fail "refusing to reconcile the staging folder outside the repository: its CMake cache does not belong to $realroot: $real"
+      base="$workspace" ;;
+  esac
+  rel="${real#"$base"/}"
   case "/$rel/" in */.git/* | */.claude/*) fail "refusing to reconcile a protected folder: $real" ;; esac
   realsdk="$(realpath -sm -- "$sdk")"
   case "$real/" in "$realsdk"/*) fail "refusing to reconcile the SDK folder: $real" ;; esac
@@ -299,6 +385,66 @@ reconcile_staged() {  # SDK_DIR CONFIG DIR ROOT: DIR keeps the program and its s
     cmp -s "$sdk/lib/$name" "$real/$name" || { cp -L -- "$sdk/lib/$name" "$real/$name"; echo "Restaged $name from the SDK"; }
   done
 }
+
+# The stamp holds the series and the content of every changed file: a workspace another series touched is patched again, a
+# right one is left alone so its file times, and the build objects, stay valid.
+SERIES_STAMP_NAME=crackdown-patch-series.linux.stamp
+series_sha() {
+  { echo "$SDK_COMMIT"; local name; for name in "${PATCHES[@]}"; do echo "$name $(sha "$PATCH_DIR/$name")"; done; } | text_sha
+}
+workspace_changes_sha() {  # the files of SRC and its submodules that differ from the pinned commit, outside out/
+  local folder file
+  {
+    while IFS= read -r folder; do
+      while IFS= read -r -d '' file; do
+        case "$file" in out/*) continue ;; esac
+        if [ -f "$folder/$file" ]; then echo "$folder/$file $(sha "$folder/$file")"; else echo "$folder/$file deleted"; fi
+      done < <(git -C "$folder" ls-files -m -d -o --exclude-standard -z 2>/dev/null)
+    done < <({ echo "$SRC"; git -C "$SRC" submodule foreach --quiet --recursive 'echo "$toplevel/$sm_path"' 2>/dev/null; })
+  } | LC_ALL=C sort | text_sha
+}
+series_current() {
+  [ -f "$SRC/out/$SERIES_STAMP_NAME" ] && [ "$(cat "$SRC/out/$SERIES_STAMP_NAME")" = "$(series_sha) $(workspace_changes_sha)" ]
+}
+prepare_source() {  # SRC: fetch the pinned source when it is missing, then apply the patch series unless it is applied
+  if [ -e "$SRC" ] && [ ! -d "$SRC/.git" ] && [ -n "$(ls -A "$SRC" 2>/dev/null)" ]; then
+    fail "$SRC is not empty and is not a git checkout; nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override"
+  fi
+  if [ ! -d "$SRC/.git" ]; then
+    echo "==> Fetching ReXGlue $SDK_TAG (network)"
+    mkdir -p "$(dirname "$SRC")"
+    rexglue_with_heartbeat "cloning ReXGlue and its submodules" git clone --branch "$SDK_TAG" --depth 1 --recurse-submodules --shallow-submodules --jobs 8 "$SDK_REPO" "$SRC"
+  fi
+  local commit
+  commit="$(git -C "$SRC" rev-parse HEAD)"
+  [ "$commit" = "$SDK_COMMIT" ] ||
+    fail "$SRC is at $commit; expected $SDK_TAG $SDK_COMMIT. Nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override so the build uses its own workspace under out/"
+  if series_current; then
+    echo "ReXGlue source $SRC already has the ${#PATCHES[@]} patches applied"
+    return 0
+  fi
+  echo "==> Applying ${#PATCHES[@]} ReXGlue patches"
+  # Another branch may have left other patches in the tree, in any tracked file.
+  git -C "$SRC" checkout -- .
+  # Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
+  git -C "$SRC" submodule foreach --quiet --recursive 'git checkout -- .'
+  git -C "$SRC" clean -fdq -- src include tests cmake
+  local name
+  for name in "${PATCHES[@]}"; do
+    git -C "$SRC" apply --check "$PATCH_DIR/$name" || fail "$name no longer applies to ReXGlue $SDK_TAG"
+    git -C "$SRC" apply "$PATCH_DIR/$name"
+  done
+  mkdir -p "$SRC/out"
+  echo "$(series_sha) $(workspace_changes_sha)" >"$SRC/out/$SERIES_STAMP_NAME"
+}
+
+if [ "${1:-}" = --prepare-source ]; then
+  [ $# -le 2 ] || fail "usage: $0 --prepare-source [WORK_DIR]"
+  for tool in git sha256sum; do command -v "$tool" >/dev/null || fail "$tool not found"; done
+  SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE" "${2:-}")" || exit 1
+  prepare_source
+  exit 0
+fi
 
 stock_zip() { echo "$(dirname "$1")/rexglue-sdk-$SDK_VERSION-linux-amd64.zip"; }
 stock_file() {  # SDK_DIR LEAF OUT_FILE: one stock release file, from the SDK download kept beside SDK_DIR
@@ -330,6 +476,21 @@ if [ "${1:-}" = --reconcile-staged ]; then
   exit 0
 fi
 
+if [ "${1:-}" = --layout ]; then
+  for lib in "${LIBS[@]}"; do echo "lib $(lib_config "$lib") $lib"; done
+  for leaf in $(header_leaves); do echo "header $leaf"; done
+  exit 0
+fi
+
+if [ "${1:-}" = --record ]; then
+  [ $# -eq 3 ] || fail "usage: $0 --record SDK_DIR CONFIG"
+  case "$3" in Release | RelWithDebInfo) ;; *) fail "unknown configuration '$3'" ;; esac
+  kept="$(kept_stamp_lines "$2" "$3")"
+  write_stamp "$2" "$3" "$kept"
+  check_stamp "$2" "$3"
+  exit 0
+fi
+
 if [ "${1:-}" = --list ]; then
   printf '%s\n' "${PATCHES[@]}"
   echo "fingerprint $(inputs_sha)"
@@ -352,10 +513,10 @@ if [ "${1:-}" = --check ]; then
   done
   case "$CONFIG" in Debug | RelWithDebInfo | Release) ;; *) fail "unknown configuration '$CONFIG'" ;; esac
   problems=0
-  if [ "$CONFIG" != Debug ]; then check_stamp "$SDK" || problems=1; fi
+  if [ "$CONFIG" != Debug ]; then check_stamp "$SDK" "$CONFIG" || problems=1; fi
   if [ -n "$STAGED" ]; then check_staged "$SDK" "$CONFIG" "$STAGED" || problems=1; fi
   [ "$problems" = 0 ] ||
-    fail "$SDK or the build folder does not hold this branch's ReXGlue runtime ($CONFIG); run tools/build.sh, or tools/build-patched-rexruntime.sh $SDK"
+    fail "$SDK or the build folder does not hold this branch's ReXGlue runtime ($CONFIG); run tools/build.sh, or tools/build-patched-rexruntime.sh $SDK --config $CONFIG"
   [ "$CONFIG" = Debug ] || echo "ReXGlue patches: current (${#PATCHES[@]} patches, fingerprint $(inputs_sha | cut -c1-12))"
   exit 0
 fi
@@ -412,55 +573,67 @@ if [ "${1:-}" = --stress ]; then
   exit 0
 fi
 
-SDK="${1:-}"
+INSTALL_CONFIG=Release
+positional=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) INSTALL_CONFIG="${2:?--config needs a configuration}"; shift ;;
+    *) positional+=("$1") ;;
+  esac
+  shift
+done
+case "$INSTALL_CONFIG" in
+  Release | RelWithDebInfo) ;;
+  Debug) fail "the Debug libraries stay stock; nothing is built for Debug" ;;
+  *) fail "unknown configuration '$INSTALL_CONFIG'" ;;
+esac
+SDK="${positional[0]:-}"
 [ -n "$SDK" ] && [ -d "$SDK/lib/cmake/rexglue" ] ||
-  fail "usage: $0 SDK_DIR [WORK_DIR] (SDK_DIR is the extracted linux-amd64 SDK)"
-SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE" "${2:-}")" || exit 1
+  fail "usage: $0 SDK_DIR [WORK_DIR] [--config Release|RelWithDebInfo] (SDK_DIR is the extracted linux-amd64 SDK)"
+SRC="$(rexglue_sdk_workspace "$ROOT" "$BASELINE_FILE" "${positional[1]:-}")" || exit 1
+mapfile -t INSTALL_LIBS < <(config_libs "$INSTALL_CONFIG")
 
 for tool in git "$CC" "$CXX" cmake ninja sha256sum readelf; do
   command -v "$tool" >/dev/null || fail "$tool not found"
 done
 identity="$(sdk_identity_problems "$SDK")"
 [ -z "$identity" ] || { echo "$identity" >&2; fail "$SDK is not the ReXGlue $SDK_VERSION SDK these patches build against"; }
+[ -f "$GCC_INSTALL_DIR/crtbeginS.o" ] && [ -d "/usr/include/c++/$LIBSTDCXX_RELEASE" ] ||
+  fail "$GCC_INSTALL_DIR is not a complete GCC $LIBSTDCXX_RELEASE install: install g++-$LIBSTDCXX_RELEASE and libstdc++-$LIBSTDCXX_RELEASE-dev (tools/setup-linux-build-env.sh)"
 
-if [ -e "$SRC" ] && [ ! -d "$SRC/.git" ] && [ -n "$(ls -A "$SRC" 2>/dev/null)" ]; then
-  fail "$SRC is not empty and is not a git checkout; nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override"
-fi
-if [ ! -d "$SRC/.git" ]; then
-  echo "== Fetching ReXGlue $SDK_TAG from $SDK_REPO (network) into $SRC"
-  mkdir -p "$(dirname "$SRC")"
-  git clone --branch "$SDK_TAG" --depth 1 --recurse-submodules --shallow-submodules --jobs 8 "$SDK_REPO" "$SRC"
-fi
-COMMIT="$(git -C "$SRC" rev-parse HEAD)"
-[ "$COMMIT" = "$SDK_COMMIT" ] ||
-  fail "$SRC is at $COMMIT; expected $SDK_TAG $SDK_COMMIT. Nothing was changed. Remove the WORK_DIR or CRACKDOWN_SDK_SOURCE override so the build uses its own workspace under out/"
+prepare_source
 
-echo "== Patch ($(patch_names))"
-# Another branch may have left other patches in the tree, in any tracked file.
-git -C "$SRC" checkout -- .
-# Patches reach into submodule files (SDL3, glslang), which the checkout above does not reset.
-git -C "$SRC" submodule foreach --quiet --recursive 'git checkout -- .'
-git -C "$SRC" clean -fdq -- src include tests cmake
-for name in "${PATCHES[@]}"; do
-  git -C "$SRC" apply --check "$PATCH_DIR/$name" || fail "$name no longer applies to ReXGlue $SDK_TAG"
-  git -C "$SRC" apply "$PATCH_DIR/$name"
-done
-
-echo "== Build ${BUILD_TARGETS[*]} (${BUILD_CONFIGS[*]})"
+echo "==> Configuring the ReXGlue runtime"
 # -ffile-prefix-map keeps the build folder out of the libraries' log strings; the RUNPATH is the stock libraries'
 # instead of the build folder and the empty entries CMake would add.
 FLAGS="$BUILD_FLAGS -ffile-prefix-map=$SRC=."
-EXTRA=(-DREXGLUE_BUILD_TESTS=OFF)
+# glslang is pinned third-party code that calls FindPythonInterp, which CMP0148 removes (the Windows build avoids it with patch
+# 0165); the hook gives that one call the old behaviour. Its CMake 2.8 minimum also draws one deprecation notice, the only
+# message filtered out of the configure output.
+# SDL3's newer Wayland protocol files use attributes an older wayland-scanner does not declare; the wrapper (used only when the
+# host has the scanner, so SDL still drops Wayland on a host without it) hides that one report and nothing else.
+GLSLANG_HOOK="$SRC/out/glslang-hook.cmake"
+mkdir -p "$SRC/out"
+rexglue_glslang_hook_file "$GLSLANG_HOOK"
+EXTRA=(-DREXGLUE_BUILD_TESTS=OFF "-DREXGLUE_GCC_INSTALL_DIR=$GCC_INSTALL_DIR" "-DCMAKE_PROJECT_glslang_INCLUDE=$GLSLANG_HOOK")
+if command -v wayland-scanner >/dev/null 2>&1; then
+  WAYLAND_COMPAT="$SRC/out/wayland-scanner-compat"
+  install -m 755 "$ROOT/tools/wayland-scanner-compat.sh" "$WAYLAND_COMPAT"
+  EXTRA+=("-DWAYLAND_SCANNER=$WAYLAND_COMPAT")
+fi
 (
   cd "$SRC"
-  cmake --preset linux-amd64 "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" \
+  rexglue_with_heartbeat "configuring the ReXGlue runtime" cmake --preset linux-amd64 "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" \
     "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" -DCMAKE_SKIP_RPATH=ON \
-    "-DCMAKE_SHARED_LINKER_FLAGS=-pthread -Wl,-rpath,'$LINK_RPATH'" -DCMAKE_EXE_LINKER_FLAGS=-pthread "${EXTRA[@]}" >/dev/null
-  for config in "${BUILD_CONFIGS[@]}"; do
-    cmake --build out/build/linux-amd64 --config "$config" --target "${BUILD_TARGETS[@]}" --parallel
-  done
+    "-DCMAKE_SHARED_LINKER_FLAGS=-pthread -Wl,-rpath,'$LINK_RPATH'" -DCMAKE_EXE_LINKER_FLAGS=-pthread "${EXTRA[@]}" \
+    2> >(rexglue_filter_glslang_notice >&2) >/dev/null
+  echo "==> Building the ReXGlue runtime ($INSTALL_CONFIG)"
+  rexglue_with_heartbeat "building the ReXGlue runtime ($INSTALL_CONFIG)" cmake --build out/build/linux-amd64 --config "$INSTALL_CONFIG" --target "${BUILD_TARGETS[@]}" --parallel
 )
-for lib in "${LIBS[@]}"; do
+built_release="$(libstdcxx_release_of "$SRC/out/build/linux-amd64/rexglueConfig.cmake")"
+[ "$built_release" = "$LIBSTDCXX_RELEASE" ] ||
+  fail "the ReXGlue build used libstdc++ '${built_release}', not $LIBSTDCXX_RELEASE ($SRC/out/build/linux-amd64/rexglueConfig.cmake)"
+for lib in "${INSTALL_LIBS[@]}"; do
   BUILT="$(built_lib "$lib")"
   [ -f "$BUILT" ] || fail "ReXGlue build output is missing $BUILT"
   if is_patched_lib "$lib"; then
@@ -485,29 +658,20 @@ for lib in "${LIBS[@]}"; do
   done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<< "$DYNAMIC")
 done
 
+KEPT="$(kept_stamp_lines "$SDK" "$INSTALL_CONFIG")"
 rm -f "$SDK/$STAMP_NAME"
 # --remove-destination replaces the symbolic links the SDK archive holds instead of writing through them.
-for lib in "${LIBS[@]}"; do cp --remove-destination "$(built_lib "$lib")" "$SDK/$lib"; done
+for lib in "${INSTALL_LIBS[@]}"; do cp --remove-destination "$(built_lib "$lib")" "$SDK/$lib"; done
 while read -r alias main; do
   [ -z "$alias" ] || ln -sf "$main" "$alias"
-done < <(sdl3_aliases "$SDK")
+done < <(sdl3_aliases "$SDK" "$INSTALL_CONFIG")
 # The headers the patches change, so the project compiles against what the runtime was built with.
 for leaf in $(header_leaves); do
   [ -f "$SRC/$leaf" ] || fail "the patched header is missing in the source tree: $leaf"
   mkdir -p "$(dirname "$SDK/$leaf")"
   cp "$SRC/$leaf" "$SDK/$leaf"
 done
-{
-  echo "sdk_version=$SDK_VERSION"
-  echo "sdk_commit=$SDK_COMMIT"
-  echo "inputs_sha256=$(inputs_sha)"
-  echo "compiler=$(compiler)"
-  echo "patch_sha256=$(patch_set_sha)"
-  echo "patches=$(patch_names)"
-  echo "layout=modular"
-  for lib in "${LIBS[@]}"; do echo "$(sha "$SDK/$lib")  $lib"; done
-  for leaf in $(header_leaves); do echo "$(sha "$SDK/$leaf")  $leaf"; done
-} > "$SDK/$STAMP_NAME"
-check_stamp "$SDK" || fail "the installed libraries failed their own check"
+write_stamp "$SDK" "$INSTALL_CONFIG" "$KEPT"
+check_stamp "$SDK" "$INSTALL_CONFIG" || fail "the installed libraries failed their own check"
 echo "Patched ReXGlue runtime installed:"
 cat "$SDK/$STAMP_NAME"

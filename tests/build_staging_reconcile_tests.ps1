@@ -208,7 +208,11 @@ try {
     $bash = Get-Command bash -ErrorAction SilentlyContinue
     if ($bash) {
         $linuxTest = Join-Path $PSScriptRoot 'staging_reconcile_tests.sh'
-        $bashRoot = (& $bash.Source -c 'cygpath -u "$1"' _ $PSScriptRoot 2>$null)
+        # Windows PowerShell 5.1 raises the stderr of a native command as an error when its own stderr is redirected, whatever 2>$null says.
+        $bashRoot = $null
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $bashRoot = (& $bash.Source -c 'cygpath -u "$1"' _ $PSScriptRoot 2>$null) } finally { $ErrorActionPreference = $savedPreference }
         if ($LASTEXITCODE -eq 0 -and $bashRoot) {
             $linuxOutput = @(& $bash.Source "$bashRoot/staging_reconcile_tests.sh" 2>&1)
             $linuxCode = $LASTEXITCODE

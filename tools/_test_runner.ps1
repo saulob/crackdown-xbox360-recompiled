@@ -4,6 +4,9 @@
 # A captured child writes UTF-8, which is how its parent reads it.
 if ($env:CRACKDOWN_VALIDATION_CHILD) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ } }
 
+. (Join-Path $PSScriptRoot '_test_scheduler.ps1')
+. (Join-Path $PSScriptRoot '_test_cache.ps1')
+
 $script:MaxAutoBuildJobs = 8
 $script:LowMemoryThresholdMB = 4096
 $script:ReserveMemoryMB = 2048
@@ -24,8 +27,8 @@ function Skipped([string]$Reason) { [pscustomobject]@{ Code = 0; Skip = $Reason;
 $script:SuiteLogDir = ''
 
 function Enable-ValidationMarkers([string]$Directory) {
-    $script:SuiteLogDir = $Directory
-    if ($Directory) { New-Item -ItemType Directory -Force -Path $Directory | Out-Null }
+    $script:SuiteLogDir = if ($Directory) { Join-Path $Directory 'windows' } else { '' }
+    if ($script:SuiteLogDir) { New-Item -ItemType Directory -Force -Path $script:SuiteLogDir | Out-Null }
 }
 
 function Get-SuiteLogPath([string]$Name) {
@@ -64,6 +67,7 @@ function Test-Step(
     [switch]$Manual,
     [string]$ManualReason = '',
     [string]$SkipReason = '',
+    [string]$BlockedReason = '',
     [scriptblock]$Block = $null,
     [scriptblock]$Command = $null,
     [string]$Key = '',
@@ -74,7 +78,7 @@ function Test-Step(
     [pscustomobject]@{
         Title = $Title; Exe = $Exe; Script = $Script; Target = $resolvedTarget
         Kind = $Kind; Groups = @($Groups); Capture = [bool]$Capture; Quiet = [bool]$Quiet
-        Manual = [bool]$Manual; ManualReason = $ManualReason; SkipReason = $SkipReason
+        Manual = [bool]$Manual; ManualReason = $ManualReason; SkipReason = $SkipReason; BlockedReason = $BlockedReason
         Block = $Block; Command = $Command; Key = $Key; Arguments = @($Arguments)
         Nominal = $Nominal; Platform = 'windows'
     }
@@ -92,7 +96,15 @@ function Test-ValidRegex([string]$Pattern) {
     try { $null = [regex]::new($Pattern); return $true } catch { return $false }
 }
 
+# Words and comma lists are alternatives, so a filter never needs a pipe that a shell, wsl.exe or a script argument could
+# take for a command separator: 'a b', 'a,b' and 'a|b' select the same tests. A filter with a repetition count is a regex.
+function ConvertTo-TestFilter([string]$Filter) {
+    if (-not $Filter -or $Filter -match '[{}]') { return $Filter }
+    return (@($Filter -split '[,\s]+' | Where-Object { $_ }) -join '|')
+}
+
 function Select-TestSteps($Catalog, [string[]]$ValidGroups, [string]$Group = '', [string]$Filter = '', [switch]$IncludeManual) {
+    $Filter = ConvertTo-TestFilter $Filter
     if (-not (Test-ValidRegex $Filter)) {
         throw "Invalid -Filter regex '$Filter'"
     }
@@ -281,6 +293,7 @@ function Complete-Test($Test, $Run) {
     Complete-ProgressGroup $script:Progress $state $script:Clock.Elapsed.TotalSeconds $checks $name
     $seconds = (Get-ProgressGroup $script:Progress $name).Seconds
     $null = Add-TimingSample $script:History (Get-TimingKey $Test.Platform $script:mode $name) $state $seconds $checks
+    if ($state -eq 'PASS') { $null = Save-GroupResult $Test $seconds $checks }
     if ($script:SuiteLogDir) {
         $logPath = Get-SuiteLogPath $name
         if (-not (Test-Path -LiteralPath $logPath)) { [IO.File]::WriteAllLines($logPath, [string[]]@($Run.Lines), (New-Object Text.UTF8Encoding($false))) }
@@ -320,6 +333,15 @@ function Invoke-Test($Test) {
     $name = Get-TestName $Test
     Start-ProgressGroup $script:Progress $name $script:Clock.Elapsed.TotalSeconds
     Write-Marker "@@crackdown-running|$name"
+    if ($Test.BlockedReason) {
+        # A prerequisite the runner cannot prepare: the group is not run and the run cannot be a success.
+        if ($null -eq (Get-Variable -Name blocked -Scope Script -ErrorAction SilentlyContinue)) { $script:blocked = @{} }
+        $script:blocked[$name] = $Test.BlockedReason
+        Complete-ProgressGroup $script:Progress 'BLOCKED' $script:Clock.Elapsed.TotalSeconds $null $name
+        Write-ResultMarker 'blocked' 0 $name $Test.BlockedReason
+        Write-TestResult $Test ([pscustomobject]@{ Code = 78; Skip = '' })
+        return
+    }
     if ($Test.Manual -or $Test.SkipReason) {
         $reason = if ($Test.Manual) {
             if ($Test.ManualReason) { $Test.ManualReason } else { 'manual/graphical test' }
@@ -333,7 +355,10 @@ function Invoke-Test($Test) {
         Write-TestResult $Test $run
         return
     }
+    $decision = Resolve-GroupCache $Test (Get-GroupSchedule $Test $name)
+    if ($decision.Cached) { Complete-CachedGroup $Test $decision; return }
     Write-Step "Running $($Test.Title)"
+    Write-CacheReason $decision
     $script:NativeLimit = Get-TestLimit $Test
     try {
         if ($Test.Block) { $run = & $Test.Block }
@@ -356,8 +381,102 @@ function Invoke-Test($Test) {
     Write-TestResult $Test $run
 }
 
+$script:TestWorkers = 1
+$script:TestFreeMemoryMB = $null
+$script:cached = @{}
+
+function Test-GroupNotRun($Test) { return [bool]($Test.BlockedReason -or $Test.Manual -or $Test.SkipReason) }
+
+function Start-GroupProcess($Test) {
+    $name = Get-TestName $Test
+    Start-ProgressGroup $script:Progress $name $script:Clock.Elapsed.TotalSeconds -Background
+    Write-Marker "@@crackdown-running|$name"
+    $command = Get-NativeCommand $Test
+    if ($command.Skip) { return [pscustomobject]@{ Test = $Test; Name = $name; Job = $null; Run = $command } }
+    $job = Start-Native $command.File $command.Arguments $Test.Quiet '' $name $true (Get-TestLimit $Test)
+    return [pscustomobject]@{ Test = $Test; Name = $name; Job = $job; Run = $null }
+}
+
+# A group whose passing result of the same fingerprint is reused: reported as CACHED PASS, never as run now, and kept out of the timing history.
+function Complete-CachedGroup($Test, $Decision) {
+    $name = Get-TestName $Test
+    $record = $Decision.Record
+    $now = $script:Clock.Elapsed.TotalSeconds
+    Start-ProgressGroup $script:Progress $name $now
+    Write-Marker "@@crackdown-running|$name"
+    Write-Step "Running $($Test.Title)"
+    $script:cached[$name] = $record
+    $checks = if ($null -ne $record.checks) { [int]$record.checks } else { $null }
+    Complete-ProgressGroup $script:Progress 'CACHED' $now $checks $name
+    $when = if ($record.createdText) { $record.createdText } else { 'an earlier run' }
+    $note = "passed $when in $($record.seconds) s with the same program, tree and settings"
+    if ($script:SuiteLogDir) {
+        $logPath = Get-SuiteLogPath $name
+        if (-not (Test-Path -LiteralPath $logPath)) { [IO.File]::WriteAllText($logPath, "CACHED PASS: $note (not run in this run)`r`n", (New-Object Text.UTF8Encoding($false))) }
+        Write-ResultMarker 'cached' 0 $name $note
+    }
+    Clear-ProgressLine $script:Progress
+    Write-Host "    CACHED PASS: $note" -ForegroundColor Cyan
+}
+
+# The same bookkeeping as Invoke-Test, for a group that ran beside others: its lines are written together, once it is over.
+function Complete-GroupProcess($Slot) {
+    $run = if ($Slot.Job) { Complete-Native $Slot.Job } else { $Slot.Run }
+    Clear-ProgressLine $script:Progress
+    Write-Step "Running $($Slot.Test.Title)"
+    if ($script:CacheDecisions.ContainsKey($Slot.Name)) { Write-CacheReason $script:CacheDecisions[$Slot.Name] }
+    if ($Slot.Job) { foreach ($line in @($run.Shown)) { Write-Host $line } }
+    if ($run.Skip) {
+        $script:skipped[$Slot.Name] = $run.Skip
+        Complete-ProgressGroup $script:Progress 'SKIPPED' $script:Clock.Elapsed.TotalSeconds $null $Slot.Name
+        Write-ResultMarker 'skipped' 0 $Slot.Name $run.Skip
+    } else {
+        Complete-Test $Slot.Test $run
+    }
+    Write-TestResult $Slot.Test $run
+}
+
+function Invoke-TestListInParallel($Tests) {
+    $index = 0
+    $queue = New-Object System.Collections.Generic.List[object]
+    foreach ($test in $Tests) {
+        $name = Get-TestName $test
+        if (Test-GroupNotRun $test) { Invoke-Test $test; continue }
+        $decision = Resolve-GroupCache $test (Get-GroupSchedule $test $name)
+        if ($decision.Cached) { Complete-CachedGroup $test $decision; continue }
+        $group = Get-ProgressGroup $script:Progress $name
+        $estimate = if ($group -and $null -ne $group.Estimate) { [double]$group.Estimate } else { 30.0 }
+        $queue.Add((New-QueuedGroup $name $index (Get-GroupSchedule $test $name) $estimate $test))
+        $index++
+    }
+    $running = New-Object System.Collections.Generic.List[object]
+    while ($queue.Count -or $running.Count) {
+        while ($running.Count -lt $script:TestWorkers) {
+            $next = Select-NextGroup $queue.ToArray() @($running | ForEach-Object { $_.Entry }) $script:TestFreeMemoryMB
+            if (-not $next -and -not $running.Count -and $queue.Count) { $next = $queue[0] }
+            if (-not $next) { break }
+            $null = $queue.Remove($next)
+            if ($next.Alone) { Invoke-Test $next.Test; continue }
+            $slot = Start-GroupProcess $next.Test
+            $slot | Add-Member -NotePropertyName Entry -NotePropertyValue $next
+            $running.Add($slot)
+        }
+        foreach ($slot in $running.ToArray()) {
+            $alive = if ($slot.Job) { Read-Native $slot.Job } else { $false }
+            if ($alive) { continue }
+            $null = $running.Remove($slot)
+            Complete-GroupProcess $slot
+        }
+        if (-not $running.Count) { continue }
+        $pending = @($running | ForEach-Object { if ($_.Job) { $_.Job.Pending } } | Where-Object { $_ })
+        if ($pending.Count) { $null = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]$pending, 200) } else { Start-Sleep -Milliseconds 50 }
+        $null = Update-Progress $script:Progress $script:Clock.Elapsed.TotalSeconds
+    }
+}
+
 function Invoke-TestList($Tests) {
     Write-Marker "@@crackdown-plan|$(@($Tests).Count)"
+    if ($script:TestWorkers -gt 1) { Invoke-TestListInParallel $Tests; return }
     foreach ($test in $Tests) { Invoke-Test $test }
 }
 

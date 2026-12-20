@@ -27,7 +27,6 @@
 #include <rex/logging/log_category.h>
 
 #include "coop_fps.h"
-#include "coop_sync_trace.h"
 #include "crowd_move_step.h"
 #include "crowd_timing.h"
 #include "frame_pacing.h"
@@ -347,15 +346,12 @@ void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFun
     return;
   }
   const crackdown::GuestLayout& layout = crackdown::Layout();
-  const uint32_t tick = crackdown::lockstep::LogicalTick(base, layout);
   crackdown::lockstep::CoopSimulationUpdate(base, layout, g_session_ready, [&] { original(ctx, base); });
   if (crackdown::lockstep::Suspended(base, layout)) {
     g_pacing.Held();
-    crackdown::coop::NoteHeldFrame();
     return;
   }
   g_pacing.Update();
-  crackdown::coop::RecordSyncTick(ctx, base, tick, float(step), FrameDeltaSeconds(base));
 }
 
 // The frame delta getter. With the fixed step on (30), the original always returns timescale/30, the same value

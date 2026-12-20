@@ -176,7 +176,7 @@ void TestWiring() {
   Check(Contains(pacing, "g_pacing.Tick()"), "the report counts completed ticks");
   Check(Contains(pacing, "g_pacing.Update()"), "the report counts the updates");
   Check(Contains(pacing, "Co-op pacing: {}"), "the frame loop logs the pacing every window");
-  Check(Contains(pacing, "RecordSyncTick"), "every co-op tick is traced for a desync report");
+  Check(!Contains(pacing, "SyncTick") && !Contains(pacing, "DEBUG_SAULO"), "no temporary desync trace runs in the frame loop");
   Check(Contains(lockstep, "inline bool Suspended"), "the hold is read from the title's timing object");
   Check(!Contains(pacing, "coop_frame"), "the interpolating implementation is gone");
   Check(!Contains(pacing, "RenderWindow"), "the render-window hook is gone");

@@ -125,7 +125,7 @@ $shared = @(New-Block 'rexui-objects' 'ui/d.cpp' $base '') + @(New-Block 'rexui-
 Check ((Get-BenchmarkBuildIdentity $shared 'Release').Equivalent) 'the import macros and the file-local stb_image macro together are equivalent'
 $copyScript = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'sdk_internal\monolithic_objects.cmake')
 Check ($copyScript -notmatch '(?m)^\s+[A-Z_ ]*\bLANGUAGE\s*[)\s]*$' -and $copyScript -notmatch 'copied_source_properties\s*[^)]*\bLANGUAGE\b') 'the copy does not copy the LANGUAGE of a source'
-if ($IsWindows -or $env:OS -eq 'Windows_NT') { Check ((Get-BenchmarkCpuName) -notin 'unknown', '') 'the processor name is read' }
+if ($env:OS -eq 'Windows_NT') { Check ((Get-BenchmarkCpuName) -notin 'unknown', '') 'the processor name is read' }
 
 $traced = @(New-Block 'rexbase' 'base/b.cpp' $base '-DTRACY_ENABLE -DREXGLUE_ENABLE_PERF_COUNTERS') + @(New-Block 'rexkernel-objects' 'kernel/k.cpp' "$base -fsanitize=address" '')
 $found = Get-BenchmarkBuildIdentity $traced 'Release'

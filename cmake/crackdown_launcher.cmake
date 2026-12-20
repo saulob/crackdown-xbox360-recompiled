@@ -28,7 +28,8 @@ endif()
 # Copies the source into output_dir and applies the patches there. The stamp covers the source state
 # and every patch, so the copy is rebuilt only when one of them changes. GIT_CEILING_DIRECTORIES
 # keeps git apply from discovering the parent repository when the generated copy has no .git of its
-# own.
+# own. core.fileMode=false makes git apply ignore the execute bit, which a copy from a Windows drive mounted in WSL reports on
+# every file.
 function(crackdown_prepare_patched_trg_launcher source_dir output_dir require_pinned)
     set(_source_state "")
     if(EXISTS "${source_dir}/.git")
@@ -90,13 +91,13 @@ function(crackdown_prepare_patched_trg_launcher source_dir output_dir require_pi
     foreach(_patch_name IN LISTS _trg_patch_names)
         set(_patch "${CRACKDOWN_TRG_LAUNCHER_PATCH_DIR}/${_patch_name}")
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${_ceiling}"
-                        "${GIT_EXECUTABLE}" -C "${output_dir}" apply --ignore-whitespace --check "${_patch}"
+                        "${GIT_EXECUTABLE}" -c core.fileMode=false -C "${output_dir}" apply --ignore-whitespace --check "${_patch}"
                         RESULT_VARIABLE _can_apply ERROR_VARIABLE _apply_error)
         if(NOT _can_apply EQUAL 0)
             message(FATAL_ERROR "TRG Launcher: ${_patch} does not apply to ${source_dir} (${_apply_error}); the patch and the source revision are out of sync.")
         endif()
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${_ceiling}"
-                        "${GIT_EXECUTABLE}" -C "${output_dir}" apply --ignore-whitespace "${_patch}"
+                        "${GIT_EXECUTABLE}" -c core.fileMode=false -C "${output_dir}" apply --ignore-whitespace "${_patch}"
                         RESULT_VARIABLE _apply_result)
         if(NOT _apply_result EQUAL 0)
             message(FATAL_ERROR "TRG Launcher: failed to apply ${_patch}")

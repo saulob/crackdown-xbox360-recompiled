@@ -123,6 +123,16 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
     Equal (@(Select-TestSteps $cat $validGroups 'all' 'alpha').Count) 1 'regex filter narrows selection'
     Equal (@(Select-TestSteps $cat $validGroups 'all' 'no_such_match').Count) 0 'non-matching filter yields empty list'
 
+    # Words and commas are alternatives, so a filter never needs a pipe (wsl.exe and shells take it for a command separator).
+    Equal (ConvertTo-TestFilter 'alpha beta') 'alpha|beta' 'words are alternatives'
+    Equal (ConvertTo-TestFilter 'alpha,beta') 'alpha|beta' 'commas are alternatives'
+    Equal (ConvertTo-TestFilter 'alpha|beta') 'alpha|beta' 'a pipe filter is kept'
+    Equal (ConvertTo-TestFilter '^a{1,2}$') '^a{1,2}$' 'a filter with a repetition count is a regex'
+    Equal (ConvertTo-TestFilter '') '' 'an empty filter stays empty'
+    Equal (@(Select-TestSteps $cat $validGroups 'all' 'alpha,beta').Count) 2 'comma filter selects both tests'
+    Equal (@(Select-TestSteps $cat $validGroups 'all' 'alpha beta').Count) 2 'word filter selects both tests'
+    Equal (@(Select-TestSteps $cat $validGroups 'all' 'alpha|beta').Count) 2 'pipe filter selects both tests'
+
     $badGroupThrew = $false
     try { $null = Select-TestSteps $cat $validGroups 'nonexistent_group' '' } catch { $badGroupThrew = $true }
     Check $badGroupThrew 'invalid group name throws clear error'
@@ -136,6 +146,7 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
         (New-SyntheticStep 'alpha_tests' "Write-Output 'alpha_tests: passed (5 checks)'; exit 0" @('pure', 'lote1')),
         (New-SyntheticStep 'beta_tests' "Write-Output 'beta failure detail'; exit 7" @('pure')),
         (Test-Step 'expected_miss_skipped' -Key 'expected_miss_skipped' -Kind 'skip' -Groups @('pure') -SkipReason 'requires patched SDK source tree'),
+        (Test-Step 'prerequisite_blocked' -Key 'prerequisite_blocked' -Kind 'skip' -Groups @('pure') -BlockedReason 'requires the local codegen output'),
         (New-SyntheticStep 'gamma_native_pass' "Write-Output 'PASS: 0 failure(s)'; exit 0" @('pure')),
         (Test-Step 'throwing_block' -Key 'throwing_block' -Kind 'script' -Groups @('pure') -Block { throw 'simulated infrastructure error' }),
         (New-SyntheticStep 'delta_after_error' "Write-Output 'delta ok'; exit 0" @('pure')),
@@ -144,8 +155,10 @@ foreach ($name in '0053-vulkan-occlusion-query-results.patch', '0137-vulkan-per-
     )
     Start-SyntheticRun $execSuite
     Equal $script:failed.Count 2 'beta_tests and throwing_block both recorded as failures'
-    Equal $script:blocked.Count 1 'exit code 78 recorded as BLOCKED (not PASS or FAIL)'
+    Equal $script:blocked.Count 2 'exit code 78 and a missing prerequisite are both recorded as BLOCKED (not PASS or FAIL)'
     Check ($script:blocked.ContainsKey('blocked_sandbox_test')) 'blocked test key recorded'
+    Check ($script:blocked.ContainsKey('prerequisite_blocked') -and -not $script:skipped.ContainsKey('prerequisite_blocked')) 'a missing prerequisite is BLOCKED, not SKIPPED'
+    Equal (Get-ProgressGroup $script:Progress 'prerequisite_blocked').State 'BLOCKED' 'blocked prerequisite state recorded'
     Equal (Get-ProgressGroup $script:Progress 'blocked_sandbox_test').State 'BLOCKED' 'blocked test state recorded'
     Equal $script:exitCodes['beta_tests'] 7 'exact non-zero exit code preserved'
     Equal $script:exitCodes['throwing_block'] 1 'thrown block records exit code 1 without aborting suite'

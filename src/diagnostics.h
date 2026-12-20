@@ -56,6 +56,8 @@ class DiagnosticHistory {
 
 DiagnosticHistory& GlobalDiagnosticHistory() noexcept;
 void RecordDiagnosticEvent(DiagnosticCategory category, const char* message) noexcept;
+// Sets the last subsystem transition and adds the event, both whatever the log level is.
+void RecordStartupStep(const char* transition, const char* message) noexcept;
 void RecordGpuTimelineEvent(const char* message) noexcept;
 
 struct GpuFailureSummary {

@@ -147,6 +147,54 @@ try {
     } else {
         Check ($rtProblems.Count -gt 0) "a ReXGlue $installedVersion runtime is rejected for the $($realLayout.Baseline['SDK_VERSION']) baseline"
     }
+    # The pinned SDK is prepared without the user's help: an absent, older, incomplete or current tools\rexglue.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    function New-SdkFixture([string]$Name, [string]$ToolText = 'stock rexglue') {
+        $dir = Assert-SafeIsolatedPath (Join-Path $work $Name) $work $repoRoot
+        $package = Join-Path $dir 'package'
+        Write-Utf8File (Join-Path $package 'win-amd64\bin\rexglue.exe') $ToolText
+        Write-Utf8File (Join-Path $package 'win-amd64\lib\cmake\rexglue\rexglueConfigVersion.cmake') 'set(PACKAGE_VERSION "9.9.9")'
+        $root = Join-Path $dir 'root'
+        New-Item -ItemType Directory -Force -Path (Join-Path $root 'tools\rexglue') | Out-Null
+        $zip = Join-Path $root 'tools\rexglue\rexglue-sdk-9.9.9-win-amd64.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip)
+        $baseline = @{ SDK_VERSION = '9.9.9'; SDK_ZIP_SHA256 = (Get-FileSha256 $zip); 'SHA256_bin/rexglue.exe' = (Get-FileSha256 (Join-Path $package 'win-amd64\bin\rexglue.exe')) }
+        return [pscustomobject]@{ Root = $root; Baseline = $baseline; Zip = $zip; Sdk = (Join-Path $root 'tools\rexglue\win-amd64') }
+    }
+    $readFixtureVersion = { param($Tool) '9.9.9' }
+
+    $absent = New-SdkFixture 'sdk-absent'
+    $null = Initialize-RexglueSdk $absent.Root $absent.Baseline $readFixtureVersion 6>$null
+    Check (Test-Path -LiteralPath (Join-Path $absent.Sdk 'bin\rexglue.exe')) 'an absent SDK is extracted from the archive'
+    Check ((Get-InstalledRexglueVersion $absent.Root) -eq '9.9.9') 'the extracted SDK states the pinned version'
+    $marker = Join-Path $absent.Sdk 'USER-MARKER'
+    Write-Utf8File $marker 'kept'
+    $null = Initialize-RexglueSdk $absent.Root $absent.Baseline $readFixtureVersion 6>$null
+    Check ((Test-Path -LiteralPath $marker) -and @(Get-ChildItem -LiteralPath (Join-Path $absent.Root 'tools\rexglue') -Directory).Count -eq 1) 'a current SDK is reused and nothing is moved'
+
+    $older = New-SdkFixture 'sdk-older'
+    Write-Utf8File (Join-Path $older.Sdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') 'set(PACKAGE_VERSION "0.14.0")'
+    Write-Utf8File (Join-Path $older.Sdk 'MARKER-OLD') 'old'
+    $null = Initialize-RexglueSdk $older.Root $older.Baseline $readFixtureVersion 6>$null
+    Check ((Test-Path -LiteralPath (Join-Path $older.Root 'tools\rexglue\win-amd64-0.14.0\MARKER-OLD')) -and -not (Test-Path -LiteralPath (Join-Path $older.Sdk 'MARKER-OLD'))) 'an older SDK is kept as win-amd64-<version> and the pinned one installed'
+    Check ((Get-InstalledRexglueVersion $older.Root) -eq '9.9.9') 'the pinned SDK replaces the older one'
+
+    $incomplete = New-SdkFixture 'sdk-incomplete'
+    Write-Utf8File (Join-Path $incomplete.Sdk 'lib\cmake\rexglue\rexglueConfigVersion.cmake') 'set(PACKAGE_VERSION "9.9.9")'
+    $null = Initialize-RexglueSdk $incomplete.Root $incomplete.Baseline $readFixtureVersion 6>$null
+    Check (Test-Path -LiteralPath (Join-Path $incomplete.Sdk 'bin\rexglue.exe')) 'an SDK without its codegen tool is completed from the archive'
+
+    $tampered = New-SdkFixture 'sdk-tampered'
+    [IO.File]::AppendAllText($tampered.Zip, 'tampered')
+    $refused = $false
+    try { $null = Initialize-RexglueSdk $tampered.Root $tampered.Baseline $readFixtureVersion 6>$null } catch { $refused = $_.Exception.Message -match 'not the official' }
+    Check ($refused -and -not (Test-Path -LiteralPath $tampered.Sdk)) 'an archive with another hash is refused and nothing is installed'
+
+    $wrongTool = New-SdkFixture 'sdk-wrong-tool'
+    $wrongTool.Baseline['SHA256_bin/rexglue.exe'] = ('0' * 64)
+    $toolRefused = $false
+    try { $null = Initialize-RexglueSdk $wrongTool.Root $wrongTool.Baseline $readFixtureVersion 6>$null } catch { $toolRefused = $_.Exception.Message -match 'not the stock' }
+    Check $toolRefused 'a codegen tool that is not the stock one is refused'
 } finally {
     $safeClean = Assert-SafeIsolatedPath $work $tempRoot $repoRoot
     if (Test-Path -LiteralPath $safeClean) {

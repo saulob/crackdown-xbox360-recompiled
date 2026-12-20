@@ -152,9 +152,11 @@ void TestSyntheticAppDirAndPackagingGates() {
   CHECK(Has(pkg, "for f in \"${RUNTIME_LIBS[@]}\"; do"));
   CHECK(Has(pkg, "--check-image \"$OUT\"") || Has(pkg, "--check-image \"$OUT_TMP\""));
   CHECK(Has(pkg, "./verify.AppImage --appimage-extract"));
-  CHECK(Has(pkg, "*renderdoc*"));
-  CHECK(Has(pkg, "bug_reports*"));
-  CHECK(Has(pkg, "*pipeline_cache*"));
+  CHECK(Has(pkg, "bash \"$ROOT/tools/check-appdir-files.sh\" \"$APPDIR\""));
+  const std::string scan = Read("tools/check-appdir-files.sh");
+  CHECK(Has(scan, "*renderdoc*"));
+  CHECK(Has(scan, "bug_reports*"));
+  CHECK(Has(scan, "*pipeline_cache*"));
 
   const std::string apprun = Read("packaging/linux/AppRun");
   CHECK(Has(apprun, "GLIBCXX_3.4.32"));
@@ -231,7 +233,14 @@ void TestLinuxParityImplementationsInSources() {
 
   const std::string launcher_cmake = Read("cmake/crackdown_launcher.cmake");
   CHECK(Has(launcher_cmake, "FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ"));
-  CHECK(Has(Read("tools/package-linux.sh"), "chmod -R a-x,a+X \"$WORK/third_party/trg-launcher\""));
+  // The launcher is patched in a copy under the build folder, whose git calls ignore the execute bit a Windows drive reports;
+  // no script changes modes recursively in the checkout.
+  CHECK(Has(launcher_cmake, "\"${GIT_EXECUTABLE}\" -c core.fileMode=false -C \"${output_dir}\" apply --ignore-whitespace --check"));
+  CHECK(Has(launcher_cmake, "\"${GIT_EXECUTABLE}\" -c core.fileMode=false -C \"${output_dir}\" apply --ignore-whitespace \"${_patch}\""));
+  CHECK(Has(launcher_cmake, "set(_trg_patched_dir \"${CMAKE_BINARY_DIR}/trg-launcher-patched\")"));
+  for (const char* script : {"tools/package-linux.sh", "tools/build.sh", "tools/rexglue-stack.sh", "tools/_validation.sh"}) {
+    CHECK(!Has(Read(script), "chmod -R"));
+  }
 
   // Windows and Linux codegen identity checks must match the exact same codegen patch paths
   // (src/codegen/ and resources/templates/codegen/) and exclude Linux-only runtime patches.

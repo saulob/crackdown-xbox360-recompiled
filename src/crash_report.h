@@ -7,9 +7,8 @@
 
 namespace crackdown {
 
-// On Windows an unhandled exception appends one CRASH REPORT block to the current run's log and
-// writes a paired conservative minidump on a dedicated crash-reporting thread. The write path
-// avoids the logger, the heap, and application locks; the block formatter stays pure for testing.
+// An unhandled Windows exception or a fatal Linux signal appends one CRASH REPORT block to the current run's log;
+// Windows also writes a minidump. The write path avoids the logger, the heap and application locks.
 
 struct CrashLogTime {
   int year = 0;
@@ -30,11 +29,25 @@ struct CrashModuleRef {
 constexpr size_t kCrashReportMaxParameters = 15;
 constexpr size_t kCrashReportMaxFrames = 32;
 constexpr size_t kCrashReportMaxEvents = 12;
+constexpr size_t kCrashReportMaxModules = 12;
 
 struct CrashFrame {
   uint64_t address = 0;
   CrashModuleRef module;
   uint32_t guest_function = 0;
+};
+
+struct CrashModule {
+  CrashModuleRef module;
+  char build_id[65] = {};
+};
+
+struct CrashMemoryRegion {
+  bool known = false;
+  uint64_t start = 0;
+  uint64_t end = 0;
+  char permissions[5] = {};
+  char name[64] = {};
 };
 
 constexpr size_t kCrashGuestNonvolatileGprs = 19;
@@ -68,17 +81,27 @@ struct CrashGuestContext {
 struct CrashReport {
   CrashLogTime time;
   bool runtime_abort = false;
+  const char* signal_name = nullptr;  // POSIX fatal signal; null for a Windows exception
+  int signal_number = 0;
+  int signal_code = 0;
+  const char* signal_reason = nullptr;
   uint32_t code = 0;
   uint32_t flags = 0;
   uint64_t address = 0;
   uint32_t parameter_count = 0;
   uint64_t parameters[kCrashReportMaxParameters] = {};
   CrashModuleRef faulting_module;
+  bool fault_region_checked = false;
+  CrashMemoryRegion fault_region;
   uint32_t thread_id = 0;
   uint32_t process_id = 0;
+  char thread_name[32] = {};
+  const char* platform = nullptr;
   const char* architecture = nullptr;
   const char* game_version = nullptr;
   const char* build_config = nullptr;
+  const char* sdk_version = nullptr;
+  const char* guest_build = nullptr;
   const char* session_id = nullptr;
   const char* renderer = nullptr;
   const char* startup_phase = nullptr;
@@ -94,8 +117,11 @@ struct CrashReport {
   uint64_t stack_pointer = 0;
   uint64_t frame_pointer = 0;
   CrashGuestContext guest;
+  bool frames_scanned = false;  // found on the stack instead of unwound
   uint32_t frame_count = 0;
   CrashFrame frames[kCrashReportMaxFrames];
+  uint32_t module_count = 0;
+  CrashModule modules[kCrashReportMaxModules];
   uint32_t event_count = 0;
   DiagnosticEvent events[kCrashReportMaxEvents];
   const char* minidump_status = nullptr;
@@ -103,6 +129,9 @@ struct CrashReport {
 
 // Caches session metadata included in unhandled exception blocks.
 void SetCrashSessionContext(const char* session_id, const char* build_config, const char* renderer);
+
+// Names the ReXGlue SDK release and the selected guest build in crash reports.
+void SetCrashBuildIdentity(const char* sdk_version, const char* guest_build);
 
 // Registers an optional provider that fills `CrashGuestContext` when a valid guest context exists.
 using CrashGuestContextProvider = bool (*)(uint64_t host_rip, uint64_t fault_address,
@@ -125,11 +154,11 @@ const char* ExceptionCodeName(uint32_t code);
 // number of characters written.
 size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size);
 
-// Windows: caches `utf8_log_file` as the target of crash reports, initializes minidump support,
-// and installs the unhandled exception filter once. Empty path disables crash reporting.
+// Caches `utf8_log_file` as the target of crash reports and installs the unhandled exception filter (and minidump
+// support) or the fatal signal handlers once. Empty path disables crash reporting.
 void InstallCrashReporting(const char* utf8_log_file);
 
-// Windows: true once the unhandled exception filter is installed.
+// True once the exception filter or the signal handlers are installed.
 bool CrashReportingInstalled();
 
 namespace crash_detail {

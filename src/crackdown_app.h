@@ -128,6 +128,10 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
                                   "Reinstall the port.");
       return 1;
     }
+    crackdown::SetCrashBuildIdentity(REXGLUE_VERSION_STRING, crackdown::GuestBuildName(guest->build));
+    crackdown::RecordStartupStep("guest_selected", guest->build == crackdown::content::GuestBuild::kTitleUpdate6
+                                                       ? "Guest image selected: TU6"
+                                                       : "Guest image selected: Base");
     CrackdownApp app(guest->module(), std::move(startup), args);
     if (app.Init(args)) {
       app.RunSession();
@@ -166,9 +170,9 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
     }
     (void)crackdown::ApplyRuntimeLanguage(GameRoot(), rex::SettingLayer::kRuntime);
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kGuestExecution);
-    crackdown::GlobalLifecycle().RecordSubsystemTransition("guest_launch");
-    crackdown::RecordDiagnosticEvent(crackdown::DiagnosticCategory::kStartup, "Launching guest module");
+    crackdown::RecordStartupStep("guest_launch", "Launching guest module");
     if (LaunchTitle()) {
+      crackdown::RecordStartupStep("guest_running", "Guest main thread started");
       Run();
     }
   }
@@ -353,6 +357,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    crackdown::RecordStartupStep("title_loaded", "Title image loaded and recompiled functions registered");
     TeardownTitleUi();
     REXLOG_INFO("Gameplay: guest main thread starting");
     LogInstalledContent(title);
@@ -374,6 +379,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
         ui, [this] { GetUI().PostTask([this] { ToggleAchievements(); }); }, rex::VirtualKey::kF7);
     crackdown::InstallInviteUi(ui, {[this](std::function<void()> fn) { GetUI().PostTask(std::move(fn)); },
                                     [this](const crackdown::GuideFocus& focus) { return OpenGuide(focus); }});
+    crackdown::RecordStartupStep("title_systems", "Attaching graphics, audio, input and XAM to the title");
     REX_LOGGER().Flush();
     return rex::Ok();
   }
@@ -453,7 +459,7 @@ class CrackdownApp final : public rex::app::TitleApp, private rex::ui::IUIEventL
  private:
   void OpenLauncher() {
     crackdown::GlobalLifecycle().SetStartupPhase(crackdown::StartupPhase::kLauncherUi);
-    crackdown::GlobalLifecycle().RecordSubsystemTransition("launcher_ui");
+    crackdown::RecordStartupStep("launcher_ui", "Launcher shown");
     REXLOG_INFO("Launcher shown");
     launcher_open_ = true;
     SetGameInputGate(true);

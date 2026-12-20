@@ -318,6 +318,27 @@ function Install-StockRexglueRuntime($Layout) {
     Write-Host "Stock ReXGlue runtime installed ($(Get-RexglueSummary $Layout))."
 }
 
+# Why the source workspace the tests read is not the pinned commit with this platform's patch series applied, or ''. The
+# workspace is shared by every build that uses it, and a build of another platform or a manual change leaves it in another state.
+function Get-SdkWorkspaceSeriesProblem($Layout, $Workspace) {
+    $patches = @(Get-RexglueRuntimePatches $Layout.PatchDir)
+    $series = Get-SdkPatchSeriesStamp $Layout.Baseline $patches
+    if (Test-SdkWorkspacePatched $Workspace.Path $series) { return '' }
+    return "SDK source workspace $($Workspace.Path) does not hold the $RexglueRuntimePlatform patch series ($($patches.Count) patches); a build of another platform or a manual change left it in another state"
+}
+
+# Puts the source workspace in the state Get-SdkWorkspaceSeriesProblem expects, without building anything. Returns the problem
+# that is left, or ''.
+function Update-SdkWorkspaceSeries($Layout, $Workspace) {
+    $problem = Get-SdkWorkspaceSeriesProblem $Layout $Workspace
+    if (-not $problem) { return '' }
+    Write-Host "Applying the $RexglueRuntimePlatform patch series to the SDK source workspace..."
+    $builder = Join-Path $Layout.Root 'tools\build-patched-rexruntime.ps1'
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $builder -Config $Layout.Config -PrepareSource
+    if ($LASTEXITCODE) { return "preparing the SDK source workspace failed ($LASTEXITCODE)" }
+    return Get-SdkWorkspaceSeriesProblem $Layout $Workspace
+}
+
 # Makes the installed runtime current, rebuilding or restoring it when it is not, and stops if it still is not afterwards.
 function Update-RexglueRuntime($Layout, [int]$Jobs = 0) {
     $mode = Get-RexglueMode $Layout

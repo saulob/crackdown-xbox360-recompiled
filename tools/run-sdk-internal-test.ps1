@@ -52,6 +52,11 @@ if ($problems.Count -gt 0) {
     Write-Output "Installed ReXGlue runtime ($Config) is not current with patches\rexglue-sdk: $($problems -join '; ')"
     exit 1
 }
+$seriesProblem = Get-SdkWorkspaceSeriesProblem $Layout $workspace
+if ($seriesProblem) {
+    Write-Output "BLOCKED: $seriesProblem; tools\test.ps1 and tools\build.ps1 prepare it"
+    exit 78
+}
 
 $Src = $workspace.Path
 $Tree = Join-Path $Src "out\build\$RexglueRuntimePreset"
@@ -59,11 +64,29 @@ if (-not (Test-Path -LiteralPath (Join-Path $Tree 'CMakeCache.txt') -PathType Le
     Write-Output "BLOCKED: $Tree has no configured build; tools\build.ps1 builds the runtime there"
     exit 78
 }
+# The configure and the build need the Visual Studio environment (INCLUDE and LIB for rc.exe and the linker, a PATH without MSYS2);
+# a step that is run on its own has none.
 $toolchain = Get-BuildToolchain
+$savedEnvironment = Save-BuildEnvironment
+Import-BuildEnvironment $toolchain
+$environmentProblems = @(Get-ResourceCompilerEnvironmentProblems)
+if ($environmentProblems.Count -gt 0) {
+    Restore-BuildEnvironment $savedEnvironment
+    Write-Output "BLOCKED: the Visual Studio environment cannot build resources: $($environmentProblems -join '; ')"
+    exit 78
+}
+$msysEntries = @(Get-CMakeCacheMsysEntries (Read-CMakeCache $Tree))
+if ($msysEntries.Count -gt 0) {
+    Write-Output "NOTE: $Tree\CMakeCache.txt holds MSYS2 tools from an earlier configure without the Visual Studio environment ($($msysEntries -join ', ')); nothing was changed"
+}
 $include = (Join-Path $Root 'tests\sdk_internal\include.cmake').Replace('\', '/')
 
 $parallel = [Math]::Max(1, [Math]::Min(8, [Environment]::ProcessorCount / 2))
 $exe = Join-Path $Src "out\$RexglueRuntimePreset\$Config\$Name.exe"
-Invoke-SdkInternalTest -Name $Name -Config $Config -Cmake @($toolchain.CMake) -Source $Src -Tree $Tree -Include $include `
-    -Exe @($exe) -WorkingDirectory (Split-Path $exe) -Parallel $parallel -Reported ([bool]$env:CRACKDOWN_VALIDATION_SUITES) -NoRun:$NoRun
+try {
+    Invoke-SdkInternalTest -Name $Name -Config $Config -Cmake @($toolchain.CMake) -Source $Src -Tree $Tree -Include $include `
+        -Exe @($exe) -WorkingDirectory (Split-Path $exe) -Parallel $parallel -Reported ([bool]$env:CRACKDOWN_VALIDATION_SUITES) -NoRun:$NoRun
+} finally {
+    Restore-BuildEnvironment $savedEnvironment
+}
 exit $script:SdkInternalExit
