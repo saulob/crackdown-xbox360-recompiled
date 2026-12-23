@@ -10,6 +10,8 @@ function Invoke-SdkInternalCommand([string[]]$Command, [string[]]$Arguments, [sc
     $file = $Command[0]
     $all = @($Command | Select-Object -Skip 1) + @($Arguments)
     if ($WorkingDirectory) { Push-Location -LiteralPath $WorkingDirectory }
+    # Windows PowerShell 5.1 raises redirected stderr (a CMake warning) as an error under 'Stop'; the exit code decides.
+    $ErrorActionPreference = 'Continue'
     try {
         & $file @all 2>&1 | ForEach-Object { & $OnLine "$_" }
         $script:SdkInternalExit = $LASTEXITCODE
@@ -48,6 +50,11 @@ function Invoke-SdkInternalTest {
     $warningPattern = $script:SdkInternalWarning
     $errorPattern = $script:SdkInternalError
 
+    # CMake's own warnings, such as a newer CMake's deprecation of a third-party minimum version, are not compiler warnings.
+    $onConfigure = {
+        param([string]$Line)
+        if ($Reported -or ($Line -notmatch $warningPattern -and $Line -match $errorPattern)) { Write-Output $Line }
+    }
     $onBuild = {
         param([string]$Line)
         $isWarning = $Line -match $warningPattern
@@ -63,7 +70,7 @@ function Invoke-SdkInternalTest {
     $detail = ''
     try {
         if ($Reported) { Write-Output "==> Configuring $Name against the patched SDK objects" }
-        Invoke-SdkInternalCommand $Cmake @('-S', $Source, '-B', $Tree, "-DCMAKE_PROJECT_INCLUDE=$Include") $onBuild
+        Invoke-SdkInternalCommand $Cmake @('-S', $Source, '-B', $Tree, "-DCMAKE_PROJECT_INCLUDE=$Include") $onConfigure
         $code = $script:SdkInternalExit
         if ($code) { $detail = "ReXGlue configure failed ($code)" }
         else {

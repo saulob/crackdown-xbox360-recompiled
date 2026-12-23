@@ -35,7 +35,9 @@ try {
     Set-Content -LiteralPath (Join-Path $temp 'wrangler.cmd') -Value "@echo off`r`n>`"$record`" echo %*`r`nexit /b 7"
     $env:PATH = "$temp;$env:SystemRoot\System32"
     $shell = (Get-Process -Id $PID).Path
-    $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -DryRun 2>&1 | Out-String
+    # Windows PowerShell 5.1 raises redirected stderr as an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    try { $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -DryRun 2>&1 | Out-String } finally { $ErrorActionPreference = 'Stop' }
     if ($LASTEXITCODE -ne 7) { $problems.Add("tools\worker.ps1 -DryRun did not pass on Wrangler's exit code: $LASTEXITCODE $output") }
     $given = if (Test-Path -LiteralPath $record) { (Get-Content -Raw -LiteralPath $record).Trim() } else { '' }
     if ($given -notmatch '^deploy --dry-run --outdir ') { $problems.Add("unexpected Wrangler arguments: $given") }
