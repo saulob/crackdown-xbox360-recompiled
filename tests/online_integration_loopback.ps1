@@ -18,9 +18,8 @@ if (-not (Test-Path -LiteralPath $TestProgram -PathType Leaf)) {
 
 $port = 18000 + (Get-Random -Maximum 2000)
 $start = [Diagnostics.ProcessStartInfo]::new($node.Source)
-foreach ($argument in @('--no-warnings', $server, '--host', '127.0.0.1', '--port', "$port", '--db', ':memory:')) {
-    $start.ArgumentList.Add([string]$argument)
-}
+# One string: the .NET Framework of Windows PowerShell 5.1 has no ProcessStartInfo.ArgumentList.
+$start.Arguments = "--no-warnings `"$server`" --host 127.0.0.1 --port $port --db :memory:"
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.RedirectStandardInput = $true
@@ -52,7 +51,7 @@ try {
     if (-not $lobby.HasExited) {
         try { $lobby.StandardInput.Close() } catch { }
         if (-not $lobby.WaitForExit(5000)) {
-            $lobby.Kill($true)
+            $lobby.Kill()  # the service starts no process of its own
             $lobby.WaitForExit()
         }
     }

@@ -40,7 +40,7 @@ try {
     $env:PATH = $withoutRc
     $problems = @(Get-ResourceCompilerEnvironmentProblems)
     Check ($problems.Count -eq 1 -and $problems[0] -match 'INCLUDE is empty') 'a process without INCLUDE is refused, as the one that failed with RC1015 was'
-    Remove-Item Env:INCLUDE
+    Remove-Item Env:INCLUDE -ErrorAction SilentlyContinue  # Windows PowerShell 5.1 already removed it when it was set to ''
     Check ((@(Get-ResourceCompilerEnvironmentProblems) -join ' ') -match 'INCLUDE is empty') 'an unset INCLUDE is refused too'
 
     $env:INCLUDE = "$other;C:\nowhere"
