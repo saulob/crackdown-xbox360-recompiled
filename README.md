@@ -377,7 +377,7 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 - Local Network (LAN) co-op and co-op at 60 FPS have not been validated in a real game on two PCs yet.
 - Linux and Steam Deck are experimental. The fix for the startup crash in v1.0.0 (#39) waits for confirmation from the affected systems.
 - The cause of a Direct3D 12 crash after a long session (#46) is not confirmed. The session log now records why the graphics device was lost.
-- At high frame rates the character can still speed up going downhill (#18) and sometimes ends up inside a wall after grabbing a ledge (#37).
+- At high frame rates the character sometimes ends up inside a wall after grabbing a ledge (#37).
 - The chance-of-success notice can sit off screen or be cut off at some resolutions (#20, #35), and water surfaces can show texture seams (#36).
 - Not yet checked in game: Title Update 6's two timer and fade routines that now follow the frame rate ([docs/title-update-6.md](docs/title-update-6.md)), the **Sharp HUD text** setting, and Japanese, Korean and Chinese online notices drawn from the bundled Noto Sans CJK font.
 

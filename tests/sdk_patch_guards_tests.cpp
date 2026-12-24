@@ -415,6 +415,8 @@ void TestHighFrameRateHooksAreWired() {
       {"0x822A2DB8", "crackdown_ground_snap_decay", "[\"f13\"]", false},
       {"0x822A2E28", "crackdown_ground_snap_lerp", "[\"f13\"]", true},
       {"0x822AA8F4", "crackdown_first_gravity_step", "[\"f0\", \"f13\"]", true},
+      {"0x822AA924", "crackdown_character_commanded_speed", "[\"r31\", \"r30\"]", false},
+      {"0x822ABEA8", "crackdown_followed_speed", "[\"f0\", \"r31\", \"r17\"]", true},
       {"0x822E191C", "crackdown_hit_merge_window", "[\"r11\"]", true},
       {"0x822BA48C", "crackdown_ragdoll_tick_window", "[\"r10\"]", true},
       {"0x823672B0", "crackdown_projectile_probe_dt", "[\"ctx\"]", false},

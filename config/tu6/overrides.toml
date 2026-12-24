@@ -50,6 +50,18 @@ registers = ["f0"]
 after_instruction = false
 
 [[midasm_hook]]
+address = 0x822D321C
+name = "crackdown_character_commanded_speed"
+registers = ["r31", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822D45B4
+name = "crackdown_followed_speed"
+registers = ["f1", "r31", "r17"]
+after_instruction = false
+
+[[midasm_hook]]
 address = 0x822CBA70
 name = "crackdown_ground_snap_decay"
 registers = ["f13"]

@@ -1,5 +1,9 @@
 #include "character_step_fixes.h"
 
+#include <cmath>
+#include <mutex>
+#include <unordered_map>
+
 #include <rex/ppc/call.h>
 #include <rex/ppc/context.h>
 
@@ -13,6 +17,11 @@ uint8_t* GuestBase() {
   return crackdown::guest::Membase();
 }
 
+// The horizontal speed each character controller last gave its physics proxy. The title overwrites its own copy with the
+// speed the step ended at.
+std::mutex g_commanded_mutex;
+std::unordered_map<uint32_t, float> g_commanded_speed;
+
 }  // namespace
 
 // Codegen hook before the `fdivs` of the ledge snap: f0 holds clamp(h, 0, 2) * 0.4 and the divisor is the step's dt; the
@@ -20,6 +29,29 @@ uint8_t* GuestBase() {
 void crackdown_ledge_snap_down(PPCRegister& height_pull) {
   height_pull.f64 =
       double(crackdown::ScaleLedgeSnapDown(float(height_pull.f64), crackdown::OriginalStepsPerUpdate()));
+}
+
+// Codegen hook where the controller hands its velocity to the proxy.
+void crackdown_character_commanded_speed(PPCRegister& controller, PPCRegister& velocity) {
+  uint8_t* base = GuestBase();
+  const float x = crackdown::guest::LoadFloat(base, velocity.u32);
+  const float z = crackdown::guest::LoadFloat(base, velocity.u32 + 8);
+  std::lock_guard lock(g_commanded_mutex);
+  g_commanded_speed[controller.u32] = std::sqrt(x * x + z * z);
+}
+
+// Codegen hook where the grounded speed ramp reads the current speed; the step's caller keeps in `followed` whether the
+// last step followed a ledge or slope.
+void crackdown_followed_speed(PPCRegister& speed, PPCRegister& controller, PPCRegister& followed) {
+  if ((followed.u32 & 0xFF) == 0) {
+    return;
+  }
+  std::lock_guard lock(g_commanded_mutex);
+  const auto commanded = g_commanded_speed.find(controller.u32);
+  if (commanded != g_commanded_speed.end()) {
+    speed.f64 = double(
+        crackdown::ScaleFollowedSpeed(float(speed.f64), commanded->second, crackdown::OriginalStepsPerUpdate()));
+  }
 }
 
 // Codegen hooks in the ground snap: before the `fmuls f0,f0,f13` f13 is the blend's speed decay, after the

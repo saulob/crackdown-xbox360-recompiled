@@ -61,6 +61,22 @@ name = "crackdown_ledge_snap_down"
 registers = ["f0"]
 after_instruction = false
 
+# The solver adds speed on every step that follows a slope, more than the ramp back to running speed takes off in a step
+# shorter than 1/30 s, so the character kept speeding up downhill. The first hook keeps the horizontal speed handed to the
+# proxy (r31 = controller, r30 = its velocity); the second scales what the solver added to it, where the ramp has read the
+# current speed (f0; r17 = the last step followed a slope).
+[[midasm_hook]]
+address = 0x822AA924
+name = "crackdown_character_commanded_speed"
+registers = ["r31", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822ABEA8
+name = "crackdown_followed_speed"
+registers = ["f0", "r31", "r17"]
+after_instruction = true
+
 # The character's vertical visual smoothing in sub_822A2C90 decays its blend (f13, before `fmuls f0,f0,f13`) and closes
 # a fraction of the gap (f13, after `fmuls f13,f13,f0`) once per step; both become per 1/30 s step.
 [[midasm_hook]]

@@ -13,6 +13,12 @@ constexpr float ScaleLedgeSnapDown(float height_pull, double steps) {
   return steps > 0.0 && steps < 1.0 ? height_pull * float(steps) : height_pull;
 }
 
+// Following a slope, the solver adds a fixed amount to the commanded speed every step, and the ramp back to running speed
+// takes off deceleration * dt. A shorter step keeps its share of the gain, so the two balance as they do at 30 FPS.
+inline float ScaleFollowedSpeed(float speed, float commanded, double steps) {
+  return steps > 0.0 && steps < 1.0 && speed > commanded ? commanded + (speed - commanded) * float(steps) : speed;
+}
+
 // base^steps. Co-op's 60 FPS half step takes a square root, which rounds alike on Windows and Linux; std::pow does not
 // promise to.
 inline float PowSteps(float base, double steps) {
