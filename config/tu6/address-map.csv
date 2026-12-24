@@ -74,6 +74,8 @@ site,crackdown_audio_listener_guard,82252134,82276BC4,4800BC35,4800BEB5,,,same f
 site,crackdown_look_target_guard,822A026C,822C90D0,38DF13B0,38DF0C10,,,head controller; r31 character
 site,crackdown_look_target_guard,822A2C50,822CB8F0,38BF13B0,38BF0C10,,,look matrix update; r31 character
 site,crackdown_ledge_snap_down,822B5634,822DBB30,EC00A024,EC00A024,,,fdivs f0,f0,f20 same role
+site,crackdown_character_commanded_speed,822AA924,822D321C,7FE3FB78,7FE3FB78,,,mr r3,r31 before the proxy move call; r30 velocity
+site,crackdown_followed_speed,822ABEA8,822D45B4,C01F0260,FFA00890,,,current speed of the grounded ramp: lfs f0,608(r31) in base, f1 of slot 228 in TU6; r17 followed
 site,crackdown_ground_snap_decay,822A2DB8,822CBA70,EC000372,EC000372,,,fmuls f0,f0,f13
 site,crackdown_ground_snap_lerp,822A2E28,822CBAE4,EDAD0032,EDAD0032,,,fmuls f13,f13,f0
 site,crackdown_first_gravity_step,822AA8F4,822D31EC,EC0005F2,EC0005F2,,,fmuls f0,f0,f23; f13 accumulator

@@ -24,6 +24,35 @@ void TestLedgeSnapDown() {
   CHECK(ScaleLedgeSnapDown(pull, -1.0) == pull);
 }
 
+// The speed downhill after three seconds of the title's ramp: every step the solver adds the same gain to the commanded
+// speed, and the ramp takes deceleration * dt off what it reads.
+float DownhillSpeed(double steps, bool scaled) {
+  constexpr float kRunSpeed = 8.94f, kGain = 0.5f, kDeceleration = 22.0f;
+  const float dt = float(steps / 30.0);
+  float commanded = kRunSpeed;
+  for (int i = 0; i < int(90.0 / steps); ++i) {
+    const float actual = commanded + kGain;
+    const float read = scaled ? ScaleFollowedSpeed(actual, commanded, steps) : actual;
+    commanded = std::fmax(kRunSpeed, read - kDeceleration * dt);
+  }
+  return commanded;
+}
+
+void TestFollowedSpeed() {
+  CHECK(ScaleFollowedSpeed(9.44f, 8.94f, 1.0) == 9.44f);
+  CHECK(ScaleFollowedSpeed(9.44f, 8.94f, 2.0) == 9.44f);
+  CHECK(ScaleFollowedSpeed(9.44f, 8.94f, 0.0) == 9.44f);
+  CHECK(std::fabs(ScaleFollowedSpeed(10.0f, 8.0f, 0.25) - 8.5f) < 1e-6f);
+  // A character the world slowed down, by a wall for example, keeps the lower speed.
+  CHECK(ScaleFollowedSpeed(2.0f, 8.94f, 0.25) == 2.0f);
+
+  CHECK(DownhillSpeed(1.0, false) == 8.94f);
+  CHECK(DownhillSpeed(0.25, false) > 20.0f);
+  for (const double steps : {1.0, 0.5, 0.25, 0.125}) {
+    CHECK(DownhillSpeed(steps, true) == 8.94f);
+  }
+}
+
 void TestGroundSnapDecay() {
   for (const float decay : {0.01f, 0.5f, 0.9f, 1.0f}) {
     CHECK(ScaleGroundSnapDecay(decay, 1.0) == decay);
@@ -126,6 +155,7 @@ void TestCameraLiftDivisor() {
 
 int main() {
   TestLedgeSnapDown();
+  TestFollowedSpeed();
   TestGroundSnapDecay();
   TestGroundSnapLerp();
   TestHalfStepTakesASquareRoot();
