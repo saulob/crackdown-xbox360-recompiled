@@ -92,6 +92,6 @@ rexglue_with_heartbeat "configuring $PRESET" cmake --preset "$PRESET" -B "$TREE"
 echo "==> Building $PRESET"
 rexglue_with_heartbeat "building $PRESET (the link prints nothing)" cmake --build "$TREE"
 bash "$ROOT/tools/check-elf-abi.sh" "$TREE/crackdown" "$TREE"/lib*.so* ||
-  fail "crackdown and the ReXGlue libraries in $TREE were compiled against different C++ library headers"
+  fail "the ELF check of crackdown and the ReXGlue libraries in $TREE failed (reason above)"
 echo "Built $TREE/crackdown"
 [ -z "${CRACKDOWN_VALIDATION_CHILD:-}" ] || echo "@@crackdown-note|Executable: $TREE/crackdown"

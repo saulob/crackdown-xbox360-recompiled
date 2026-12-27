@@ -224,7 +224,7 @@ for f in "${RUNTIME_LIBS[@]}"; do
   if readelf -d "$APPDIR/usr/bin/$f" | grep -qE 'R.*PATH.*\[/'; then problem "$f carries an absolute RPATH/RUNPATH"; fi
 done
 bash "$ROOT/tools/check-elf-abi.sh" "$APPDIR/usr/bin/crackdown" "${RUNTIME_LIBS[@]/#/$APPDIR/usr/bin/}" ||
-  problem "crackdown and the ReXGlue libraries were compiled against different C++ library headers"
+  problem "the ELF check of crackdown and the ReXGlue libraries failed (reason above)"
 readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.debug_info' && problem "crackdown still contains DWARF .debug_info section"
 readelf -S -W "$APPDIR/usr/bin/crackdown" | grep -q '\.eh_frame' || problem "crackdown is missing .eh_frame unwind metadata"
 missing="$(ldd "$APPDIR/usr/bin/crackdown" | grep 'not found' || true)"

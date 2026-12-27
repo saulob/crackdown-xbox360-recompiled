@@ -35,6 +35,28 @@ check '[[ $code -eq 0 ]] && grep -q "1 data symbol(s) defined in more than one" 
 bash "$checker" libsmall.so missing.so >/dev/null 2>&1; code=$?
 check '[[ $code -eq 2 ]]' 'a missing file is an input error, not a pass'
 
+# The kernel's export table must point to its own VdSwap, even when the executable hooks it.
+cat > kernel.c <<'EOF'
+int __imp__VdSwap(void) { return 1; }
+int (*kernel_swap)(void) = __imp__VdSwap;
+EOF
+cat > hook.c <<'EOF'
+extern int (*kernel_swap)(void);
+__attribute__((visibility(VIS))) int __imp__VdSwap(void) { return 0; }
+int main(void) { return kernel_swap() == 1 ? 0 : 1; }
+EOF
+"$cc" -shared -fPIC -o librexkernel.so kernel.c || exit 1
+for vis in default hidden; do
+    "$cc" -DVIS="\"$vis\"" -o crackdown hook.c -L. -lrexkernel '-Wl,-rpath,$ORIGIN' || exit 1
+    ./crackdown; actual=$?
+    bash "$checker" crackdown librexkernel.so >swap.txt 2>&1; predicted=$?
+    if [[ $vis == default ]]; then
+        check '[[ $actual -eq 1 && $predicted -eq 1 ]] && grep -q __imp__VdSwap swap.txt' 'reject an interposing VdSwap hook'
+    else
+        check '[[ $actual -eq 0 && $predicted -eq 0 ]]' 'allow a hidden hook and the kernel export'
+    fi
+done
+
 # The real mechanism with two installed GCC releases that ship <format>: oldest for the executable, newest for the
 # library. Built with the same release, the pair must run at every level.
 releases=()
