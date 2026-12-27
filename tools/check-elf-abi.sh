@@ -3,7 +3,8 @@
 # inline variable) with different sizes. The dynamic linker binds every module to one copy, so the others then use a
 # layout they were not compiled for: the executable's std::format sink vtable from one libstdc++ release and the
 # ReXGlue libraries' from another crash at the first "{}" log line (issue #39).
-# Also reject a VdSwap hook that would interpose on librexkernel's export table.
+# Also rejects a VdSwap hook that would interpose on librexkernel's export table; only a file named crackdown is checked
+# for it.
 #
 #   tools/check-elf-abi.sh FILE...    exit 0 when consistent, 1 on a mismatch, 2 on a usage or input error
 set -euo pipefail

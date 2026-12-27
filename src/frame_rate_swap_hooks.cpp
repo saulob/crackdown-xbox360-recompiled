@@ -33,6 +33,7 @@ void crackdown::hooks::SwapBuilder(PPCContext& ctx, uint8_t* base, GuestFunction
 REX_EXTERN(__imp__VdSwap) __attribute__((visibility("hidden")));
 #endif
 
+// Named like the SDK's export, so REX_EXTERN would call this hook again: the original comes from the SDK's export table.
 REX_HOOK_RAW(__imp__VdSwap) {
   static PPCFunc* const original = [] {
     for (const rex::kernel::ExportEntry& entry : rex::kernel::GetExports(rex::kernel::ExportModule::kXboxkrnl)) {
