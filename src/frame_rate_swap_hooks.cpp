@@ -27,7 +27,12 @@ void crackdown::hooks::SwapBuilder(PPCContext& ctx, uint8_t* base, GuestFunction
   t_repeat_present = false;
 }
 
-// Named like the SDK's export, so REX_EXTERN would call this hook again: the original comes from the SDK's export table.
+#if defined(__ELF__)
+// Keep the hook local to the executable. Otherwise librexkernel's export table points back to
+// this hook and the recursion guard skips the original VdSwap that writes PM4_XE_SWAP.
+REX_EXTERN(__imp__VdSwap) __attribute__((visibility("hidden")));
+#endif
+
 REX_HOOK_RAW(__imp__VdSwap) {
   static PPCFunc* const original = [] {
     for (const rex::kernel::ExportEntry& entry : rex::kernel::GetExports(rex::kernel::ExportModule::kXboxkrnl)) {

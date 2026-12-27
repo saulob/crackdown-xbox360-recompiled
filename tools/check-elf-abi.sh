@@ -3,6 +3,7 @@
 # inline variable) with different sizes. The dynamic linker binds every module to one copy, so the others then use a
 # layout they were not compiled for: the executable's std::format sink vtable from one libstdc++ release and the
 # ReXGlue libraries' from another crash at the first "{}" log line (issue #39).
+# Also reject a VdSwap hook that would interpose on librexkernel's export table.
 #
 #   tools/check-elf-abi.sh FILE...    exit 0 when consistent, 1 on a mismatch, 2 on a usage or input error
 set -euo pipefail
@@ -17,9 +18,15 @@ done
 table="$(
   for file in "$@"; do
     readelf --dyn-syms -W "$file" | awk -v module="$(basename "$file")" '
+      module == "crackdown" && $8 ~ /^__imp__VdSwap(@|$)/ && $7 != "UND" &&
+          $5 != "LOCAL" && ($6 == "DEFAULT" || $6 == "PROTECTED") {
+        print "ERROR: crackdown exports __imp__VdSwap and overrides the kernel swap function" > "/dev/stderr"
+        failed = 1
+      }
       $4 == "OBJECT" && ($5 == "WEAK" || $5 == "UNIQUE") && $7 != "UND" {
         name = $8; sub(/@.*/, "", name); print name, $3, module
-      }'
+      }
+      END { if (failed) exit 1 }' || exit $?
   done
 )"
 
